@@ -65,6 +65,17 @@ export class AssetUploadService extends BaseService {
     const isResumable = version && uploadComplete !== undefined;
     const { backup } = await this.getConfig({ withCache: true });
 
+    // RUFH-FIX [step 11]: validate the declared length BEFORE onStart. onStart creates the asset record and reserves
+    // quota, so rejecting afterwards left a partial record behind that a retry then collided with as a "duplicate".
+    if (isComplete && uploadLength !== contentLength) {
+      return this.sendInconsistentLength(res);
+    }
+
+    // RUFH-FIX [step 10]: an incomplete upload may send less than the declared length, never more
+    if (!isComplete && contentLength > uploadLength) {
+      return this.sendInconsistentLength(res);
+    }
+
     const { id, path, status, isDuplicate } = await this.onStart(auth, dto);
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
@@ -78,15 +89,6 @@ export class AssetUploadService extends BaseService {
         res.status(500).send('Incomplete asset already exists');
         return;
       }
-    }
-
-    if (isComplete && uploadLength !== contentLength) {
-      return this.sendInconsistentLength(res);
-    }
-
-    // RUFH-FIX [step 10]: an incomplete upload may send less than the declared length, never more
-    if (!isComplete && contentLength > uploadLength) {
-      return this.sendInconsistentLength(res);
     }
 
     if (isResumable) {

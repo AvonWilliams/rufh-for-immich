@@ -112,6 +112,34 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      // RUFH-FIX [step 11]: a rejected start must not leave a partial asset behind
+      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 11]
+    it('should not create an asset record when a complete start has a content length that differs from the upload length', async () => {
+      const res = createRes();
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+
+      await sut.startUpload(authStub.user1, req, res, {
+        assetData: {
+          filename: 'test.jpg',
+          deviceAssetId: 'device-asset-1',
+          deviceId: 'device-1',
+          fileCreatedAt: new Date('2025-01-01T00:00:00Z'),
+          fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+          isFavorite: false,
+          iCloudId: '',
+        },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 100,
+        uploadComplete: true,
+        contentLength: 50,
+        version: 8,
+      } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
     });
   });
 
