@@ -1,4 +1,6 @@
 import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
+import { once } from 'node:events';
+import { PassThrough, Writable } from 'node:stream';
 import { AssetMetadataKey, AssetStatus, AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -141,6 +143,41 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
     });
+  });
+
+  // RUFH-FIX [step 13]: a request that closed while it waited for the lock must not hold the lock forever
+  describe('request closed while waiting for the lock', () => {
+    it('should fail the upload and close the file instead of waiting forever', async () => {
+      const req = new PassThrough();
+      const writeStream = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+      mocks.database.withUuidLock.mockImplementation(async (_id, callback) => {
+        // the client goes away (or a newer request aborts this one) while this request is queued on the lock
+        req.destroy();
+        await once(req, 'close');
+        return callback();
+      });
+      mocks.asset.getCompletionMetadata.mockResolvedValue({
+        path: '/data/upload/user-id/ab/cd/asset.jpg',
+        status: AssetStatus.Partial,
+        fileModifiedAt: new Date(),
+        createdAt: new Date(),
+        checksum: Buffer.from('checksum'),
+        size: 100,
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      mocks.storage.createOrAppendWriteStream.mockReturnValue(writeStream);
+
+      await expect(
+        sut.resumeUpload(authStub.user1, req, createRes(), factory.uuid(), {
+          uploadOffset: 0,
+          contentLength: 100,
+          uploadComplete: false,
+          uploadLength: undefined,
+          version: 8,
+        } as any),
+      ).rejects.toThrow('Request closed before all data received');
+      expect(writeStream.writableEnded).toBe(true);
+    }, 2000);
   });
 
   describe('onStart', () => {

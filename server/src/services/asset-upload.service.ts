@@ -407,12 +407,23 @@ export class AssetUploadService extends BaseService {
       writeStream.once('drain', () => req.resume());
     });
 
-    req.on('close', () => {
+    const onClose = () => {
       if (receivedLength < size) {
         writeStream.emit('error', new Error('Request closed before all data received'));
       }
       writeStream.end();
-    });
+    };
+
+    // RUFH-FIX [step 13]: the request can close while it waits for the upload lock (client gave up, or a newer
+    // request for the same asset aborted it). 'close' is only emitted once, so a listener added after that never
+    // runs: the write stream never ended and the lock was held forever. Run the handler ourselves in that case,
+    // in a microtask so the caller has attached its listeners to the write stream first.
+    if (req.closed) {
+      queueMicrotask(onClose);
+      return;
+    }
+
+    req.on('close', onClose);
   }
 
   private sendInterimResponse({ socket }: Response, location: string, interopVersion: number, limits: string): void {
