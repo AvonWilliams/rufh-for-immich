@@ -297,6 +297,13 @@ export class QueueService extends BaseService {
       jobs.push({ name: JobName.FacialRecognitionQueueAll, data: { force: false, nightly: true } });
     }
 
+    // RUFH-FIX [step 7]: this block used to live in job.service.ts. Upstream #23902 moved handleNightlyJobs to
+    // queue.service.ts and the push was lost in the rebase, so nothing ever queued the stale partial upload cleanup
+    // and abandoned partial uploads (rows, files, reserved quota) were never removed.
+    if (config.nightlyTasks.removeStaleUploads) {
+      jobs.push({ name: JobName.PartialAssetCleanupQueueAll });
+    }
+
     await this.jobRepository.queueAll(jobs);
   }
 }
