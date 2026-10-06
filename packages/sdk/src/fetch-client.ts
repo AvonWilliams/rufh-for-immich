@@ -70,7 +70,7 @@ export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */
     beta?: boolean;
     database: AdminConfigDatabaseBackupDto;
-    upload: AdminConfigUploadBackupDto;
+    upload?: AdminConfigUploadBackupDto;
 };
 export type AdminConfigFFmpegRealtimeDto = {
     /** Enable real-time HLS transcoding (alpha) */
@@ -289,7 +289,7 @@ export type AdminConfigNightlyTasksDto = {
     /** Missing thumbnails */
     missingThumbnails: boolean;
     /** Remove stale uploads */
-    removeStaleUploads: boolean;
+    removeStaleUploads?: boolean;
     /** Start time (HH:MM) */
     startTime: string;
     /** Sync quota usage */

@@ -171,11 +171,16 @@ const AdminConfigSchemaWithVisibility = z
             keepLastAmount: z.int().min(1).describe('Keep last amount'),
           })
           .meta({ id: 'AdminConfigDatabaseBackupDto' }),
+        // RUFH-REBASE [step 5]: optional with a default (same values as the defaults object further down) so the new field is not
+        // a required request property. Required additions to PUT /system-config and /admin/config are flagged as
+        // breaking by check-openapi (oasdiff) and by mobile test openapi_patches_coverage.dart.
         upload: z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
           })
-          .meta({ id: 'AdminConfigUploadBackupDto' }),
+          .meta({ id: 'AdminConfigUploadBackupDto' })
+          .optional()
+          .default({ maxAgeHours: 72 }),
       })
       .meta({ id: 'AdminConfigBackupsDto' }),
     ffmpeg: AdminConfigFFmpegSchema,
@@ -406,7 +411,8 @@ const AdminConfigSchemaWithVisibility = z
         clusterNewFaces: configBool.describe('Cluster new faces'),
         generateMemories: configBool.describe('Generate memories'),
         syncQuotaUsage: configBool.describe('Sync quota usage'),
-        removeStaleUploads: configBool.describe('Remove stale uploads'),
+        // RUFH-REBASE [step 5]: optional with a default, see `backup.upload` above.
+        removeStaleUploads: configBool.describe('Remove stale uploads').optional().default(true),
       })
       .meta({ id: 'AdminConfigNightlyTasksDto' }),
     trash: z
