@@ -1,5 +1,5 @@
 import { schemaDiff, schemaFromCode, schemaFromDatabase } from '@immich/sql-tools';
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import AsyncLock from 'async-lock';
 import { Kysely, sql } from 'kysely';
 import { FileMigrationProvider, Migrator } from 'kysely/migration';
@@ -30,6 +30,10 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
+
+// RUFH-FIX [step 14]: see acquireUuidLock
+const UUID_LOCK_TIMEOUT = '10s';
+const POSTGRES_LOCK_NOT_AVAILABLE = '55P03';
 
 export let cachedVectorExtension: VectorExtension | undefined;
 export async function getVectorExtension(runner: Kysely<DB>): Promise<VectorExtension> {
@@ -477,8 +481,9 @@ export class DatabaseRepository {
   async withUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
     let res;
     await this.db.connection().execute(async (connection) => {
+      // RUFH-FIX [step 14]: acquire outside the try block, a lock we did not get must not be released
+      await this.acquireUuidLock(uuid, connection);
       try {
-        await this.acquireUuidLock(uuid, connection);
         res = await callback();
       } finally {
         await this.releaseUuidLock(uuid, connection);
@@ -504,8 +509,25 @@ export class DatabaseRepository {
     await sql`SELECT pg_advisory_lock(${lock})`.execute(connection);
   }
 
+  // RUFH-FIX [step 14]: bound the wait for the per-upload lock. Every waiter holds a pooled database connection, so
+  // requests retrying behind one stuck or slow upload could use up the whole pool and take the server down. After the
+  // timeout the request answers 503 and the client retries.
+  // TODO: provisional, mertalev needs to decide the final implementation (timeout value, status code, or a
+  // different mechanism such as pg_try_advisory_lock). 10s can also be hit legitimately while another request hashes
+  // a very large file under the lock.
   private async acquireUuidLock(uuid: string, connection: Kysely<DB>): Promise<void> {
-    await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
+    await sql`SELECT set_config('lock_timeout', ${UUID_LOCK_TIMEOUT}, false)`.execute(connection);
+    try {
+      await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
+    } catch (error) {
+      if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
+        throw new ServiceUnavailableException('Upload is busy, try again later');
+      }
+      throw error;
+    } finally {
+      // the connection goes back to the pool, do not leave the timeout on it
+      await sql`RESET lock_timeout`.execute(connection);
+    }
   }
 
   private async acquireTryLock(lock: DatabaseLock, connection: Kysely<DB>): Promise<boolean> {
