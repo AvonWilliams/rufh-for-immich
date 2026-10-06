@@ -280,7 +280,9 @@ export class AssetUploadService extends BaseService {
       const { checksum, fileModifiedAt, path, size } = asset;
       try {
         const stat = await this.storageRepository.stat(path);
-        if (size === stat.size && checksum === (await this.cryptoRepository.hashFile(path))) {
+        // RUFH-FIX [step 12]: compare the bytes. `===` on two Buffers compares object identity, which is never true for
+        // the freshly computed hash, so finished uploads were always cancelled instead of completed.
+        if (size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path))) {
           await this.onComplete({ id, path, fileModifiedAt });
           return JobStatus.Success;
         }

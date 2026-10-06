@@ -501,7 +501,9 @@ describe(AssetUploadService.name, () => {
       });
 
       mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
-      mocks.crypto.hashFile.mockResolvedValue(checksum);
+      // RUFH-FIX [step 12]: a different Buffer instance with the same bytes, like the real hash result. The check used
+      // `===`, which only passes for the very same instance, so a matching file was never completed.
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
 
       const result = await sut.removeStaleUpload({ id: assetId });
 
