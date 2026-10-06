@@ -84,6 +84,11 @@ export class AssetUploadService extends BaseService {
       return this.sendInconsistentLength(res);
     }
 
+    // RUFH-FIX [step 10]: an incomplete upload may send less than the declared length, never more
+    if (!isComplete && contentLength > uploadLength) {
+      return this.sendInconsistentLength(res);
+    }
+
     if (isResumable) {
       this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
     }
@@ -155,7 +160,11 @@ export class AssetUploadService extends BaseService {
       }
 
       const newLength = uploadOffset + contentLength;
-      if (uploadLength !== undefined && newLength > uploadLength) {
+      // RUFH-FIX [step 10]: also bound the write by the length stored when the upload was started. Before, this only
+      // applied when the client repeated Upload-Length on the PATCH, so a client could send more than it declared
+      // (and was charged quota for).
+      const declaredLength = size ?? uploadLength;
+      if (declaredLength !== undefined && newLength > declaredLength) {
         res.status(400).send('Upload would exceed declared length');
         return;
       }

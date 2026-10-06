@@ -6,6 +6,14 @@ import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
+const createRes = () => {
+  const res: any = {};
+  for (const method of ['status', 'send', 'setHeader', 'contentType']) {
+    res[method] = vitest.fn().mockReturnValue(res);
+  }
+  return res;
+};
+
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
   let mocks: ServiceMocks;
@@ -46,6 +54,64 @@ describe(AssetUploadService.name, () => {
         UnauthorizedException,
       );
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+  });
+
+  // RUFH-FIX [step 10]: the declared upload length must bound what a client can write
+  describe('declared length', () => {
+    const req = { on: vitest.fn() } as any;
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+    });
+
+    it('should reject a patch that goes past the stored size when the client does not send an upload length', async () => {
+      const res = createRes();
+      mocks.asset.getCompletionMetadata.mockResolvedValue({
+        path: '/data/upload/user-id/ab/cd/asset.jpg',
+        status: AssetStatus.Partial,
+        fileModifiedAt: new Date(),
+        createdAt: new Date(),
+        checksum: Buffer.from('checksum'),
+        size: 100,
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
+
+      await sut.resumeUpload(authStub.user1, req, res, factory.uuid(), {
+        uploadOffset: 90,
+        contentLength: 20,
+        uploadComplete: false,
+        uploadLength: undefined,
+        version: 8,
+      } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+
+    it('should reject an incomplete start that sends more data than the declared upload length', async () => {
+      const res = createRes();
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+
+      await sut.startUpload(authStub.user1, req, res, {
+        assetData: {
+          filename: 'test.jpg',
+          deviceAssetId: 'device-asset-1',
+          deviceId: 'device-1',
+          fileCreatedAt: new Date('2025-01-01T00:00:00Z'),
+          fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+          isFavorite: false,
+          iCloudId: '',
+        },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 100,
+        uploadComplete: false,
+        contentLength: 200,
+        version: 8,
+      } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
   });
 
