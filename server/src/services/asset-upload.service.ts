@@ -330,7 +330,9 @@ export class AssetUploadService extends BaseService {
         throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
       }
 
-      return { id: duplicate.id, path, status: duplicate.status, isDuplicate: true };
+      // RUFH-FIX [step 9]: return the existing asset's path, not the freshly generated one. The row keeps its original
+      // path, so writing the bytes to a new path would leave the asset pointing at the truncated partial file.
+      return { id: duplicate.id, path: duplicate.originalPath, status: duplicate.status, isDuplicate: true };
     }
 
     return { id: assetId, path, status: AssetStatus.Partial, isDuplicate: false };

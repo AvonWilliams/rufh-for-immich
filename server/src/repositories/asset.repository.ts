@@ -804,9 +804,11 @@ export class AssetRepository {
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.BUFFER] })
   getUploadAssetIdByChecksum(ownerId: string, checksum: Buffer) {
+    // RUFH-FIX [step 9]: also select `originalPath` so a resumable upload that hits a duplicate partial asset can
+    // write to the file the asset already points to
     return this.db
       .selectFrom('asset')
-      .select(['id', 'status', 'createdAt'])
+      .select(['id', 'status', 'createdAt', 'originalPath'])
       .where('ownerId', '=', asUuid(ownerId))
       .where('checksum', '=', checksum)
       .where('libraryId', 'is', null)

@@ -201,6 +201,8 @@ describe(AssetMediaService.name, () => {
         id: 'asset-id',
         createdAt: new Date(),
         status: AssetStatus.Active,
+        // RUFH-FIX [step 9]: the repository method now also returns the asset's originalPath
+        originalPath: '/data/upload/asset.jpg',
       });
       await expect(sut.getUploadAssetIdByChecksum(authStub.admin, file1.toString('hex'))).resolves.toEqual({
         id: 'asset-id',
@@ -214,6 +216,8 @@ describe(AssetMediaService.name, () => {
         id: 'asset-id',
         createdAt: new Date(),
         status: AssetStatus.Active,
+        // RUFH-FIX [step 9]: the repository method now also returns the asset's originalPath
+        originalPath: '/data/upload/asset.jpg',
       });
       await expect(sut.getUploadAssetIdByChecksum(authStub.admin, file1.toString('base64'))).resolves.toEqual({
         id: 'asset-id',
@@ -390,6 +394,8 @@ describe(AssetMediaService.name, () => {
         id: assetEntity.id,
         createdAt: new Date(),
         status: AssetStatus.Active,
+        // RUFH-FIX [step 9]: the repository method now also returns the asset's originalPath
+        originalPath: '/data/upload/asset.jpg',
       });
 
       await expect(sut.uploadAsset(authStub.user1, createDto, file)).resolves.toEqual({

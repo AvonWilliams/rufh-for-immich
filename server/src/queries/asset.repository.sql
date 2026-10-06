@@ -413,7 +413,8 @@ where
 select
   "id",
   "status",
-  "createdAt"
+  "createdAt",
+  "originalPath"
 from
   "asset"
 where

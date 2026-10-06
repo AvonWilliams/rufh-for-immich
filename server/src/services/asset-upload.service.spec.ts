@@ -173,17 +173,20 @@ describe(AssetUploadService.name, () => {
       (checksumError as any).constraint_name = ASSET_CHECKSUM_CONSTRAINT;
 
       mocks.asset.createWithMetadata.mockRejectedValue(checksumError);
+      // RUFH-FIX [step 9]: the duplicate must be written to the file the asset row points to (its originalPath)
+      const existingPath = `/data/upload/${authStub.user1.user.id}/ab/cd/${existingAssetId}.jpg`;
       mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({
         id: existingAssetId,
         status: AssetStatus.Partial,
         createdAt: new Date(),
+        originalPath: existingPath,
       });
 
       const result = await sut.onStart(authStub.user1, mockDto);
 
       expect(result).toEqual({
         id: existingAssetId,
-        path: expect.any(String),
+        path: existingPath,
         status: AssetStatus.Partial,
         isDuplicate: true,
       });
