@@ -1,4 +1,4 @@
-import { BadRequestException, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
 import { AssetMetadataKey, AssetStatus, AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -13,6 +13,40 @@ describe(AssetUploadService.name, () => {
   beforeEach(() => {
     ({ sut, mocks } = newTestService(AssetUploadService));
     mocks.asset.setComplete.mockResolvedValue({ id: factory.uuid() } as any);
+  });
+
+  // RUFH-FIX [step 8]: the upload service must reject shared links that do not allow uploads, like asset-media does
+  describe('shared link access', () => {
+    const noUploadLink = Object.freeze({
+      ...authStub.adminSharedLink,
+      sharedLink: { ...authStub.adminSharedLink.sharedLink, allowUpload: false },
+    });
+    const req = {} as any;
+    const res = {} as any;
+
+    it('should not start an upload for a shared link without upload access', async () => {
+      await expect(sut.startUpload(noUploadLink, req, res, {} as any)).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+    });
+
+    it('should not resume an upload for a shared link without upload access', () => {
+      // resumeUpload is not an async function, so the check throws synchronously
+      expect(() => sut.resumeUpload(noUploadLink, req, res, factory.uuid(), {} as any)).toThrow(UnauthorizedException);
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should not cancel an upload for a shared link without upload access', () => {
+      // cancelUpload is not an async function, so the check throws synchronously
+      expect(() => sut.cancelUpload(noUploadLink, factory.uuid(), res)).toThrow(UnauthorizedException);
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should not return the upload status for a shared link without upload access', async () => {
+      await expect(sut.getUploadStatus(noUploadLink, res, factory.uuid(), {} as any)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
   });
 
   describe('onStart', () => {
