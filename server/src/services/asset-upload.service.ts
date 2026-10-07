@@ -166,7 +166,14 @@ export class AssetUploadService extends BaseService {
 
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: uploadComplete });
       this.pipe(req, writeStream, contentLength);
-      await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      try {
+        await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      } finally {
+        // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
+        // the bytes that did arrive stay on disk. The cleanup of stale uploads goes by this time (see
+        // AssetUploadRepository.streamStale for the alternative). A status request (HEAD) does not count.
+        await this.assetUploadRepository.touch(id);
+      }
       this.setCompleteHeader(res, version, uploadComplete);
       if (!uploadComplete) {
         try {
@@ -244,9 +251,10 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanupQueueAll, queue: QueueName.BackgroundTask })
   async removeStaleUploads(): Promise<void> {
     const config = await this.getConfig({ withCache: false });
-    const createdBefore = DateTime.now().minus({ hours: config.backup.upload.maxAgeHours }).toJSDate();
+    // RUFH-FIX [step 21]: maxAgeHours counts from the last data that arrived, not from the start of the upload
+    const updatedBefore = DateTime.now().minus({ hours: config.backup.upload.maxAgeHours }).toJSDate();
     let jobs: JobItem[] = [];
-    const uploads = this.assetUploadRepository.streamStale(createdBefore);
+    const uploads = this.assetUploadRepository.streamStale(updatedBefore);
     for await (const upload of uploads) {
       jobs.push({ name: JobName.PartialAssetCleanup, data: upload });
       if (!(jobs.length >= JOBS_ASSET_PAGINATION_SIZE)) {

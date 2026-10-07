@@ -129,8 +129,20 @@ export class AssetUploadRepository {
     await this.db.deleteFrom('asset_upload').where('id', '=', id).execute();
   }
 
+  // RUFH-FIX [step 21]: records that data arrived for the upload; `updatedAt` is its time of last activity
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async touch(id: string): Promise<void> {
+    await this.db
+      .updateTable('asset_upload')
+      .set({ updatedAt: sql`now()` })
+      .where('id', '=', id)
+      .execute();
+  }
+
+  // RUFH-FIX [step 21]: an upload is stale when no data arrived for maxAgeHours. Alternative (original PR and
+  // build-plan document): count from the creation time, which removes a slow upload that is still running.
   @GenerateSql({ params: [DummyValue.DATE], stream: true })
-  streamStale(createdBefore: Date) {
-    return this.db.selectFrom('asset_upload').select(['id']).where('createdAt', '<', createdBefore).stream();
+  streamStale(updatedBefore: Date) {
+    return this.db.selectFrom('asset_upload').select(['id']).where('updatedAt', '<', updatedBefore).stream();
   }
 }

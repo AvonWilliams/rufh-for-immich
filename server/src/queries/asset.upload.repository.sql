@@ -48,10 +48,17 @@ delete from "asset_upload"
 where
   "id" = $1
 
+-- AssetUploadRepository.touch
+update "asset_upload"
+set
+  "updatedAt" = now()
+where
+  "id" = $1
+
 -- AssetUploadRepository.streamStale
 select
   "id"
 from
   "asset_upload"
 where
-  "createdAt" < $1
+  "updatedAt" < $1

@@ -344,13 +344,18 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
+  // RUFH-FIX [step 21]: an upload is stale when nothing arrived for a long time, however long ago it was started
   describe('streamStale', () => {
-    it('should return only uploads created before the given date', async () => {
+    it('should return only uploads without activity since the given date', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
-      const stale = newUpload(user.id);
+      const longAgo = new Date('2020-01-01T00:00:00.000Z');
+      const idle = newUpload(user.id);
+      const active = newUpload(user.id);
       const fresh = newUpload(user.id);
-      await sut.create({ ...stale, createdAt: new Date('2020-01-01T00:00:00.000Z') });
+      await sut.create({ ...idle, createdAt: longAgo, updatedAt: longAgo });
+      // started just as long ago, but data arrived after the limit
+      await sut.create({ ...active, createdAt: longAgo, updatedAt: new Date('2020-01-03T00:00:00.000Z') });
       await sut.create(fresh);
 
       const ids: string[] = [];
@@ -358,7 +363,36 @@ describe(AssetUploadRepository.name, () => {
         ids.push(id);
       }
 
-      expect(ids).toEqual([stale.id]);
+      expect(ids).toEqual([idle.id]);
+    });
+  });
+
+  describe('touch', () => {
+    it('should set updatedAt to now and take the upload out of the stale ones', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      const anHourAgo = new Date(Date.now() - 3_600_000);
+      await sut.create({ ...upload, createdAt: anHourAgo, updatedAt: anHourAgo });
+      const getStaleIds = async () => {
+        const ids: string[] = [];
+        for await (const { id } of sut.streamStale(new Date(Date.now() - 60_000))) {
+          ids.push(id);
+        }
+        return ids;
+      };
+      await expect(getStaleIds()).resolves.toContain(upload.id);
+
+      await sut.touch(upload.id);
+
+      const row = await ctx.database
+        .selectFrom('asset_upload')
+        .select(['createdAt', 'updatedAt'])
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(row.createdAt).toEqual(anHourAgo);
+      expect(row.updatedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      await expect(getStaleIds()).resolves.not.toContain(upload.id);
     });
   });
 });

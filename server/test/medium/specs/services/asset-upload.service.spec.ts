@@ -384,6 +384,59 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
+  // RUFH-FIX [step 21]: the cleanup goes by the last data that arrived, not by the start of the upload (issue #16)
+  it('should not queue an upload that received data recently', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user });
+    const longAgo = new Date('2020-01-01T00:00:00.000Z');
+    const newOldUpload = async () => {
+      const id = randomUUID();
+      await test.ctx.get(AssetUploadRepository).create({
+        id,
+        ownerId: user.id,
+        checksum: randomBytes(20),
+        size: SIZE,
+        path: `/data/upload/${user.id}/ab/cd/${id}.jpg`,
+        originalFileName: 'photo.jpg',
+        fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+        fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+        createdAt: longAgo,
+        updatedAt: longAgo,
+      });
+      return id;
+    };
+    // three uploads were started long ago: one gets more data now, one is only asked for its status, one is idle
+    const active = await newOldUpload();
+    const statusOnly = await newOldUpload();
+    const idle = await newOldUpload();
+    // and one is started now
+    const started = await startUpload(test, auth, randomBytes(20));
+
+    test.storage.stat.mockResolvedValueOnce({ size: 100 } as any).mockResolvedValue({ size: 200 } as any);
+    const res = createRes();
+    await test.sut.resumeUpload(auth, newRequest(Buffer.alloc(100)), res, active, {
+      uploadOffset: 100,
+      contentLength: 100,
+      uploadComplete: false,
+      uploadLength: undefined,
+      version: 8,
+    } as any);
+    expect(res.status).toHaveBeenCalledWith(204);
+    const statusRes = await getStatus(test, auth, statusOnly);
+    expect(statusRes.status).toHaveBeenCalledWith(204);
+
+    await test.sut.removeStaleUploads();
+
+    const queued = test.ctx
+      .getMock(JobRepository)
+      .queueAll.mock.calls.flatMap(([jobs]) => jobs)
+      .map((job) => (job.data as { id: string }).id);
+    expect(queued).toEqual(expect.arrayContaining([statusOnly, idle]));
+    expect(queued).not.toContain(active);
+    expect(queued).not.toContain(started);
+  });
+
   it('should complete a stale upload whose file is whole, and remove one whose file is not', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -400,6 +453,7 @@ describe(AssetUploadService.name, () => {
         fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
         fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
         createdAt: new Date('2020-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2020-01-01T00:00:00.000Z'),
       });
       return id;
     };

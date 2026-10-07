@@ -50,6 +50,7 @@ describe(AssetUploadService.name, () => {
     mocks.assetUpload.complete.mockResolvedValue({ id: factory.uuid() } as any);
     mocks.assetUpload.create.mockResolvedValue();
     mocks.assetUpload.remove.mockResolvedValue();
+    mocks.assetUpload.touch.mockResolvedValue();
   });
 
   // RUFH-FIX [step 8]: the upload service must reject shared links that do not allow uploads, like asset-media does
@@ -368,6 +369,48 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [step 21]: the stale-upload cleanup goes by the last activity, so a request that writes data records it
+    it('should record the activity once when a part was written', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), createRes(), id, appendDto as any);
+
+      expect(mocks.assetUpload.touch).toHaveBeenCalledTimes(1);
+      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id);
+    });
+
+    it('should record the activity when the request ends before all the data arrived', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+
+      // the request announces 4 bytes and closes after 2: those 2 bytes are on disk and the client will resume
+      await expect(
+        sut.resumeUpload(authStub.user1, newRequest('da'), createRes(), id, appendDto as any),
+      ).rejects.toThrow('Request closed before all data received');
+
+      expect(mocks.assetUpload.touch).toHaveBeenCalledTimes(1);
+      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id);
+    });
+
+    it('should not record activity for a request that writes nothing', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+      const offsetMismatch = createRes();
+      const emptyPart = createRes();
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), offsetMismatch, id, appendDto as any);
+      await sut.resumeUpload(authStub.user1, newRequest(), emptyPart, id, {
+        ...appendDto,
+        uploadOffset: 40,
+        contentLength: 0,
+      } as any);
+
+      expect(offsetMismatch.status).toHaveBeenCalledWith(409);
+      expect(emptyPart.status).toHaveBeenCalledWith(204);
+      expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
+    });
+
     it('should create the asset when the last part arrived and the checksum matches', async () => {
       const res = createRes();
       const upload = newUpload();
@@ -523,6 +566,16 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
+    });
+
+    // RUFH-FIX [step 21]: asking for the status is not activity; only data that arrives keeps an upload alive
+    it('should not count a status request as activity', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(authStub.user1, createRes(), id, { version: 8 } as any);
+
+      expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
     });
 
     it('should answer HEAD for a completed upload from the asset', async () => {
