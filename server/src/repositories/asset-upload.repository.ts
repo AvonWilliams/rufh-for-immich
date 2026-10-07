@@ -1,0 +1,122 @@
+import { Injectable } from '@nestjs/common';
+import { type Insertable, type Kysely, sql } from 'kysely';
+import { InjectKysely } from 'nestjs-kysely';
+import { DummyValue, GenerateSql } from 'src/decorators.js';
+import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { DB } from 'src/schema/index.js';
+import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
+
+// RUFH-FIX [step 15]: reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
+// has arrived. `complete` is the only place that turns an upload into an asset: it does so in one transaction, so
+// the asset, its size, its links and the quota charge appear together or not at all.
+@Injectable()
+export class AssetUploadRepository {
+  constructor(@InjectKysely() private db: Kysely<DB>) {}
+
+  async create(upload: Insertable<AssetUploadTable> & { id: string }): Promise<void> {
+    await this.db.insertInto('asset_upload').values(upload).execute();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  get(id: string, ownerId: string) {
+    return this.db
+      .selectFrom('asset_upload')
+      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt'])
+      .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
+      .executeTakeFirst();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.BUFFER] })
+  getByChecksum(ownerId: string, checksum: Buffer) {
+    return this.db
+      .selectFrom('asset_upload')
+      .select(['id', 'path'])
+      .where('ownerId', '=', ownerId)
+      .where('checksum', '=', checksum)
+      .executeTakeFirst();
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID, AssetType.Image, { albumId: DummyValue.UUID, id: DummyValue.UUID }] })
+  complete(id: string, type: AssetType, sharedLink?: { albumId?: string | null; id: string }) {
+    return this.db.transaction().execute(async (tx) => {
+      // deleting the row first makes a second call a no-op
+      const upload = await tx.deleteFrom('asset_upload').where('id', '=', id).returningAll().executeTakeFirst();
+      if (!upload) {
+        return;
+      }
+
+      const motionAsset = upload.livePhotoVideoId
+        ? await tx
+            .updateTable('asset')
+            .set({ visibility: AssetVisibility.Hidden })
+            .where('id', '=', upload.livePhotoVideoId)
+            .where('type', '=', sql.lit(AssetType.Video))
+            .where('ownerId', '=', upload.ownerId)
+            .returning('id')
+            .executeTakeFirst()
+        : undefined;
+
+      const asset = await tx
+        .insertInto('asset')
+        .values({
+          id,
+          ownerId: upload.ownerId,
+          libraryId: null,
+          checksum: upload.checksum,
+          checksumAlgorithm: ChecksumAlgorithm.sha1File,
+          originalPath: upload.path,
+          originalFileName: upload.originalFileName,
+          fileCreatedAt: upload.fileCreatedAt,
+          fileModifiedAt: upload.fileModifiedAt,
+          localDateTime: upload.fileCreatedAt,
+          type,
+          isFavorite: upload.isFavorite,
+          livePhotoVideoId: motionAsset?.id ?? null,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+
+      await tx.insertInto('asset_exif').values({ assetId: id, fileSizeInByte: upload.size }).execute();
+
+      if (upload.iCloudId) {
+        await tx
+          .insertInto('asset_metadata')
+          .values({ assetId: id, key: AssetMetadataKey.MobileApp, value: { iCloudId: upload.iCloudId } })
+          .execute();
+      }
+
+      if (sharedLink?.albumId) {
+        await tx
+          .insertInto('album_asset')
+          .values({ albumId: sharedLink.albumId, assetId: id })
+          .onConflict((oc) => oc.doNothing())
+          .execute();
+      } else if (sharedLink) {
+        await tx
+          .insertInto('shared_link_asset')
+          .values({ sharedLinkId: sharedLink.id, assetId: id })
+          .onConflict((oc) => oc.doNothing())
+          .execute();
+      }
+
+      await tx
+        .updateTable('user')
+        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
+        .where('id', '=', upload.ownerId)
+        .execute();
+
+      return asset;
+    });
+  }
+
+  @GenerateSql({ params: [DummyValue.UUID] })
+  async remove(id: string): Promise<void> {
+    await this.db.deleteFrom('asset_upload').where('id', '=', id).execute();
+  }
+
+  @GenerateSql({ params: [DummyValue.DATE], stream: true })
+  streamStale(createdBefore: Date) {
+    return this.db.selectFrom('asset_upload').select(['id']).where('createdAt', '<', createdBefore).stream();
+  }
+}

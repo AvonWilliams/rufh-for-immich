@@ -1,0 +1,75 @@
+import {
+  Column,
+  CreateDateColumn,
+  ForeignKeyColumn,
+  type Generated,
+  type Int8,
+  PrimaryGeneratedColumn,
+  Table,
+  type Timestamp,
+  Unique,
+  UpdateDateColumn,
+} from '@immich/sql-tools';
+import { UpdatedAtTrigger } from 'src/decorators.js';
+import { UserTable } from 'src/schema/tables/user.table.js';
+import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+
+// RUFH-FIX [step 15]: one row per unfinished resumable upload. The row holds what is needed to create the asset and
+// becomes an `asset` row only when the upload is complete and verified.
+// Why: standard apps, web and CLI treat any `asset` row as a finished upload (duplicate check, sync, search, original
+// download), so an unfinished upload must not be in `asset` at all.
+// Options that were considered and not taken:
+// - keep the unfinished upload as an `asset` row with `status = partial` and add a status filter to every query and
+//   event that lists assets (the original PR; also item S5 of the build-plan document)
+// - a standard upload of the same file replaces the partial row, or completes it in place
+// - hide partial rows from the duplicate checks and answer 409 "upload in progress"
+// - leave partial rows out of the unique checksum index
+// - count a partial row as a duplicate only while it was recently active
+// - only shorten the cleanup window and document the behaviour
+// The final design is mertalev's decision.
+@Table('asset_upload')
+@UpdatedAtTrigger('asset_upload_updatedAt')
+// One unfinished upload per user and file
+@Unique({ name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT, columns: ['ownerId', 'checksum'] })
+export class AssetUploadTable {
+  @PrimaryGeneratedColumn()
+  id!: Generated<string>;
+
+  // no index of its own: the unique constraint above starts with this column
+  @ForeignKeyColumn(() => UserTable, { onDelete: 'CASCADE', onUpdate: 'CASCADE', nullable: false, index: false })
+  ownerId!: string;
+
+  @Column({ type: 'bytea' })
+  checksum!: Buffer; // sha1 checksum
+
+  @Column({ type: 'bigint' })
+  size!: Int8;
+
+  @Column()
+  path!: string;
+
+  @Column()
+  originalFileName!: string;
+
+  @Column({ type: 'timestamp with time zone' })
+  fileCreatedAt!: Timestamp;
+
+  @Column({ type: 'timestamp with time zone' })
+  fileModifiedAt!: Timestamp;
+
+  @Column({ type: 'boolean', default: false })
+  isFavorite!: Generated<boolean>;
+
+  // not a foreign key: the video may itself still be an unfinished upload
+  @Column({ type: 'uuid', nullable: true })
+  livePhotoVideoId!: string | null;
+
+  @Column({ nullable: true })
+  iCloudId!: string | null;
+
+  @CreateDateColumn()
+  createdAt!: Generated<Timestamp>;
+
+  @UpdateDateColumn()
+  updatedAt!: Generated<Timestamp>;
+}

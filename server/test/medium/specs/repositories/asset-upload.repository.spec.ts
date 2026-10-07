@@ -1,0 +1,323 @@
+import { Kysely } from 'kysely';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  AssetMetadataKey,
+  AssetStatus,
+  AssetType,
+  AssetVisibility,
+  ChecksumAlgorithm,
+  SharedLinkType,
+} from 'src/enum.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+import { BaseService } from 'src/services/base.service.js';
+import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { newMediumService } from 'test/medium.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+let defaultDatabase: Kysely<DB>;
+
+const setup = (db?: Kysely<DB>) => {
+  const { ctx } = newMediumService(BaseService, {
+    database: db || defaultDatabase,
+    real: [],
+    mock: [LoggingRepository],
+  });
+  return { ctx, sut: ctx.get(AssetUploadRepository) };
+};
+
+const newUpload = (ownerId: string) => {
+  const id = randomUUID();
+  return {
+    id,
+    ownerId,
+    checksum: randomBytes(20),
+    size: 1234,
+    path: `/data/upload/${ownerId}/ab/cd/${id}.jpg`,
+    originalFileName: 'photo.jpg',
+    fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+    fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+  };
+};
+
+const getQuota = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) => {
+  const user = await ctx.database
+    .selectFrom('user')
+    .select('quotaUsageInBytes')
+    .where('id', '=', userId)
+    .executeTakeFirstOrThrow();
+  return Number(user.quotaUsageInBytes);
+};
+
+const countAssets = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
+  const assets = await ctx.database.selectFrom('asset').select('id').where('ownerId', '=', ownerId).execute();
+  return assets.length;
+};
+
+beforeAll(async () => {
+  defaultDatabase = await getKyselyDB();
+});
+
+// RUFH-FIX [step 15]: an unfinished upload is a row in `asset_upload` and becomes an asset only when `complete` runs.
+// These tests prove against a real Postgres that nothing shows up in `asset` (or in the quota) before that moment.
+describe(AssetUploadRepository.name, () => {
+  describe('create', () => {
+    it('should store the upload without creating an asset or charging quota', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+
+      await sut.create(upload);
+
+      await expect(sut.get(upload.id, user.id)).resolves.toEqual({
+        path: upload.path,
+        size: upload.size,
+        checksum: upload.checksum,
+        fileModifiedAt: upload.fileModifiedAt,
+        createdAt: expect.any(Date),
+      });
+      await expect(sut.getByChecksum(user.id, upload.checksum)).resolves.toEqual({ id: upload.id, path: upload.path });
+      await expect(countAssets(ctx, user.id)).resolves.toBe(0);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+
+      const assetRepository = ctx.get(AssetRepository);
+      await expect(assetRepository.getUploadAssetIdByChecksum(user.id, upload.checksum)).resolves.toBeUndefined();
+      await expect(assetRepository.getByChecksums(user.id, [upload.checksum])).resolves.toEqual([]);
+    });
+
+    it('should not return the upload of another user', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { user: other } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await expect(sut.get(upload.id, other.id)).resolves.toBeUndefined();
+      await expect(sut.getByChecksum(other.id, upload.checksum)).resolves.toBeUndefined();
+    });
+
+    it('should reject a second upload with the same owner and checksum', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { user: other } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await expect(sut.create({ ...newUpload(user.id), checksum: upload.checksum })).rejects.toMatchObject({
+        constraint_name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT,
+      });
+      // the same file from another user is a different upload
+      await expect(sut.create({ ...newUpload(other.id), checksum: upload.checksum })).resolves.toBeUndefined();
+    });
+  });
+
+  describe('complete', () => {
+    it('should turn the upload into an asset and charge the quota', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = { ...newUpload(user.id), isFavorite: true, iCloudId: 'icloud-1' };
+      await sut.create(upload);
+
+      const asset = await sut.complete(upload.id, AssetType.Image);
+
+      expect(asset).toMatchObject({
+        id: upload.id,
+        ownerId: user.id,
+        libraryId: null,
+        checksum: upload.checksum,
+        checksumAlgorithm: ChecksumAlgorithm.sha1File,
+        originalPath: upload.path,
+        originalFileName: upload.originalFileName,
+        fileCreatedAt: upload.fileCreatedAt,
+        fileModifiedAt: upload.fileModifiedAt,
+        localDateTime: upload.fileCreatedAt,
+        type: AssetType.Image,
+        isFavorite: true,
+        livePhotoVideoId: null,
+        status: AssetStatus.Active,
+        visibility: AssetVisibility.Timeline,
+      });
+      await expect(sut.get(upload.id, user.id)).resolves.toBeUndefined();
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
+
+      const exif = await ctx.database
+        .selectFrom('asset_exif')
+        .select('fileSizeInByte')
+        .where('assetId', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(Number(exif.fileSizeInByte)).toBe(upload.size);
+
+      const metadata = await ctx.database
+        .selectFrom('asset_metadata')
+        .select(['key', 'value'])
+        .where('assetId', '=', upload.id)
+        .execute();
+      expect(metadata).toEqual([{ key: AssetMetadataKey.MobileApp, value: { iCloudId: 'icloud-1' } }]);
+    });
+
+    it('should not create a metadata row when there is no iCloud id', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await sut.complete(upload.id, AssetType.Image);
+
+      const metadata = await ctx.database
+        .selectFrom('asset_metadata')
+        .select('key')
+        .where('assetId', '=', upload.id)
+        .execute();
+      expect(metadata).toEqual([]);
+    });
+
+    it('should return undefined for an upload that does not exist', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      await sut.complete(upload.id, AssetType.Image);
+
+      // completing twice must not create or charge anything a second time
+      await expect(sut.complete(upload.id, AssetType.Image)).resolves.toBeUndefined();
+      await expect(sut.complete(randomUUID(), AssetType.Image)).resolves.toBeUndefined();
+      await expect(countAssets(ctx, user.id)).resolves.toBe(1);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
+    });
+
+    it('should fail and keep the upload when an asset with the same checksum exists', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      // a standard (non-resumable) upload of the same file finished in the meantime
+      await ctx.newAsset({ ownerId: user.id, checksum: upload.checksum });
+
+      await expect(sut.complete(upload.id, AssetType.Image)).rejects.toMatchObject({
+        constraint_name: ASSET_CHECKSUM_CONSTRAINT,
+      });
+
+      await expect(sut.get(upload.id, user.id)).resolves.toBeDefined();
+      await expect(countAssets(ctx, user.id)).resolves.toBe(1);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+    });
+
+    it('should add the asset to the album of a shared link', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { album } = await ctx.newAlbum({ ownerId: user.id });
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await sut.complete(upload.id, AssetType.Image, { id: randomUUID(), albumId: album.id });
+
+      const albumAssets = await ctx.database
+        .selectFrom('album_asset')
+        .select('assetId')
+        .where('albumId', '=', album.id)
+        .execute();
+      expect(albumAssets).toEqual([{ assetId: upload.id }]);
+    });
+
+    it('should add the asset to a shared link without an album', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const sharedLink = await ctx.database
+        .insertInto('shared_link')
+        .values({ userId: user.id, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await sut.complete(upload.id, AssetType.Image, { id: sharedLink.id, albumId: null });
+
+      const linkAssets = await ctx.database
+        .selectFrom('shared_link_asset')
+        .select('assetId')
+        .where('sharedLinkId', '=', sharedLink.id)
+        .execute();
+      expect(linkAssets).toEqual([{ assetId: upload.id }]);
+    });
+
+    it('should hide and link the live photo video only when the photo completes', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset: video } = await ctx.newAsset({ ownerId: user.id, type: AssetType.Video });
+      const upload = { ...newUpload(user.id), livePhotoVideoId: video.id };
+      const getVisibility = () =>
+        ctx.database.selectFrom('asset').select('visibility').where('id', '=', video.id).executeTakeFirstOrThrow();
+
+      await sut.create(upload);
+      await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Timeline });
+
+      const asset = await sut.complete(upload.id, AssetType.Image);
+
+      expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id });
+      await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Hidden });
+    });
+
+    it('should ignore a live photo video that belongs to someone else or is not a video', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { user: other } = await ctx.newUser();
+      const { asset: foreignVideo } = await ctx.newAsset({ ownerId: other.id, type: AssetType.Video });
+      const { asset: image } = await ctx.newAsset({ ownerId: user.id, type: AssetType.Image });
+      const first = { ...newUpload(user.id), livePhotoVideoId: foreignVideo.id };
+      const second = { ...newUpload(user.id), livePhotoVideoId: image.id };
+      await sut.create(first);
+      await sut.create(second);
+
+      await expect(sut.complete(first.id, AssetType.Image)).resolves.toMatchObject({ livePhotoVideoId: null });
+      await expect(sut.complete(second.id, AssetType.Image)).resolves.toMatchObject({ livePhotoVideoId: null });
+
+      const untouched = await ctx.database
+        .selectFrom('asset')
+        .select('visibility')
+        .where('id', 'in', [foreignVideo.id, image.id])
+        .execute();
+      expect(untouched).toEqual([{ visibility: AssetVisibility.Timeline }, { visibility: AssetVisibility.Timeline }]);
+    });
+  });
+
+  describe('remove', () => {
+    it('should delete the upload and leave the quota and the assets alone', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await sut.remove(upload.id);
+
+      await expect(sut.get(upload.id, user.id)).resolves.toBeUndefined();
+      await expect(countAssets(ctx, user.id)).resolves.toBe(0);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+      const audits = await ctx.database
+        .selectFrom('asset_audit')
+        .select('id')
+        .where('assetId', '=', upload.id)
+        .execute();
+      expect(audits).toEqual([]);
+    });
+  });
+
+  describe('streamStale', () => {
+    it('should return only uploads created before the given date', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const stale = newUpload(user.id);
+      const fresh = newUpload(user.id);
+      await sut.create({ ...stale, createdAt: new Date('2020-01-01T00:00:00.000Z') });
+      await sut.create(fresh);
+
+      const ids: string[] = [];
+      for await (const { id } of sut.streamStale(new Date('2020-01-02T00:00:00.000Z'))) {
+        ids.push(id);
+      }
+
+      expect(ids).toEqual([stale.id]);
+    });
+  });
+});
