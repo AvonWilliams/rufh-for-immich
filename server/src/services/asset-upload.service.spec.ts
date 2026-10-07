@@ -2,7 +2,7 @@ import { BadRequestException, InternalServerErrorException, UnauthorizedExceptio
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { AssetStatus, AssetType, JobName, JobStatus } from 'src/enum.js';
+import { AssetType, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
@@ -27,7 +27,7 @@ const newUpload = () => ({
   checksum: Buffer.from('checksum'),
   size: 100,
 });
-const newCompletedAsset = () => ({ ...newUpload(), status: AssetStatus.Active });
+const newCompletedAsset = () => newUpload();
 const newChecksumError = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), { constraint_name: constraint });
 const newWriteStream = () => new Writable({ write: (_chunk, _encoding, callback) => callback() });
@@ -240,7 +240,6 @@ describe(AssetUploadService.name, () => {
         }),
       );
       expect(mocks.asset.create).not.toHaveBeenCalled();
-      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
@@ -267,7 +266,7 @@ describe(AssetUploadService.name, () => {
 
     it('should answer completed-upload when an asset with the checksum exists', async () => {
       const res = createRes();
-      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({ id: factory.uuid() } as any);
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
 
       await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
 
@@ -408,7 +407,6 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
       // nothing was charged at the start, so there is nothing to give back
-      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
       expect(mocks.user.updateUsage).not.toHaveBeenCalled();
     });
 
@@ -477,7 +475,6 @@ describe(AssetUploadService.name, () => {
 
       await sut.cancelUpload(authStub.user1, id, createRes());
 
-      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
       expect(mocks.user.updateUsage).not.toHaveBeenCalled();
     });
 
@@ -601,7 +598,6 @@ describe(AssetUploadService.name, () => {
         iCloudId: '',
       });
       expect(mocks.asset.create).not.toHaveBeenCalled();
-      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
     });
 
     it('should throw BadRequestException for unsupported file types', async () => {
@@ -661,7 +657,7 @@ describe(AssetUploadService.name, () => {
     it('should report a finished asset with the same checksum and not create an upload', async () => {
       const existingAssetId = factory.uuid();
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
-      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({ id: existingAssetId } as any);
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(existingAssetId);
 
       const result = await sut.onStart(authStub.user1, mockDto);
 
@@ -832,7 +828,6 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
-      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
     });
 
     it('should retry unlink on transient failures', async () => {

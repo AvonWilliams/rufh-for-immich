@@ -308,9 +308,9 @@ export class AssetUploadService extends BaseService {
 
     // RUFH-FIX [step 17]: the two tables are not linked by a constraint, so ask first whether the file is already an
     // asset. `path` is not used in that case. An asset that appears later is caught when the upload completes.
-    const asset = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
-    if (asset) {
-      return { id: asset.id, path, isDuplicate: true, isComplete: true };
+    const existingAssetId = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
+    if (existingAssetId) {
+      return { id: existingAssetId, path, isDuplicate: true, isComplete: true };
     }
 
     // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload` and becomes an asset only when it is
