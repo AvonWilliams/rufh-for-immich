@@ -26,6 +26,9 @@ export async function up(db: Kysely<any>): Promise<void> {
   await sql`INSERT INTO "migration_overrides" ("name", "value") VALUES ('trigger_asset_upload_updatedAt', '{"type":"trigger","name":"asset_upload_updatedAt","sql":"CREATE OR REPLACE TRIGGER \\"asset_upload_updatedAt\\"\\n  BEFORE UPDATE ON \\"asset_upload\\"\\n  FOR EACH ROW\\n  EXECUTE FUNCTION updated_at();"}'::jsonb);`.execute(db);
 }
 
+// RUFH-FIX [step 19]: "down" drops the table and with it every unfinished upload; finished assets are not touched.
+// Alternative (build-plan document and the original PR): a new asset status "partial", which stays in the enum for
+// ever and which older servers do not know.
 export async function down(db: Kysely<any>): Promise<void> {
   await sql`DROP TABLE "asset_upload";`.execute(db);
   await sql`DELETE FROM "migration_overrides" WHERE "name" = 'trigger_asset_upload_updatedAt';`.execute(db);
