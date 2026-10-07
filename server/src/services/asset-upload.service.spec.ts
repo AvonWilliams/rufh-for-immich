@@ -67,15 +67,15 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
-    it('should not resume an upload for a shared link without upload access', () => {
-      // resumeUpload is not an async function, so the check throws synchronously
-      expect(() => sut.resumeUpload(noUploadLink, req, res, factory.uuid(), {} as any)).toThrow(UnauthorizedException);
+    it('should not resume an upload for a shared link without upload access', async () => {
+      await expect(sut.resumeUpload(noUploadLink, req, res, factory.uuid(), {} as any)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
-    it('should not cancel an upload for a shared link without upload access', () => {
-      // cancelUpload is not an async function, so the check throws synchronously
-      expect(() => sut.cancelUpload(noUploadLink, factory.uuid(), res)).toThrow(UnauthorizedException);
+    it('should not cancel an upload for a shared link without upload access', async () => {
+      await expect(sut.cancelUpload(noUploadLink, factory.uuid(), res)).rejects.toBeInstanceOf(UnauthorizedException);
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
@@ -601,6 +601,105 @@ describe(AssetUploadService.name, () => {
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
       expect(res.status).toHaveBeenCalledWith(404);
+    });
+  });
+
+  // RUFH-FIX [step 22]: only a caller who has the upload may abort the request that is writing to it
+  describe('abort of a running request', () => {
+    const id = factory.uuid();
+    const owner = authStub.user1;
+    const other = authStub.admin;
+    const dto = { uploadOffset: 0, contentLength: 100, uploadComplete: false, uploadLength: undefined, version: 8 };
+    let ownerReq: PassThrough;
+    let ownerUpload: Promise<void>;
+
+    beforeEach(async () => {
+      mocks.assetUpload.get.mockImplementation((_id, userId) =>
+        Promise.resolve(userId === owner.user.id ? newUpload() : undefined),
+      );
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+
+      // the owner's PATCH is running: it has the file open and waits for more data
+      ownerReq = new PassThrough();
+      ownerUpload = sut.resumeUpload(owner, ownerReq, createRes(), id, dto as any);
+      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalled());
+    });
+
+    afterEach(async () => {
+      ownerReq.destroy();
+      await expect(ownerUpload).rejects.toThrow('Request closed before all data received');
+    });
+
+    it('should not abort it for a HEAD of another user', async () => {
+      const res = createRes();
+
+      await sut.getUploadStatus(other, res, id, { version: 8 } as any);
+
+      expect(ownerReq.destroyed).toBe(false);
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    it('should not abort it for a DELETE of another user', async () => {
+      const res = createRes();
+
+      await sut.cancelUpload(other, id, res);
+
+      expect(ownerReq.destroyed).toBe(false);
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+    });
+
+    it('should not abort it for a PATCH of another user', async () => {
+      const res = createRes();
+
+      await sut.resumeUpload(other, newRequest('data'), res, id, dto as any);
+
+      expect(ownerReq.destroyed).toBe(false);
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not ask the other API processes to abort it for another user', async () => {
+      // an id with no request in this process: the abort would go out as an event
+      const otherId = factory.uuid();
+
+      await sut.getUploadStatus(other, createRes(), otherId, { version: 8 } as any);
+      await sut.cancelUpload(other, otherId, createRes());
+      await sut.resumeUpload(other, newRequest('data'), createRes(), otherId, dto as any);
+
+      expect(mocks.websocket.serverSend).not.toHaveBeenCalledWith(
+        'UploadAbort',
+        expect.objectContaining({ assetId: otherId }),
+      );
+    });
+
+    it('should still abort it for a HEAD of the owner', async () => {
+      const res = createRes();
+
+      await sut.getUploadStatus(owner, res, id, { version: 8 } as any);
+
+      expect(ownerReq.destroyed).toBe(true);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should still abort it for a DELETE of the owner', async () => {
+      const res = createRes();
+
+      await sut.cancelUpload(owner, id, res);
+
+      expect(ownerReq.destroyed).toBe(true);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should still abort it for a new PATCH of the owner', async () => {
+      const res = createRes();
+
+      await sut.resumeUpload(owner, newRequest(), res, id, { ...dto, contentLength: 0 } as any);
+
+      expect(ownerReq.destroyed).toBe(true);
+      expect(res.status).toHaveBeenCalledWith(204);
     });
   });
 

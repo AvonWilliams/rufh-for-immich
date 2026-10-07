@@ -126,12 +126,16 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  resumeUpload(auth: AuthDto, req: Readable, res: Response, id: string, dto: ResumeUploadDto): Promise<void> {
+  async resumeUpload(auth: AuthDto, req: Readable, res: Response, id: string, dto: ResumeUploadDto): Promise<void> {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
     this.logger.verboseFn(() => `Resuming upload for ${id}: ${JSON.stringify(dto)}`);
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
     this.setCompleteHeader(res, version, false);
+    // RUFH-FIX [step 22]: see cancelUpload. addRequest aborts the running request for this id.
+    if (!(await this.assetUploadRepository.get(id, auth.user.id))) {
+      return this.sendNoUpload(auth, id, res);
+    }
     this.addRequest(id, req);
     return this.databaseRepository.withUuidLock(id, async () => {
       const completionData = await this.assetUploadRepository.get(id, auth.user.id);
@@ -198,9 +202,19 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  cancelUpload(auth: AuthDto, assetId: string, res: Response): Promise<void> {
+  async cancelUpload(auth: AuthDto, assetId: string, res: Response): Promise<void> {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
+    // RUFH-FIX [step 22]: check that the caller has this upload BEFORE the running request for the id is aborted.
+    // The abort ran first, so anyone who knew the id of another user's upload could cut that user's request again
+    // and again (the caller got 404, the owner's request was already destroyed). A caller without the upload gets
+    // the answer it got before, now without the abort and without waiting for the lock. The check inside the lock
+    // stays: the upload can end between the two. The abort itself cannot move into the lock, it is what makes the
+    // old request give the lock up. Alternative not taken: keep the owner with the active request and send the
+    // caller's user id in the `UploadAbort` event (no extra query, but it changes the event payload).
+    if (!(await this.assetUploadRepository.get(assetId, auth.user.id))) {
+      return this.sendNoUpload(auth, assetId, res);
+    }
     this.abortExistingRequest(assetId);
     return this.databaseRepository.withUuidLock(assetId, async () => {
       const upload = await this.assetUploadRepository.get(assetId, auth.user.id);
@@ -217,6 +231,14 @@ export class AssetUploadService extends BaseService {
     requireUploadAccess(auth);
     this.logger.verboseFn(() => `Getting upload status for ${id} with version ${version}`);
     const { backup } = await this.getConfig({ withCache: true });
+    // RUFH-FIX [step 22]: see cancelUpload. HEAD also answers for a completed upload, so the asset counts here.
+    const found =
+      (await this.assetUploadRepository.get(id, auth.user.id)) ??
+      (await this.assetRepository.getCompletionMetadata(id, auth.user.id));
+    if (!found) {
+      res.status(404).send('Asset not found');
+      return;
+    }
     this.abortExistingRequest(id);
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
