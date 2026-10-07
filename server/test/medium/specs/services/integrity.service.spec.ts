@@ -1,6 +1,6 @@
 import { Kysely } from 'kysely';
 import { DateTime } from 'luxon';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { StorageCore } from 'src/cores/storage.core.js';
@@ -27,6 +27,22 @@ const setup = (db?: Kysely<DB>) => {
     real: [IntegrityRepository, AssetRepository, ConfigRepository, SystemMetadataRepository],
     mock: [LoggingRepository, EventRepository, StorageRepository, JobRepository],
   });
+};
+
+// RUFH-FIX [step 16]: an unfinished upload is a row in `asset_upload` whose file has no asset row yet.
+const newUpload = (ctx: ReturnType<typeof setup>['ctx'], ownerId: string, path: string) => {
+  return ctx.database
+    .insertInto('asset_upload')
+    .values({
+      ownerId,
+      checksum: randomBytes(20),
+      size: 1234,
+      path,
+      originalFileName: 'photo.jpg',
+      fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+      fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+    })
+    .execute();
 };
 
 beforeAll(async () => {
@@ -194,6 +210,32 @@ describe(IntegrityService.name, () => {
 
       expect(storage.unlink).toHaveBeenCalledWith('/path/to/file');
     });
+
+    // RUFH-FIX [step 16]: an old report must not let an admin delete a file that an unfinished upload now writes to.
+    it('does not delete the file of an unfinished upload', async () => {
+      const { sut, ctx } = setup();
+      const storage = ctx.getMock(StorageRepository);
+      storage.unlink.mockResolvedValue(void 0);
+
+      const {
+        result: { id: userId },
+      } = await ctx.newUser();
+
+      await newUpload(ctx, userId, '/path/to/upload1');
+
+      const { id } = await ctx.get(IntegrityRepository).create({
+        type: IntegrityReport.UntrackedFile,
+        path: '/path/to/upload1',
+      });
+
+      await sut.deleteIntegrityReport(userId, id);
+
+      expect(storage.unlink).not.toHaveBeenCalled();
+      await expect(sut.getIntegrityReport({ type: IntegrityReport.UntrackedFile })).resolves.toEqual({
+        items: [],
+        nextCursor: undefined,
+      });
+    });
   });
 
   describe('handleUntrackedFilesQueueAll', () => {
@@ -282,6 +324,38 @@ describe(IntegrityService.name, () => {
       await sut.handleUntrackedFiles({
         type: 'asset',
         paths: ['/path/to/file1', '/path/to/file2', '/path/to/untracked'],
+      });
+
+      await expect(
+        ctx.get(IntegrityRepository).getIntegrityReport(
+          {
+            limit: 100,
+          },
+          IntegrityReport.UntrackedFile,
+        ),
+      ).resolves.toEqual({
+        items: [
+          expect.objectContaining({
+            path: '/path/to/untracked',
+          }),
+        ],
+        nextCursor: undefined,
+      });
+    });
+
+    // RUFH-FIX [step 16]: the file of an unfinished upload is in the upload folder but has no asset row yet.
+    it('should not report the file of an unfinished upload', async () => {
+      const { sut, ctx } = setup();
+
+      const {
+        result: { id: ownerId },
+      } = await ctx.newUser();
+
+      await newUpload(ctx, ownerId, '/path/to/upload2');
+
+      await sut.handleUntrackedFiles({
+        type: 'asset',
+        paths: ['/path/to/upload2', '/path/to/untracked'],
       });
 
       await expect(
