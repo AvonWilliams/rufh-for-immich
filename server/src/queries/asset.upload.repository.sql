@@ -13,6 +13,17 @@ where
   "id" = $1
   and "ownerId" = $2
 
+-- AssetUploadRepository.getForCleanupJob
+select
+  "path",
+  "size",
+  "checksum",
+  "fileModifiedAt"
+from
+  "asset_upload"
+where
+  "id" = $1
+
 -- AssetUploadRepository.getByChecksum
 select
   "id",

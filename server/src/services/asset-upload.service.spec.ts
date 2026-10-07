@@ -1,19 +1,44 @@
 import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { AssetMetadataKey, AssetStatus, AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
+import { AssetStatus, AssetType, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
-import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const createRes = () => {
   const res: any = {};
-  for (const method of ['status', 'send', 'setHeader', 'contentType']) {
+  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType']) {
     res[method] = vitest.fn().mockReturnValue(res);
   }
   return res;
+};
+
+// RUFH-FIX [step 17]: an unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is only
+// asked whether a finished asset exists (duplicate check at the start, and requests for an upload that is gone).
+const uploadPath = '/data/upload/user-id/ab/cd/asset.jpg';
+const newUpload = () => ({
+  path: uploadPath,
+  fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+  createdAt: new Date(),
+  checksum: Buffer.from('checksum'),
+  size: 100,
+});
+const newCompletedAsset = () => ({ ...newUpload(), status: AssetStatus.Active });
+const newChecksumError = (constraint: string) =>
+  Object.assign(new Error('duplicate key value violates unique constraint'), { constraint_name: constraint });
+const newWriteStream = () => new Writable({ write: (_chunk, _encoding, callback) => callback() });
+const newRequest = (data?: string) => {
+  const req = new PassThrough();
+  req.end(data);
+  return req;
+};
+const completedUploadProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#completed-upload',
+  title: 'upload is already completed',
 };
 
 describe(AssetUploadService.name, () => {
@@ -22,7 +47,9 @@ describe(AssetUploadService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(AssetUploadService));
-    mocks.asset.setComplete.mockResolvedValue({ id: factory.uuid() } as any);
+    mocks.assetUpload.complete.mockResolvedValue({ id: factory.uuid() } as any);
+    mocks.assetUpload.create.mockResolvedValue();
+    mocks.assetUpload.remove.mockResolvedValue();
   });
 
   // RUFH-FIX [step 8]: the upload service must reject shared links that do not allow uploads, like asset-media does
@@ -36,7 +63,7 @@ describe(AssetUploadService.name, () => {
 
     it('should not start an upload for a shared link without upload access', async () => {
       await expect(sut.startUpload(noUploadLink, req, res, {} as any)).rejects.toBeInstanceOf(UnauthorizedException);
-      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
     it('should not resume an upload for a shared link without upload access', () => {
@@ -69,14 +96,7 @@ describe(AssetUploadService.name, () => {
 
     it('should reject a patch that goes past the stored size when the client does not send an upload length', async () => {
       const res = createRes();
-      mocks.asset.getCompletionMetadata.mockResolvedValue({
-        path: '/data/upload/user-id/ab/cd/asset.jpg',
-        status: AssetStatus.Partial,
-        fileModifiedAt: new Date(),
-        createdAt: new Date(),
-        checksum: Buffer.from('checksum'),
-        size: 100,
-      });
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
 
       await sut.resumeUpload(authStub.user1, req, res, factory.uuid(), {
@@ -114,12 +134,12 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
-      // RUFH-FIX [step 11]: a rejected start must not leave a partial asset behind
-      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+      // RUFH-FIX [step 11]: a rejected start must not leave an upload record behind
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
     // RUFH-FIX [step 11]
-    it('should not create an asset record when a complete start has a content length that differs from the upload length', async () => {
+    it('should not create an upload record when a complete start has a content length that differs from the upload length', async () => {
       const res = createRes();
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
 
@@ -141,7 +161,7 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
   });
 
@@ -149,21 +169,14 @@ describe(AssetUploadService.name, () => {
   describe('request closed while waiting for the lock', () => {
     it('should fail the upload and close the file instead of waiting forever', async () => {
       const req = new PassThrough();
-      const writeStream = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+      const writeStream = newWriteStream();
       mocks.database.withUuidLock.mockImplementation(async (_id, callback) => {
         // the client goes away (or a newer request aborts this one) while this request is queued on the lock
         req.destroy();
         await once(req, 'close');
         return callback();
       });
-      mocks.asset.getCompletionMetadata.mockResolvedValue({
-        path: '/data/upload/user-id/ab/cd/asset.jpg',
-        status: AssetStatus.Partial,
-        fileModifiedAt: new Date(),
-        createdAt: new Date(),
-        checksum: Buffer.from('checksum'),
-        size: 100,
-      });
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       mocks.storage.createOrAppendWriteStream.mockReturnValue(writeStream);
 
@@ -178,6 +191,367 @@ describe(AssetUploadService.name, () => {
       ).rejects.toThrow('Request closed before all data received');
       expect(writeStream.writableEnded).toBe(true);
     }, 2000);
+  });
+
+  describe('startUpload', () => {
+    const data = 'data';
+    const startDto = {
+      assetData: {
+        filename: 'test.jpg',
+        deviceAssetId: 'device-asset-1',
+        deviceId: 'device-1',
+        fileCreatedAt: new Date('2025-01-01T00:00:00Z'),
+        fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+        isFavorite: false,
+      },
+      checksum: createHash('sha1').update(data).digest(),
+      uploadLength: data.length,
+      uploadComplete: true,
+      contentLength: data.length,
+      version: 8,
+    } as any;
+    // a client that does not speak the resumable protocol: no interop version, no Upload-Complete header
+    const conventionalDto = { ...startDto, version: undefined, uploadComplete: undefined };
+    let assetId: string;
+
+    beforeEach(() => {
+      assetId = factory.uuid();
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+    });
+
+    it('should not create an asset when an upload starts', async () => {
+      const res = createRes();
+      const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
+
+      await sut.startUpload(authStub.user1, newRequest('da'), res, dto);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${assetId}`);
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: assetId,
+          ownerId: authStub.user1.user.id,
+          checksum: startDto.checksum,
+          size: data.length,
+          path: expect.stringContaining(`${assetId}.jpg`),
+        }),
+      );
+      expect(mocks.asset.create).not.toHaveBeenCalled();
+      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    // the integrity check reports a file in the upload folder that no record names, so the record must come first
+    it('should create the upload record before the file', async () => {
+      const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
+
+      await sut.startUpload(authStub.user1, newRequest('da'), createRes(), dto);
+
+      const created = mocks.assetUpload.create.mock.invocationCallOrder[0];
+      expect(created).toBeLessThan(mocks.storage.mkdir.mock.invocationCallOrder[0]);
+      expect(created).toBeLessThan(mocks.storage.createOrAppendWriteStream.mock.invocationCallOrder[0]);
+    });
+
+    it('should complete an upload that arrives in one request', async () => {
+      const res = createRes();
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith({ id: assetId });
+    });
+
+    it('should answer completed-upload when an asset with the checksum exists', async () => {
+      const res = createRes();
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({ id: factory.uuid() } as any);
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should point a resumable client to the unfinished upload of the same file', async () => {
+      const existingId = factory.uuid();
+      const res = createRes();
+      res.socket = { destroyed: false, write: vitest.fn() };
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(res.socket.write).toHaveBeenCalledWith(expect.stringContaining(`Location: /api/upload/${existingId}\r\n`));
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should overwrite the unfinished upload of the same file for a conventional upload', async () => {
+      const existingId = factory.uuid();
+      const res = createRes();
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id);
+      expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(existingId, AssetType.Image, undefined);
+      expect(res.send).toHaveBeenCalledWith({ id: existingId });
+    });
+
+    it('should answer completed-upload for a conventional upload when the unfinished upload is gone under the lock', async () => {
+      const res = createRes();
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: factory.uuid(), path: uploadPath });
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.createWriteStream).not.toHaveBeenCalled();
+    });
+
+    it('should remove the upload when the checksum does not match', async () => {
+      const res = createRes();
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, { ...startDto, checksum: Buffer.from('other') });
+
+      expect(res.status).toHaveBeenCalledWith(460);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    it('should answer completed-upload and remove the upload when completion hits the asset checksum constraint', async () => {
+      const res = createRes();
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+    });
+  });
+
+  describe('resumeUpload', () => {
+    const id = factory.uuid();
+    const appendDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
+    // the whole file is on disk already; the last request only says "complete"
+    const finalDto = { uploadOffset: 100, contentLength: 0, uploadComplete: true, uploadLength: undefined, version: 8 };
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+    });
+
+    it('should append to the file of the upload', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, { flush: false });
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
+      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    it('should create the asset when the last part arrived and the checksum matches', async () => {
+      const res = createRes();
+      const upload = newUpload();
+      mocks.assetUpload.get.mockResolvedValue(upload);
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, undefined);
+      expect(mocks.storage.utimes).toHaveBeenCalledWith(uploadPath, expect.any(Date), upload.fileModifiedAt);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith({ id });
+    });
+
+    it('should pass the shared link of the completing request', async () => {
+      const auth = authStub.adminSharedLink;
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      await sut.resumeUpload(auth, newRequest(), createRes(), id, finalDto as any);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, auth.sharedLink);
+    });
+
+    it('should remove the upload when the checksum does not match', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
+
+      expect(res.status).toHaveBeenCalledWith(460);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      // nothing was charged at the start, so there is nothing to give back
+      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
+      expect(mocks.user.updateUsage).not.toHaveBeenCalled();
+    });
+
+    it('should answer completed-upload and remove the upload when completion hits the asset checksum constraint', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(mocks.job.queue).not.toHaveBeenCalled();
+    });
+
+    it('should answer completed-upload when there is no upload but an asset with the id', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
+
+      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+
+    it('should answer 404 when there is neither an upload nor an asset', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancelUpload', () => {
+    const id = factory.uuid();
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+    });
+
+    it('should remove the file and the upload', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+
+      await sut.cancelUpload(authStub.user1, id, res);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should not change the quota on cancel', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+
+      await sut.cancelUpload(authStub.user1, id, createRes());
+
+      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
+      expect(mocks.user.updateUsage).not.toHaveBeenCalled();
+    });
+
+    it('should answer completed-upload when there is no upload but an asset with the id', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+
+      await sut.cancelUpload(authStub.user1, id, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should answer 404 when there is neither an upload nor an asset', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+
+      await sut.cancelUpload(authStub.user1, id, res);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getUploadStatus', () => {
+    const id = factory.uuid();
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+    });
+
+    it('should answer HEAD for an unfinished upload from the upload', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
+    });
+
+    it('should answer HEAD for a completed upload from the asset', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
+
+      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
+    });
+
+    it('should answer 404 when there is neither an upload nor an asset', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
   });
 
   describe('onStart', () => {
@@ -199,7 +573,7 @@ describe(AssetUploadService.name, () => {
       version: 8,
     };
 
-    it('should create a new asset and return upload metadata', async () => {
+    it('should create a new upload and return upload metadata', async () => {
       const assetId = factory.uuid();
       mocks.crypto.randomUUID.mockReturnValue(assetId);
 
@@ -208,41 +582,26 @@ describe(AssetUploadService.name, () => {
       expect(result).toEqual({
         id: assetId,
         path: expect.stringContaining(assetId),
-        status: AssetStatus.Partial,
         isDuplicate: false,
+        isComplete: false,
       });
 
-      expect(mocks.asset.createWithMetadata).toHaveBeenCalledWith(
-        expect.objectContaining({
-          id: assetId,
-          ownerId: authStub.user1.user.id,
-          checksum: mockDto.checksum,
-          fileCreatedAt: mockDto.assetData.fileCreatedAt,
-          fileModifiedAt: mockDto.assetData.fileModifiedAt,
-          type: AssetType.Image,
-          isFavorite: false,
-          status: AssetStatus.Partial,
-          visibility: AssetVisibility.Hidden,
-          originalFileName: 'test.jpg',
-        }),
-        1024,
-        undefined,
-      );
-    });
-
-    it('should determine asset type from filename extension', async () => {
-      const videoDto = { ...mockDto, assetData: { ...mockDto.assetData, filename: 'video.mp4' } };
-      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
-
-      await sut.onStart(authStub.user1, videoDto);
-
-      expect(mocks.asset.createWithMetadata).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: AssetType.Video,
-        }),
-        expect.anything(),
-        undefined,
-      );
+      expect(mocks.asset.getUploadAssetIdByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith({
+        id: assetId,
+        ownerId: authStub.user1.user.id,
+        checksum: mockDto.checksum,
+        size: 1024,
+        path: result.path,
+        originalFileName: 'test.jpg',
+        fileCreatedAt: mockDto.assetData.fileCreatedAt,
+        fileModifiedAt: mockDto.assetData.fileModifiedAt,
+        isFavorite: false,
+        livePhotoVideoId: undefined,
+        iCloudId: '',
+      });
+      expect(mocks.asset.create).not.toHaveBeenCalled();
+      expect(mocks.asset.createWithMetadata).not.toHaveBeenCalled();
     });
 
     it('should throw BadRequestException for unsupported file types', async () => {
@@ -252,7 +611,7 @@ describe(AssetUploadService.name, () => {
       await expect(sut.onStart(authStub.user1, unsupportedDto)).rejects.toThrow('unsupported file type');
     });
 
-    it('should validate quota before creating asset', async () => {
+    it('should validate quota before creating the upload', async () => {
       const authWithQuota = {
         ...authStub.user1,
         user: {
@@ -264,6 +623,7 @@ describe(AssetUploadService.name, () => {
 
       await expect(sut.onStart(authWithQuota, mockDto)).rejects.toThrow(BadRequestException);
       await expect(sut.onStart(authWithQuota, mockDto)).rejects.toThrow('Quota has been exceeded');
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
     it('should allow upload when quota is null (unlimited)', async () => {
@@ -298,56 +658,55 @@ describe(AssetUploadService.name, () => {
       expect(result.isDuplicate).toBe(false);
     });
 
-    it('should handle duplicate detection via checksum constraint', async () => {
+    it('should report a finished asset with the same checksum and not create an upload', async () => {
       const existingAssetId = factory.uuid();
-      const checksumError = new Error('duplicate key value violates unique constraint');
-      (checksumError as any).constraint_name = ASSET_CHECKSUM_CONSTRAINT;
-
-      mocks.asset.createWithMetadata.mockRejectedValue(checksumError);
-      // RUFH-FIX [step 9]: the duplicate must be written to the file the asset row points to (its originalPath)
-      const existingPath = `/data/upload/${authStub.user1.user.id}/ab/cd/${existingAssetId}.jpg`;
-      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({
-        id: existingAssetId,
-        status: AssetStatus.Partial,
-        createdAt: new Date(),
-        originalPath: existingPath,
-      });
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue({ id: existingAssetId } as any);
 
       const result = await sut.onStart(authStub.user1, mockDto);
 
-      expect(result).toEqual({
-        id: existingAssetId,
-        path: existingPath,
-        status: AssetStatus.Partial,
-        isDuplicate: true,
-      });
+      expect(result).toMatchObject({ id: existingAssetId, isDuplicate: true, isComplete: true });
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+    });
 
-      expect(mocks.asset.getUploadAssetIdByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
+    it('should return the unfinished upload of the same file via the checksum constraint', async () => {
+      const existingId = factory.uuid();
+      // RUFH-FIX [step 9]: the duplicate must be written to the file the existing upload points to (its path)
+      const existingPath = `/data/upload/${authStub.user1.user.id}/ab/cd/${existingId}.jpg`;
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: existingPath });
+
+      const result = await sut.onStart(authStub.user1, mockDto);
+
+      expect(result).toEqual({ id: existingId, path: existingPath, isDuplicate: true, isComplete: false });
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
     });
 
     it('should throw InternalServerErrorException if duplicate lookup fails', async () => {
-      const checksumError = new Error('duplicate key value violates unique constraint');
-      (checksumError as any).constraint_name = ASSET_CHECKSUM_CONSTRAINT;
-
-      mocks.asset.createWithMetadata.mockRejectedValue(checksumError);
-      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(undefined);
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue(void 0);
 
       await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow(InternalServerErrorException);
     });
 
     it('should throw InternalServerErrorException for non-checksum errors', async () => {
       const genericError = new Error('database connection failed');
-      mocks.asset.createWithMetadata.mockRejectedValue(genericError);
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockRejectedValue(genericError);
 
       await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow(InternalServerErrorException);
     });
 
-    it('should include iCloud metadata when provided', async () => {
+    it('should store the iCloud id and the live photo video id when provided', async () => {
+      const livePhotoVideoId = factory.uuid();
       const dtoWithICloud = {
         ...mockDto,
         assetData: {
           ...mockDto.assetData,
           iCloudId: 'icloud-123',
+          livePhotoVideoId,
         },
       };
 
@@ -355,9 +714,9 @@ describe(AssetUploadService.name, () => {
 
       await sut.onStart(authStub.user1, dtoWithICloud);
 
-      expect(mocks.asset.createWithMetadata).toHaveBeenCalledWith(expect.anything(), expect.anything(), [
-        { key: AssetMetadataKey.MobileApp, value: { iCloudId: 'icloud-123' } },
-      ]);
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(
+        expect.objectContaining({ iCloudId: 'icloud-123', livePhotoVideoId }),
+      );
     });
 
     it('should set isFavorite when true', async () => {
@@ -373,12 +732,10 @@ describe(AssetUploadService.name, () => {
 
       await sut.onStart(authStub.user1, favoriteDto);
 
-      expect(mocks.asset.createWithMetadata).toHaveBeenCalledWith(
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(
         expect.objectContaining({
           isFavorite: true,
         }),
-        expect.anything(),
-        undefined,
       );
     });
   });
@@ -388,14 +745,34 @@ describe(AssetUploadService.name, () => {
     const path = `/upload/${assetId}/file.jpg`;
     const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
 
-    it('should mark asset as complete and queue metadata extraction job', async () => {
-      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+    it('should create the asset from the upload and queue metadata extraction job', async () => {
+      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(true);
 
-      expect(mocks.asset.setComplete).toHaveBeenCalledWith(assetId, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.AssetExtractMetadata,
         data: { id: assetId, source: 'upload' },
       });
+    });
+
+    it('should create the asset, then set the file time, then announce it, then queue the job', async () => {
+      const asset = { id: assetId } as any;
+      mocks.assetUpload.complete.mockResolvedValue(asset);
+
+      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+
+      // no `file` in the event: the quota was charged in the completion transaction, not by the event listener
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
+      const order = [mocks.assetUpload.complete, mocks.storage.utimes, mocks.event.emit, mocks.job.queue].map(
+        (mock) => mock.mock.invocationCallOrder[0],
+      );
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
+    it('should determine asset type from filename extension', async () => {
+      await sut.onComplete({ id: assetId, path: `/upload/${assetId}/video.mp4`, fileModifiedAt });
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Video, undefined);
     });
 
     it('should update file modification time', async () => {
@@ -407,22 +784,34 @@ describe(AssetUploadService.name, () => {
     it('should handle utimes failure gracefully', async () => {
       mocks.storage.utimes.mockRejectedValue(new Error('Permission denied'));
 
-      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBeUndefined();
+      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(true);
 
       // Should still complete asset and queue job
-      expect(mocks.asset.setComplete).toHaveBeenCalled();
+      expect(mocks.assetUpload.complete).toHaveBeenCalled();
       expect(mocks.job.queue).toHaveBeenCalled();
     });
 
-    it('should retry setComplete on transient failures', async () => {
-      mocks.asset.setComplete
+    it('should retry complete on transient failures', async () => {
+      mocks.assetUpload.complete
         .mockRejectedValueOnce(new Error('Transient error'))
         .mockRejectedValueOnce(new Error('Transient error'))
         .mockResolvedValue(void 0);
 
       await sut.onComplete({ id: assetId, path, fileModifiedAt });
 
-      expect(mocks.asset.setComplete).toHaveBeenCalledTimes(3);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(3);
+    });
+
+    it('should remove the upload without a retry when an asset with the checksum exists', async () => {
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(false);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(1);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.event.emit).not.toHaveBeenCalled();
+      expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
     it('should retry job queueing on transient failures', async () => {
@@ -438,11 +827,12 @@ describe(AssetUploadService.name, () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
 
-    it('should delete file and remove asset record', async () => {
+    it('should delete file and remove the upload record', async () => {
       await sut.onCancel(assetId, path);
 
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.asset.removeAndDecrementQuota).not.toHaveBeenCalled();
     });
 
     it('should retry unlink on transient failures', async () => {
@@ -453,47 +843,47 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledTimes(2);
     });
 
-    it('should retry removeAndDecrementQuota on transient failures', async () => {
-      mocks.asset.removeAndDecrementQuota.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
+    it('should retry remove on transient failures', async () => {
+      mocks.assetUpload.remove.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
 
       await sut.onCancel(assetId, path);
 
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledTimes(2);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledTimes(2);
     });
   });
 
   describe('removeStaleUploads', () => {
-    it('should queue cleanup jobs for stale partial assets', async () => {
-      const staleAssets = [{ id: factory.uuid() }, { id: factory.uuid() }, { id: factory.uuid() }];
+    it('should queue cleanup jobs for stale uploads', async () => {
+      const staleUploads = [{ id: factory.uuid() }, { id: factory.uuid() }, { id: factory.uuid() }];
 
-      mocks.assetJob.streamForPartialAssetCleanupJob.mockReturnValue(
+      mocks.assetUpload.streamStale.mockReturnValue(
         // eslint-disable-next-line @typescript-eslint/require-await
         (async function* () {
-          for (const asset of staleAssets) {
-            yield asset;
+          for (const upload of staleUploads) {
+            yield upload;
           }
         })(),
       );
 
       await sut.removeStaleUploads();
 
-      expect(mocks.assetJob.streamForPartialAssetCleanupJob).toHaveBeenCalledWith(expect.any(Date));
+      expect(mocks.assetUpload.streamStale).toHaveBeenCalledWith(expect.any(Date));
 
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
-        { name: JobName.PartialAssetCleanup, data: staleAssets[0] },
-        { name: JobName.PartialAssetCleanup, data: staleAssets[1] },
-        { name: JobName.PartialAssetCleanup, data: staleAssets[2] },
+        { name: JobName.PartialAssetCleanup, data: staleUploads[0] },
+        { name: JobName.PartialAssetCleanup, data: staleUploads[1] },
+        { name: JobName.PartialAssetCleanup, data: staleUploads[2] },
       ]);
     });
 
     it('should batch cleanup jobs', async () => {
-      const assets = Array.from({ length: 1500 }, () => ({ id: factory.uuid() }));
+      const uploads = Array.from({ length: 1500 }, () => ({ id: factory.uuid() }));
 
-      mocks.assetJob.streamForPartialAssetCleanupJob.mockReturnValue(
+      mocks.assetUpload.streamStale.mockReturnValue(
         // eslint-disable-next-line @typescript-eslint/require-await
         (async function* () {
-          for (const asset of assets) {
-            yield asset;
+          for (const upload of uploads) {
+            yield upload;
           }
         })(),
       );
@@ -505,7 +895,7 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should handle empty stream', async () => {
-      mocks.assetJob.streamForPartialAssetCleanupJob.mockReturnValue((async function* () {})());
+      mocks.assetUpload.streamStale.mockReturnValue((async function* () {})());
 
       await sut.removeStaleUploads();
 
@@ -517,8 +907,8 @@ describe(AssetUploadService.name, () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
 
-    it('should skip if asset not found', async () => {
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue(undefined);
+    it('should skip if upload not found', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue(void 0);
 
       const result = await sut.removeStaleUpload({ id: assetId });
 
@@ -526,11 +916,11 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.stat).not.toHaveBeenCalled();
     });
 
-    it('should complete asset if file matches expected state', async () => {
+    it('should complete upload if file matches expected state', async () => {
       const checksum = Buffer.from('checksum');
       const fileModifiedAt = new Date();
 
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue({
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum,
         fileModifiedAt,
@@ -545,12 +935,51 @@ describe(AssetUploadService.name, () => {
       const result = await sut.removeStaleUpload({ id: assetId });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.asset.setComplete).toHaveBeenCalledWith(assetId, undefined);
+      expect(mocks.assetUpload.getForCleanupJob).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
 
-    it('should cancel asset if file size does not match', async () => {
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue({
+    it('should remove a matching upload when an asset with the checksum exists', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
+        path,
+        checksum: Buffer.from('checksum'),
+        fileModifiedAt: new Date(),
+        size: 1024,
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+      const result = await sut.removeStaleUpload({ id: assetId });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+    });
+
+    // RUFH-FIX [step 17]: once the asset exists, its file must stay, whatever fails afterwards
+    it('should keep the file when the asset was created but the metadata job could not be queued', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
+        path,
+        checksum: Buffer.from('checksum'),
+        fileModifiedAt: new Date(),
+        size: 1024,
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.job.queue.mockRejectedValue(new Error('queue is down'));
+
+      await expect(sut.removeStaleUpload({ id: assetId })).rejects.toThrow('queue is down');
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should cancel upload if file size does not match', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
@@ -563,11 +992,11 @@ describe(AssetUploadService.name, () => {
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
     });
 
-    it('should cancel asset if checksum does not match', async () => {
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue({
+    it('should cancel upload if checksum does not match', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum: Buffer.from('expected-checksum'),
         fileModifiedAt: new Date(),
@@ -581,11 +1010,11 @@ describe(AssetUploadService.name, () => {
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
     });
 
-    it('should cancel asset if file does not exist', async () => {
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue({
+    it('should cancel upload if file does not exist', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
@@ -599,11 +1028,11 @@ describe(AssetUploadService.name, () => {
       const result = await sut.removeStaleUpload({ id: assetId });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
     });
 
-    it('should cancel asset if stat fails with permission error', async () => {
-      mocks.assetJob.getForPartialAssetCleanupJob.mockResolvedValue({
+    it('should cancel upload if stat fails with permission error', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
@@ -617,7 +1046,7 @@ describe(AssetUploadService.name, () => {
       const result = await sut.removeStaleUpload({ id: assetId });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.asset.removeAndDecrementQuota).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
     });
   });
 });

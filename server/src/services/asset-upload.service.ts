@@ -13,21 +13,10 @@ import { OnEvent, OnJob } from 'src/decorators.js';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
-import {
-  AssetMetadataKey,
-  AssetStatus,
-  AssetType,
-  AssetVisibility,
-  ChecksumAlgorithm,
-  ImmichWorker,
-  JobName,
-  JobStatus,
-  QueueName,
-  StorageFolder,
-} from 'src/enum.js';
+import { AssetType, ImmichWorker, JobName, JobStatus, QueueName, StorageFolder } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireUploadAccess } from 'src/utils/access.js';
-import { isAssetChecksumConstraint } from 'src/utils/database.js';
+import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { withRetry } from 'src/utils/misc.js';
 
@@ -65,8 +54,8 @@ export class AssetUploadService extends BaseService {
     const isResumable = version && uploadComplete !== undefined;
     const { backup } = await this.getConfig({ withCache: true });
 
-    // RUFH-FIX [step 11]: validate the declared length BEFORE onStart. onStart creates the asset record and reserves
-    // quota, so rejecting afterwards left a partial record behind that a retry then collided with as a "duplicate".
+    // RUFH-FIX [step 11]: validate the declared length BEFORE onStart. onStart creates the upload record, so rejecting
+    // afterwards left an unfinished record behind that a retry then collided with as a "duplicate".
     if (isComplete && uploadLength !== contentLength) {
       return this.sendInconsistentLength(res);
     }
@@ -76,10 +65,10 @@ export class AssetUploadService extends BaseService {
       return this.sendInconsistentLength(res);
     }
 
-    const { id, path, status, isDuplicate } = await this.onStart(auth, dto);
+    const { id, path, isDuplicate, isComplete: isAlreadyComplete } = await this.onStart(auth, dto);
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
-      if (status !== AssetStatus.Partial) {
+      if (isAlreadyComplete) {
         return this.sendAlreadyCompleted(res);
       }
 
@@ -99,8 +88,9 @@ export class AssetUploadService extends BaseService {
     await this.databaseRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
-        const existingAsset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
-        if (existingAsset?.status !== AssetStatus.Partial) {
+        // RUFH-FIX [step 17]: the upload is unfinished as long as its record exists
+        const existingUpload = await this.assetUploadRepository.get(id, auth.user.id);
+        if (!existingUpload) {
           return this.sendAlreadyCompleted(res);
         }
       }
@@ -128,7 +118,10 @@ export class AssetUploadService extends BaseService {
         return await this.sendChecksumMismatch(res, id, path);
       }
 
-      await this.onComplete({ id, path, fileModifiedAt: assetData.fileModifiedAt, sharedLink: auth.sharedLink });
+      const completionData = { id, path, fileModifiedAt: assetData.fileModifiedAt, sharedLink: auth.sharedLink };
+      if (!(await this.onComplete(completionData))) {
+        return this.sendAlreadyCompleted(res);
+      }
       res.status(200).send({ id });
     });
   }
@@ -141,16 +134,11 @@ export class AssetUploadService extends BaseService {
     this.setCompleteHeader(res, version, false);
     this.addRequest(id, req);
     return this.databaseRepository.withUuidLock(id, async () => {
-      const completionData = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+      const completionData = await this.assetUploadRepository.get(id, auth.user.id);
       if (!completionData) {
-        res.status(404).send('Asset not found');
-        return;
+        return this.sendNoUpload(auth, id, res);
       }
-      const { fileModifiedAt, path, status, checksum: providedChecksum, size } = completionData;
-
-      if (status !== AssetStatus.Partial) {
-        return this.sendAlreadyCompleted(res);
-      }
+      const { fileModifiedAt, path, checksum: providedChecksum, size } = completionData;
 
       if (uploadLength && size && size !== uploadLength) {
         return this.sendInconsistentLength(res);
@@ -196,7 +184,9 @@ export class AssetUploadService extends BaseService {
         return await this.sendChecksumMismatch(res, id, path);
       }
 
-      await this.onComplete({ id, path, fileModifiedAt, sharedLink: auth.sharedLink });
+      if (!(await this.onComplete({ id, path, fileModifiedAt, sharedLink: auth.sharedLink }))) {
+        return this.sendAlreadyCompleted(res);
+      }
       res.status(200).send({ id });
     });
   }
@@ -206,15 +196,11 @@ export class AssetUploadService extends BaseService {
     requireUploadAccess(auth);
     this.abortExistingRequest(assetId);
     return this.databaseRepository.withUuidLock(assetId, async () => {
-      const asset = await this.assetRepository.getCompletionMetadata(assetId, auth.user.id);
-      if (!asset) {
-        res.status(404).send('Asset not found');
-        return;
+      const upload = await this.assetUploadRepository.get(assetId, auth.user.id);
+      if (!upload) {
+        return this.sendNoUpload(auth, assetId, res);
       }
-      if (asset.status !== AssetStatus.Partial) {
-        return this.sendAlreadyCompleted(res);
-      }
-      await this.onCancel(assetId, asset.path);
+      await this.onCancel(assetId, upload.path);
       res.status(204).send();
     });
   }
@@ -226,14 +212,17 @@ export class AssetUploadService extends BaseService {
     const { backup } = await this.getConfig({ withCache: true });
     this.abortExistingRequest(id);
     return this.databaseRepository.withUuidLock(id, async () => {
-      const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+      // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
+      // this id means the upload completed (the asset keeps the id of the upload).
+      const upload = await this.assetUploadRepository.get(id, auth.user.id);
+      const asset = upload ?? (await this.assetRepository.getCompletionMetadata(id, auth.user.id));
       if (!asset) {
         res.status(404).send('Asset not found');
         return;
       }
 
       const offset = await this.getCurrentOffset(asset.path);
-      this.setCompleteHeader(res, version, asset.status !== AssetStatus.Partial);
+      this.setCompleteHeader(res, version, !upload);
       res.status(204).setHeader('Upload-Offset', offset.toString()).setHeader('Cache-Control', 'no-store');
       const { size } = asset;
       if (size !== null && size > 0) {
@@ -257,9 +246,9 @@ export class AssetUploadService extends BaseService {
     const config = await this.getConfig({ withCache: false });
     const createdBefore = DateTime.now().minus({ hours: config.backup.upload.maxAgeHours }).toJSDate();
     let jobs: JobItem[] = [];
-    const assets = this.assetJobRepository.streamForPartialAssetCleanupJob(createdBefore);
-    for await (const asset of assets) {
-      jobs.push({ name: JobName.PartialAssetCleanup, data: asset });
+    const uploads = this.assetUploadRepository.streamStale(createdBefore);
+    for await (const upload of uploads) {
+      jobs.push({ name: JobName.PartialAssetCleanup, data: upload });
       if (!(jobs.length >= JOBS_ASSET_PAGINATION_SIZE)) {
         continue;
       }
@@ -273,21 +262,26 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
   removeStaleUpload({ id }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
     return this.databaseRepository.withUuidLock(id, async () => {
-      const asset = await this.assetJobRepository.getForPartialAssetCleanupJob(id);
-      if (!asset) {
+      const upload = await this.assetUploadRepository.getForCleanupJob(id);
+      if (!upload) {
         return JobStatus.Skipped;
       }
-      const { checksum, fileModifiedAt, path, size } = asset;
+      const { checksum, fileModifiedAt, path, size } = upload;
+      let isWhole = false;
       try {
         const stat = await this.storageRepository.stat(path);
         // RUFH-FIX [step 12]: compare the bytes. `===` on two Buffers compares object identity, which is never true for
         // the freshly computed hash, so finished uploads were always cancelled instead of completed.
-        if (size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path))) {
-          await this.onComplete({ id, path, fileModifiedAt });
-          return JobStatus.Success;
-        }
+        isWhole = size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path));
       } catch (error: any) {
         this.logger.debugFn(() => `Failed to check upload file ${path}: ${error.message}`);
+      }
+      if (isWhole) {
+        // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does
+        // not end in onCancel, which would delete the file of a finished asset. When an asset with the checksum
+        // exists, onComplete has removed the upload already.
+        await this.onComplete({ id, path, fileModifiedAt });
+        return JobStatus.Success;
       }
       await this.onCancel(id, path);
       return JobStatus.Success;
@@ -297,7 +291,7 @@ export class AssetUploadService extends BaseService {
   async onStart(
     auth: AuthDto,
     { assetData, checksum, uploadLength }: StartUploadDto,
-  ): Promise<{ id: string; path: string; status: AssetStatus; isDuplicate: boolean }> {
+  ): Promise<{ id: string; path: string; isDuplicate: boolean; isComplete: boolean }> {
     const assetId = this.cryptoRepository.randomUUID();
     const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
     const extension = extname(assetData.filename);
@@ -308,55 +302,85 @@ export class AssetUploadService extends BaseService {
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
+    // RUFH-FIX [step 17]: check only; nothing is charged until the upload completes (see
+    // AssetUploadRepository.complete for the alternative).
     this.validateQuota(auth, uploadLength);
 
+    // RUFH-FIX [step 17]: the two tables are not linked by a constraint, so ask first whether the file is already an
+    // asset. `path` is not used in that case. An asset that appears later is caught when the upload completes.
+    const asset = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
+    if (asset) {
+      return { id: asset.id, path, isDuplicate: true, isComplete: true };
+    }
+
+    // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload` and becomes an asset only when it is
+    // complete (see onComplete), so standard apps, web and CLI never meet it (issue #1). The record is created before
+    // the file, so the integrity check never finds a file that no record names.
+    // Alternatives not taken: keep it in `asset` with status `partial` and filter every query, event and job (the
+    // original PR; build-plan document, S5); let a standard upload replace the partial, or complete it in place; hide
+    // partials from the duplicate checks and answer 409; leave partials out of the unique checksum index; count a
+    // partial as a duplicate only while it was recently active; only shorten the cleanup window.
     try {
-      await this.assetRepository.createWithMetadata(
-        {
-          id: assetId,
-          ownerId: auth.user.id,
-          libraryId: null,
-          checksum,
-          checksumAlgorithm: ChecksumAlgorithm.sha1File,
-          originalPath: path,
-          fileCreatedAt: assetData.fileCreatedAt,
-          fileModifiedAt: assetData.fileModifiedAt,
-          localDateTime: assetData.fileCreatedAt,
-          type,
-          isFavorite: assetData.isFavorite,
-          livePhotoVideoId: assetData.livePhotoVideoId,
-          visibility: AssetVisibility.Hidden,
-          originalFileName: assetData.filename,
-          status: AssetStatus.Partial,
-        },
-        uploadLength,
-        assetData.iCloudId ? [{ key: AssetMetadataKey.MobileApp, value: { iCloudId: assetData.iCloudId } }] : undefined,
-      );
+      await this.assetUploadRepository.create({
+        id: assetId,
+        ownerId: auth.user.id,
+        checksum,
+        size: uploadLength,
+        path,
+        originalFileName: assetData.filename,
+        fileCreatedAt: assetData.fileCreatedAt,
+        fileModifiedAt: assetData.fileModifiedAt,
+        isFavorite: assetData.isFavorite,
+        livePhotoVideoId: assetData.livePhotoVideoId,
+        iCloudId: assetData.iCloudId,
+      });
     } catch (error: any) {
-      if (!isAssetChecksumConstraint(error)) {
-        this.logger.error(`Error creating upload asset record: ${error.message}`);
+      if (!isAssetUploadChecksumConstraint(error)) {
+        this.logger.error(`Error creating upload record: ${error.message}`);
         throw new InternalServerErrorException('Error creating asset');
       }
 
-      const duplicate = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
+      const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum);
       if (!duplicate) {
         throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
       }
 
-      // RUFH-FIX [step 9]: return the existing asset's path, not the freshly generated one. The row keeps its original
-      // path, so writing the bytes to a new path would leave the asset pointing at the truncated partial file.
-      return { id: duplicate.id, path: duplicate.originalPath, status: duplicate.status, isDuplicate: true };
+      // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
+      // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
+      return { id: duplicate.id, path: duplicate.path, isDuplicate: true, isComplete: false };
     }
 
-    return { id: assetId, path, status: AssetStatus.Partial, isDuplicate: false };
+    return { id: assetId, path, isDuplicate: false, isComplete: false };
   }
 
-  async onComplete({ id, path, fileModifiedAt, sharedLink }: CompletionData) {
+  // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
+  // checksum exists; the upload is removed then and the caller answers "already completed".
+  async onComplete({ id, path, fileModifiedAt, sharedLink }: CompletionData): Promise<boolean> {
     this.logger.log('Completing upload for asset', id);
-    const asset = await withRetry(() => this.assetRepository.setComplete(id, sharedLink));
+    const type = mimeTypes.assetType(path);
+    let isDuplicate = false;
+    const asset = await withRetry(async () => {
+      try {
+        return await this.assetUploadRepository.complete(id, type, sharedLink);
+      } catch (error: any) {
+        // RUFH-FIX [step 17]: caught here so that withRetry does not repeat a failure that cannot go away
+        if (!isAssetChecksumConstraint(error)) {
+          throw error;
+        }
+        isDuplicate = true;
+      }
+    });
+    if (isDuplicate) {
+      // RUFH-FIX [step 17]: a finished asset with the same checksum appeared while this upload was running (for
+      // example a legacy upload of the same file). The upload is removed and the client is told "already completed".
+      // Not possible in the original PR and the build-plan document, where the legacy upload is told "duplicate"
+      // instead (issue #1).
+      await this.onCancel(id, path);
+      return false;
+    }
     if (!asset) {
       this.logger.error(`Failed to mark asset ${id} as complete: not found or already completed`);
-      return;
+      return true;
     }
 
     try {
@@ -367,12 +391,15 @@ export class AssetUploadService extends BaseService {
     }
     const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
     await withRetry(() => this.jobRepository.queue(jobData));
+    return true;
   }
 
+  // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. Nothing was
+  // charged at the start, so the quota is not touched.
   async onCancel(assetId: string, path: string): Promise<void> {
     this.logger.log('Cancelling upload for asset', assetId);
     await withRetry(() => this.storageRepository.unlink(path));
-    await withRetry(() => this.assetRepository.removeAndDecrementQuota(assetId));
+    await withRetry(() => this.assetUploadRepository.remove(assetId));
   }
 
   private addRequest(assetId: string, req: Readable) {
@@ -450,6 +477,16 @@ export class AssetUploadService extends BaseService {
       type: 'https://iana.org/assignments/http-problem-types#completed-upload',
       title: 'upload is already completed',
     });
+  }
+
+  // RUFH-FIX [step 17]: there is no unfinished upload with this id. If an asset has the id, the upload completed
+  // (the asset keeps the id of the upload); otherwise it never existed or was removed.
+  private async sendNoUpload(auth: AuthDto, id: string, res: Response): Promise<void> {
+    const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+    if (asset) {
+      return this.sendAlreadyCompleted(res);
+    }
+    res.status(404).send('Asset not found');
   }
 
   private sendOffsetMismatch(res: Response, expected: number, actual: number): void {

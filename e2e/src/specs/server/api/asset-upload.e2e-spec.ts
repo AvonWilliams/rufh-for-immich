@@ -981,7 +981,7 @@ describe('/upload', () => {
       expect(headResponse.status).toBe(404);
     });
 
-    it('should update quota usage', async () => {
+    it('should not change quota usage', async () => {
       const content = randomBytes(200);
       const response = await request(app)
         .post('/upload')
@@ -994,8 +994,9 @@ describe('/upload', () => {
         .send(content);
       const uploadResource = response.headers['location'];
 
+      // RUFH-FIX [step 17]: an unfinished upload does not count against the quota; it is charged at completion
       const userDataBefore = await getMyUser({ headers: asBearerAuth(cancelQuotaUser.accessToken) });
-      expect(userDataBefore).toEqual(expect.objectContaining({ quotaUsageInBytes: 200 }));
+      expect(userDataBefore).toEqual(expect.objectContaining({ quotaUsageInBytes: 0 }));
 
       const { status } = await request(baseUrl)
         .delete(uploadResource)
@@ -1075,6 +1076,70 @@ describe('/upload', () => {
         .set('Upload-Draft-Interop-Version', '8');
 
       expect(status).toBe(404);
+    });
+  });
+
+  // RUFH-FIX [step 17]: an unfinished upload is not an asset, so the endpoints that standard apps, web and CLI use do
+  // not see it. A standard upload of the same file goes through, and the unfinished upload then ends as "completed".
+  describe('unfinished upload and the standard upload endpoints', () => {
+    it('should not expose an unfinished upload as an asset or as a duplicate', async () => {
+      const content = randomBytes(2048);
+      const sha1 = createHash('sha1').update(content).digest();
+      const startResponse = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', makeAssetData({ filename: 'unfinished.jpg' }))
+        .set('Repr-Digest', `sha=:${sha1.toString('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', '2048')
+        .send(content.subarray(0, 1024));
+      expect(startResponse.status).toBe(201);
+      const uploadResource = startResponse.headers['location'];
+      const uploadId = uploadResource.split('/').pop();
+
+      const assetResponse = await request(app)
+        .get(`/assets/${uploadId}`)
+        .set('Authorization', `Bearer ${user.accessToken}`);
+      expect(assetResponse.status).toBe(400);
+
+      const checkResponse = await request(app)
+        .post('/assets/bulk-upload-check')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ assets: [{ id: 'local-id', checksum: sha1.toString('hex') }] });
+      expect(checkResponse.status).toBe(200);
+      expect(checkResponse.body).toEqual({ results: [{ id: 'local-id', action: 'accept' }] });
+
+      const legacyResponse = await request(app)
+        .post('/assets')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('x-immich-checksum', sha1.toString('hex'))
+        .field('fileCreatedAt', new Date().toISOString())
+        .field('fileModifiedAt', new Date().toISOString())
+        .attach('assetData', content, 'unfinished.jpg');
+      expect(legacyResponse.status).toBe(201);
+      expect(legacyResponse.body).toEqual({ id: expect.any(String), status: 'created' });
+      expect(legacyResponse.body.id).not.toBe(uploadId);
+
+      const patchResponse = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .send(content.subarray(1024));
+      expect(patchResponse.status).toBe(400);
+      expect(patchResponse.body).toEqual({
+        type: 'https://iana.org/assignments/http-problem-types#completed-upload',
+        title: 'upload is already completed',
+      });
+
+      const headResponse = await request(baseUrl)
+        .head(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8');
+      expect(headResponse.status).toBe(404);
     });
   });
 

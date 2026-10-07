@@ -1,0 +1,469 @@
+import { BadRequestException } from '@nestjs/common';
+import { Kysely } from 'kysely';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { PassThrough, Writable } from 'node:stream';
+import { StorageCore } from 'src/cores/storage.core.js';
+import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
+import { AuthDto } from 'src/dtos/auth.dto.js';
+import {
+  AssetStatus,
+  AssetType,
+  AssetVisibility,
+  JobName,
+  JobStatus,
+  SyncEntityType,
+  SyncRequestType,
+} from 'src/enum.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
+import { DatabaseRepository } from 'src/repositories/database.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
+import { DB } from 'src/schema/index.js';
+import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { AssetUploadService } from 'src/services/asset-upload.service.js';
+import { SyncTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
+import { factory } from 'test/small.factory.js';
+import { getKyselyDB } from 'test/utils.js';
+
+let defaultDatabase: Kysely<DB>;
+
+const SIZE = 600;
+const completedUploadProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#completed-upload',
+  title: 'upload is already completed',
+};
+
+// The resumable upload service and the legacy upload service (`POST /assets`, the path every standard app, the web
+// and the CLI use) work on the same real database. Only the disk, the job queue and the events are mocked.
+const setup = () => {
+  const { sut, ctx } = newMediumService(AssetUploadService, {
+    database: defaultDatabase,
+    real: [
+      AssetUploadRepository,
+      AssetRepository,
+      ConfigRepository,
+      DatabaseRepository,
+      SystemMetadataRepository,
+      UserRepository,
+    ],
+    mock: [CryptoRepository, EventRepository, JobRepository, LoggingRepository, StorageRepository, WebsocketRepository],
+  });
+  const { sut: legacy, ctx: legacyCtx } = newMediumService(AssetMediaService, {
+    database: defaultDatabase,
+    real: [AccessRepository, AlbumRepository, AssetRepository, SharedLinkRepository, UserRepository],
+    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+  });
+  legacyCtx.getMock(StorageRepository).utimes.mockResolvedValue();
+  legacyCtx.getMock(EventRepository).emit.mockResolvedValue();
+  legacyCtx.getMock(JobRepository).queue.mockResolvedValue();
+
+  const storage = ctx.getMock(StorageRepository);
+  const crypto = ctx.getMock(CryptoRepository);
+  crypto.randomUUID.mockImplementation(() => randomUUID());
+  storage.mkdir.mockResolvedValue(void 0);
+  storage.unlink.mockResolvedValue();
+  storage.utimes.mockResolvedValue();
+  storage.createOrAppendWriteStream.mockImplementation(
+    () => new Writable({ write: (_chunk, _encoding, callback) => callback() }),
+  );
+  ctx.getMock(WebsocketRepository).serverSend.mockReturnValue(void 0);
+  ctx.getMock(EventRepository).emit.mockResolvedValue();
+  ctx.getMock(JobRepository).queue.mockResolvedValue();
+  ctx.getMock(JobRepository).queueAll.mockResolvedValue();
+
+  return { sut, ctx, legacy, storage, crypto };
+};
+
+type Context = ReturnType<typeof setup>;
+
+const createRes = () => {
+  const res: any = {};
+  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType']) {
+    res[method] = vitest.fn().mockReturnValue(res);
+  }
+  return res;
+};
+
+const newRequest = (data?: Buffer) => {
+  const req = new PassThrough();
+  req.end(data);
+  return req;
+};
+
+// POST /upload with the first 100 bytes of a 600 byte file; returns the upload id from the Location header
+const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size = SIZE) => {
+  const res = createRes();
+  await sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
+    assetData: {
+      filename: 'photo.jpg',
+      deviceAssetId: 'device-asset-1',
+      deviceId: 'device-1',
+      fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+      fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+    },
+    checksum,
+    uploadLength: size,
+    uploadComplete: false,
+    contentLength: 100,
+    version: 8,
+  } as any);
+  expect(res.status).toHaveBeenCalledWith(201);
+  const location = res.set.mock.calls.find(([name]: [string]) => name === 'Location')[1] as string;
+  return location.replace('/api/upload/', '');
+};
+
+// the last PATCH: every byte is on disk, the request only says "complete"
+const finishUpload = async ({ sut, storage, crypto }: Context, auth: AuthDto, id: string, fileHash: Buffer) => {
+  const res = createRes();
+  storage.stat.mockResolvedValue({ size: SIZE } as any);
+  crypto.hashFile.mockResolvedValue(fileHash);
+  await sut.resumeUpload(auth, newRequest(), res, id, {
+    uploadOffset: SIZE,
+    contentLength: 0,
+    uploadComplete: true,
+    uploadLength: undefined,
+    version: 8,
+  } as any);
+  return res;
+};
+
+const getStatus = async ({ sut }: Context, auth: AuthDto, id: string) => {
+  const res = createRes();
+  await sut.getUploadStatus(auth, res, id, { version: 8 } as any);
+  return res;
+};
+
+const getAssets = ({ ctx }: Context, ownerId: string) =>
+  ctx.database.selectFrom('asset').select(['id', 'status', 'visibility']).where('ownerId', '=', ownerId).execute();
+
+const getUploads = ({ ctx }: Context, ownerId: string) =>
+  ctx.database.selectFrom('asset_upload').select(['id', 'path']).where('ownerId', '=', ownerId).execute();
+
+const getQuota = async ({ ctx }: Context, userId: string) => {
+  const user = await ctx.database
+    .selectFrom('user')
+    .select('quotaUsageInBytes')
+    .where('id', '=', userId)
+    .executeTakeFirstOrThrow();
+  return Number(user.quotaUsageInBytes);
+};
+
+const legacyFile = (checksum: Buffer) => mediumFactory.uploadFile({ checksum, size: SIZE });
+const legacyDto = () => ({ fileModifiedAt: new Date(), fileCreatedAt: new Date(), assetData: Buffer.from('data') });
+const bulkCheck = ({ legacy }: Context, auth: AuthDto, checksum: Buffer) =>
+  legacy.bulkUploadCheck(auth, { assets: [{ id: 'local-1', checksum: checksum.toString('hex') }] });
+
+beforeAll(async () => {
+  defaultDatabase = await getKyselyDB();
+  StorageCore.setMediaLocation('/data');
+});
+
+afterAll(() => {
+  StorageCore.reset();
+});
+
+// RUFH-FIX [step 17]: an unfinished resumable upload is a row in `asset_upload`, not an asset. These tests prove
+// against a real Postgres that the legacy upload path does not see it, and what happens when both paths meet.
+describe(AssetUploadService.name, () => {
+  it('should start an upload without creating an asset or charging the quota', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+
+    const id = await startUpload(test, auth, checksum);
+
+    await expect(getUploads(test, user.id)).resolves.toEqual([{ id, path: expect.stringContaining(`${id}.jpg`) }]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+  });
+
+  it('should not report an unfinished upload as a duplicate to the legacy upload checks', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    await startUpload(test, auth, checksum);
+
+    // the `x-immich-checksum` pre-check of POST /assets
+    await expect(test.legacy.getUploadAssetIdByChecksum(auth, checksum.toString('hex'))).resolves.toBeUndefined();
+    // POST /assets/bulk-upload-check
+    await expect(bulkCheck(test, auth, checksum)).resolves.toEqual({
+      results: [{ id: 'local-1', action: AssetUploadAction.ACCEPT }],
+    });
+  });
+
+  it('should answer HEAD and cancel from the upload, and leave no trace after the cancel', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20));
+    const [{ path }] = await getUploads(test, user.id);
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+    const status = await getStatus(test, auth, id);
+    expect(status.status).toHaveBeenCalledWith(204);
+    expect(status.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
+    expect(status.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+    expect(status.setHeader).toHaveBeenCalledWith('Upload-Length', SIZE.toString());
+
+    const res = createRes();
+    await test.sut.cancelUpload(auth, id, res);
+
+    expect(res.status).toHaveBeenCalledWith(204);
+    expect(test.storage.unlink).toHaveBeenCalledWith(path);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+    // no asset was deleted, so the sync stream has no delete to send
+    await expect(
+      test.ctx.database.selectFrom('asset_audit').select('id').where('assetId', '=', id).execute(),
+    ).resolves.toEqual([]);
+    const gone = await getStatus(test, auth, id);
+    expect(gone.status).toHaveBeenCalledWith(404);
+  });
+
+  it('should create the asset with the id of the upload when the upload completes', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+
+    const res = await finishUpload(test, auth, id, checksum);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.send).toHaveBeenCalledWith({ id });
+    await expect(getAssets(test, user.id)).resolves.toEqual([
+      { id, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
+    ]);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+    expect(test.ctx.getMock(JobRepository).queue).toHaveBeenCalledWith({
+      name: JobName.AssetExtractMetadata,
+      data: { id, source: 'upload' },
+    });
+
+    // the upload URL keeps answering after completion, now from the asset
+    const status = await getStatus(test, auth, id);
+    expect(status.status).toHaveBeenCalledWith(204);
+    expect(status.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
+    const cancel = createRes();
+    await test.sut.cancelUpload(auth, id, cancel);
+    expect(cancel.send).toHaveBeenCalledWith(completedUploadProblem);
+    await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
+  });
+
+  it('should report a completed resumable upload as a duplicate to a later legacy upload', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+    await finishUpload(test, auth, id, checksum);
+
+    await expect(bulkCheck(test, auth, checksum)).resolves.toEqual({
+      results: [
+        {
+          id: 'local-1',
+          action: AssetUploadAction.REJECT,
+          reason: AssetRejectReason.DUPLICATE,
+          assetId: id,
+          isTrashed: false,
+        },
+      ],
+    });
+    await expect(test.legacy.uploadAsset(auth, legacyDto(), legacyFile(checksum))).resolves.toEqual({
+      id,
+      status: AssetMediaStatus.DUPLICATE,
+    });
+    await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
+  });
+
+  it('should let a legacy upload of the same file finish and then end the unfinished upload as completed', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+    const [{ path }] = await getUploads(test, user.id);
+
+    // a standard client uploads the whole file while the resumable upload is unfinished
+    const legacy = await test.legacy.uploadAsset(auth, legacyDto(), legacyFile(checksum));
+    expect(legacy).toEqual({ id: expect.any(String), status: AssetMediaStatus.CREATED });
+    expect(legacy.id).not.toBe(id);
+
+    // the unfinished upload is still there
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+    const status = await getStatus(test, auth, id);
+    expect(status.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
+
+    // its last request loses against the asset that now exists
+    const res = await finishUpload(test, auth, id, checksum);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    expect(test.storage.unlink).toHaveBeenCalledWith(path);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([
+      { id: legacy.id, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
+    ]);
+    // the resumable side charged nothing (the legacy side charges through the AssetCreate event, mocked here)
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+    expect(test.ctx.getMock(JobRepository).queue).not.toHaveBeenCalled();
+    const gone = await getStatus(test, auth, id);
+    expect(gone.status).toHaveBeenCalledWith(404);
+  });
+
+  it('should answer completed-upload to a resumable start when a legacy upload of the file is finished', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    await test.legacy.uploadAsset(auth, legacyDto(), legacyFile(checksum));
+
+    const res = createRes();
+    await test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
+      assetData: { filename: 'photo.jpg', fileCreatedAt: new Date(), fileModifiedAt: new Date() },
+      checksum,
+      uploadLength: SIZE,
+      uploadComplete: false,
+      contentLength: 100,
+      version: 8,
+    } as any);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
+    expect(test.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+  });
+
+  it('should remove the upload and create nothing when the checksum does not match at completion', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20));
+    const [{ path }] = await getUploads(test, user.id);
+
+    const res = await finishUpload(test, auth, id, randomBytes(20));
+
+    expect(res.status).toHaveBeenCalledWith(460);
+    expect(test.storage.unlink).toHaveBeenCalledWith(path);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+  });
+
+  it('should check the quota at the start and charge it at completion', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser({ quotaSizeInBytes: 1000 });
+    const auth = factory.auth({ user: { id: user.id, quotaSizeInBytes: 1000, quotaUsageInBytes: 0 } });
+    const checksum = randomBytes(20);
+
+    // larger than the quota: refused before anything is stored
+    await expect(startUpload(test, auth, randomBytes(20), 1001)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+
+    // an unfinished upload reserves nothing, so a second start that fits on its own is accepted as well
+    const id = await startUpload(test, auth, checksum);
+    await startUpload(test, auth, randomBytes(20));
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+
+    await finishUpload(test, auth, id, checksum);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+
+  it('should complete a stale upload whose file is whole, and remove one whose file is not', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const wholeChecksum = randomBytes(20);
+    const newStaleUpload = async (checksum: Buffer) => {
+      const id = randomUUID();
+      await test.ctx.get(AssetUploadRepository).create({
+        id,
+        ownerId: user.id,
+        checksum,
+        size: SIZE,
+        path: `/data/upload/${user.id}/ab/cd/${id}.jpg`,
+        originalFileName: 'photo.jpg',
+        fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+        fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+        createdAt: new Date('2020-01-01T00:00:00.000Z'),
+      });
+      return id;
+    };
+    const whole = await newStaleUpload(wholeChecksum);
+    const broken = await newStaleUpload(randomBytes(20));
+
+    await test.sut.removeStaleUploads();
+    const queued = test.ctx.getMock(JobRepository).queueAll.mock.calls.flatMap(([jobs]) => jobs);
+    expect(queued).toEqual(
+      expect.arrayContaining([
+        { name: JobName.PartialAssetCleanup, data: { id: whole } },
+        { name: JobName.PartialAssetCleanup, data: { id: broken } },
+      ]),
+    );
+
+    test.storage.stat.mockResolvedValue({ size: SIZE } as any);
+    test.crypto.hashFile.mockResolvedValue(wholeChecksum);
+    await expect(test.sut.removeStaleUpload({ id: whole })).resolves.toBe(JobStatus.Success);
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+    await expect(test.sut.removeStaleUpload({ id: broken })).resolves.toBe(JobStatus.Success);
+    await expect(test.sut.removeStaleUpload({ id: broken })).resolves.toBe(JobStatus.Skipped);
+
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([
+      { id: whole, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
+    ]);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+});
+
+// RUFH-FIX [step 17]: the sync stream is what the standard mobile app reads to decide which files are backed up
+describe(`${AssetUploadService.name} and the sync stream`, () => {
+  it('should not sync an unfinished or cancelled upload, and sync the asset once when the upload completes', async () => {
+    const ctx = new SyncTestContext(defaultDatabase);
+    const { auth } = await ctx.newSyncAuthUser();
+    const uploads = ctx.get(AssetUploadRepository);
+    const newUpload = () => {
+      const id = randomUUID();
+      return {
+        id,
+        ownerId: auth.user.id,
+        checksum: randomBytes(20),
+        size: SIZE,
+        path: `/data/upload/${auth.user.id}/ab/cd/${id}.jpg`,
+        originalFileName: 'photo.jpg',
+        fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+        fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+      };
+    };
+    const cancelled = newUpload();
+    const completed = newUpload();
+    await uploads.create(cancelled);
+    await uploads.create(completed);
+
+    await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetsV2]);
+
+    await uploads.remove(cancelled.id);
+    await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetsV2]);
+
+    await uploads.complete(completed.id, AssetType.Image);
+    const response = await ctx.syncStream(auth, [SyncRequestType.AssetsV2]);
+    expect(response).toEqual([
+      expect.objectContaining({ type: SyncEntityType.AssetV2, data: expect.objectContaining({ id: completed.id }) }),
+      expect.objectContaining({ type: SyncEntityType.SyncCompleteV1 }),
+    ]);
+  });
+});

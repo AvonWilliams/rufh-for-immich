@@ -282,6 +282,24 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
+  // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
+  describe('getForCleanupJob', () => {
+    it('should return the upload by id alone', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await expect(sut.getForCleanupJob(upload.id)).resolves.toEqual({
+        path: upload.path,
+        size: upload.size,
+        checksum: upload.checksum,
+        fileModifiedAt: upload.fileModifiedAt,
+      });
+      await expect(sut.getForCleanupJob(randomUUID())).resolves.toBeUndefined();
+    });
+  });
+
   describe('remove', () => {
     it('should delete the upload and leave the quota and the assets alone', async () => {
       const { ctx, sut } = setup();

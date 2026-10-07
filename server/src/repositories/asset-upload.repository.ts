@@ -27,6 +27,16 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
+  // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
+  @GenerateSql({ params: [DummyValue.UUID] })
+  getForCleanupJob(id: string) {
+    return this.db
+      .selectFrom('asset_upload')
+      .select(['path', 'size', 'checksum', 'fileModifiedAt'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+  }
+
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.BUFFER] })
   getByChecksum(ownerId: string, checksum: Buffer) {
     return this.db
@@ -100,6 +110,10 @@ export class AssetUploadRepository {
           .execute();
       }
 
+      // RUFH-FIX [step 17]: the quota is charged here, when the upload completes, as the legacy upload does (check
+      // before, charge after). Alternative (build-plan document and the original PR): charge the full declared size
+      // when the upload starts and refund it on cancel; an abandoned upload then holds the quota for up to
+      // maxAgeHours and can make a standard client's upload fail (issue #37).
       await tx
         .updateTable('user')
         .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
