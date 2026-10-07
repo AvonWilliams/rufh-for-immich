@@ -15,6 +15,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   "iCloudId" character varying,
   "createdAt" timestamp with time zone NOT NULL DEFAULT now(),
   "updatedAt" timestamp with time zone NOT NULL DEFAULT now(),
+  "updateId" uuid NOT NULL DEFAULT immich_uuid_v7(),
   CONSTRAINT "asset_upload_ownerId_fkey" FOREIGN KEY ("ownerId") REFERENCES "user" ("id") ON UPDATE CASCADE ON DELETE CASCADE,
   CONSTRAINT "UQ_asset_upload_owner_checksum" UNIQUE ("ownerId", "checksum"),
   CONSTRAINT "asset_upload_pkey" PRIMARY KEY ("id")

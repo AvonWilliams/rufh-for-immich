@@ -10,7 +10,7 @@ import {
   Unique,
   UpdateDateColumn,
 } from '@immich/sql-tools';
-import { UpdatedAtTrigger } from 'src/decorators.js';
+import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 
@@ -72,4 +72,9 @@ export class AssetUploadTable {
 
   @UpdateDateColumn()
   updatedAt!: Generated<Timestamp>;
+
+  // RUFH-FIX [step 20]: nothing reads this column (the table is not synced to clients). It is here because the
+  // `updated_at()` function behind the trigger above writes it, and without it every UPDATE on the table fails.
+  @UpdateIdColumn()
+  updateId!: Generated<string>;
 }

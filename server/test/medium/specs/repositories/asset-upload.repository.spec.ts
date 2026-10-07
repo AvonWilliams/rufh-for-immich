@@ -321,6 +321,29 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
+  // RUFH-FIX [step 20]: the "updated at" trigger of the table also writes `updateId`. Without that column every
+  // UPDATE on the table failed (issue #39).
+  describe('update', () => {
+    it('should allow an update and refresh updatedAt', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      const createdAt = new Date(Date.now() - 3_600_000);
+      await sut.create({ ...upload, createdAt, updatedAt: createdAt });
+
+      await ctx.database.updateTable('asset_upload').set({ isFavorite: true }).where('id', '=', upload.id).execute();
+
+      const row = await ctx.database
+        .selectFrom('asset_upload')
+        .select(['isFavorite', 'createdAt', 'updatedAt'])
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(row.isFavorite).toBe(true);
+      expect(row.createdAt).toEqual(createdAt);
+      expect(row.updatedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    });
+  });
+
   describe('streamStale', () => {
     it('should return only uploads created before the given date', async () => {
       const { ctx, sut } = setup();
