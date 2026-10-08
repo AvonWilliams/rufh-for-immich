@@ -65,6 +65,8 @@ export class AssetUploadController {
   @ApiOkResponse({ type: UploadOkDto })
   startUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response): Promise<void> {
     res.setTimeout(SOCKET_TIMEOUT_MS);
+    // RUFH-FIX [step 26]: the socket timeout stops when the body has arrived (see resumeUpload)
+    req.once('end', () => res.setTimeout(0));
     return this.service.startUpload(auth, req, res, validateSyncOrReject(StartUploadDto, req.headers));
   }
 
@@ -82,6 +84,16 @@ export class AssetUploadController {
   @ApiOkResponse({ type: UploadOkDto })
   resumeUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
     res.setTimeout(SOCKET_TIMEOUT_MS);
+    // RUFH-FIX [step 26]: the socket timeout only guards the time in which the body arrives; it is switched off when
+    // the body has ended (issue #10). It counts silence on the socket, and after the last part the server reads the
+    // whole file again for the checksum without sending anything: when that took longer than 30 s Node closed the
+    // connection, the upload still completed, and the client got no answer. 'end' is not emitted for a body that
+    // is cut off or never read, so a stalled request is closed as before. From here on nothing on the server limits
+    // the time until the answer; a ceiling for the whole request is a separate step (build-plan document, S2).
+    // Alternatives not taken: a running SHA-1 that makes the hash short (build-plan document, S9; a later step); a
+    // longer fixed timeout (only moves the file size at which it happens); the checksum in a background job
+    // (changes what the final answer means).
+    req.once('end', () => res.setTimeout(0));
     return this.service.resumeUpload(auth, req, res, id, validateSyncOrReject(ResumeUploadDto, req.headers));
   }
 
