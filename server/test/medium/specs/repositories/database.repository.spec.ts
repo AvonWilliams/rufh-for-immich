@@ -5,6 +5,7 @@ import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
+import { UPLOAD_LOCK_LIMIT } from 'src/utils/upload-limit.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -44,5 +45,81 @@ describe(DatabaseRepository.name, () => {
       // once the holder is gone the lock can be taken as usual
       await expect(sut.withUuidLock(id, () => Promise.resolve('ok'))).resolves.toBe('ok');
     }, 20_000);
+
+    // RUFH-FIX [step 29]: every caller keeps one pooled connection for its lock and needs a second one for its
+    // queries. As many callers as the pool has connections (10) took them all and none could run its query: the
+    // whole pool stalled for ever (issue #9). The callbacks give up after 5 s so that the old code fails this test
+    // instead of hanging, and gives the connections back.
+    it('should not stall the pool when 10 locks for 10 uploads are taken at once', async () => {
+      const { ctx, sut } = setup();
+      let giveUp!: (value: 'stalled') => void;
+      const gaveUp = new Promise<'stalled'>((resolve) => (giveUp = resolve));
+      const timer = setTimeout(() => giveUp('stalled'), 5000);
+      const query = async () => {
+        await sql`SELECT 1`.execute(ctx.database);
+        return 'ok' as const;
+      };
+
+      const results = await Promise.allSettled(
+        Array.from({ length: 10 }, () => sut.withUuidLock(randomUUID(), () => Promise.race([query(), gaveUp]))),
+      );
+      clearTimeout(timer);
+
+      const values = results.map((result) => (result.status === 'fulfilled' ? result.value : result.reason));
+      expect(values.filter((value) => value === 'stalled')).toHaveLength(0);
+      expect(values.filter((value) => value === 'ok')).toHaveLength(UPLOAD_LOCK_LIMIT);
+      expect(values.filter((value) => value instanceof ServiceUnavailableException)).toHaveLength(
+        10 - UPLOAD_LOCK_LIMIT,
+      );
+      // every place is free again
+      await expect(
+        Promise.all(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => sut.withUuidLock(randomUUID(), query))),
+      ).resolves.toEqual(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => 'ok'));
+    }, 20_000);
+
+    // RUFH-FIX [step 29]: a caller that waits for a lock holds a connection too, so it counts; and its place is free
+    // again when the wait ends with the 503 of step 14
+    it('should count the callers that wait for a lock, and free their places when the wait times out', async () => {
+      const { ctx, sut } = setup();
+      const id = randomUUID();
+      const callback = vitest.fn();
+
+      await ctx.database.connection().execute(async (holder) => {
+        await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
+        try {
+          const waiters = Array.from({ length: UPLOAD_LOCK_LIMIT }, () => sut.withUuidLock(id, callback));
+          const settled = Promise.allSettled(waiters);
+          // another upload is turned away at once, not after the lock timeout
+          const start = Date.now();
+          await expect(sut.withUuidLock(randomUUID(), callback)).rejects.toThrow('Too many uploads are running');
+          expect(Date.now() - start).toBeLessThan(2000);
+          for (const result of await settled) {
+            expect(result).toMatchObject({
+              status: 'rejected',
+              reason: { message: 'Upload is busy, try again later' },
+            });
+          }
+        } finally {
+          await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${id}, 0))`.execute(holder);
+        }
+      });
+
+      expect(callback).not.toHaveBeenCalled();
+      await expect(
+        Promise.all(
+          Array.from({ length: UPLOAD_LOCK_LIMIT }, () => sut.withUuidLock(randomUUID(), () => Promise.resolve('ok'))),
+        ),
+      ).resolves.toEqual(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => 'ok'));
+    }, 30_000);
+
+    it('should free the place of a caller whose callback fails', async () => {
+      const { sut } = setup();
+      for (let i = 0; i < UPLOAD_LOCK_LIMIT + 1; i++) {
+        await expect(sut.withUuidLock(randomUUID(), () => Promise.reject(new Error('request closed')))).rejects.toThrow(
+          'request closed',
+        );
+      }
+      await expect(sut.withUuidLock(randomUUID(), () => Promise.resolve('ok'))).resolves.toBe('ok');
+    });
   });
 });

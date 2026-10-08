@@ -1,5 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 import { StorageCore } from 'src/cores/storage.core.js';
@@ -32,6 +32,7 @@ import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
+import { UPLOAD_LOCK_LIMIT } from 'src/utils/upload-limit.js';
 import { SyncTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -46,9 +47,9 @@ const completedUploadProblem = {
 
 // The resumable upload service and the legacy upload service (`POST /assets`, the path every standard app, the web
 // and the CLI use) work on the same real database. Only the disk, the job queue and the events are mocked.
-const setup = () => {
+const setup = (database = defaultDatabase) => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
-    database: defaultDatabase,
+    database,
     real: [
       AssetUploadRepository,
       AssetRepository,
@@ -60,7 +61,7 @@ const setup = () => {
     mock: [CryptoRepository, EventRepository, JobRepository, LoggingRepository, StorageRepository, WebsocketRepository],
   });
   const { sut: legacy, ctx: legacyCtx } = newMediumService(AssetMediaService, {
-    database: defaultDatabase,
+    database,
     real: [AccessRepository, AlbumRepository, AssetRepository, SharedLinkRepository, UserRepository],
     mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
@@ -121,6 +122,14 @@ const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, si
   expect(res.status).toHaveBeenCalledWith(201);
   const location = res.set.mock.calls.find(([name]: [string]) => name === 'Location')[1] as string;
   return location.replace('/api/upload/', '');
+};
+
+const startUploads = async (test: Context, auth: AuthDto, count: number) => {
+  const ids: string[] = [];
+  for (let i = 0; i < count; i++) {
+    ids.push(await startUpload(test, auth, randomBytes(20)));
+  }
+  return ids;
 };
 
 // the last PATCH: every byte is on disk, the request only says "complete"
@@ -553,6 +562,103 @@ describe(AssetUploadService.name, () => {
     ]);
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
+});
+
+// RUFH-FIX [step 29]: every request of the upload routes keeps one pooled database connection for its lock and needs
+// a second one for its queries, so 10 of them at once took the whole pool of the process and every database route
+// stopped for all clients (issue #9). Now at most UPLOAD_LOCK_LIMIT of them are inside the lock, the others get 503.
+describe(`${AssetUploadService.name} and the database pool`, () => {
+  it('should keep the database answering when 20 status requests for 20 uploads arrive at once', async () => {
+    // a pool of its own: the old code leaves it stalled, and the other tests must not meet that
+    const database = await getKyselyDB();
+    const test = setup(database);
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const ids = await startUploads(test, auth, 20);
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+    const { rows } = await sql<{ name: string }>`SELECT current_database() AS name`.execute(database);
+
+    // the old code never answers: after 5 s the sessions of this pool are ended from another pool, so that the
+    // test fails instead of hanging
+    let stalled = false;
+    const timer = setTimeout(() => {
+      stalled = true;
+      void sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ${rows[0].name}`.execute(
+        defaultDatabase,
+      );
+    }, 5000);
+    const results = await Promise.allSettled(ids.map((id) => getStatus(test, auth, id)));
+    clearTimeout(timer);
+
+    expect(stalled).toBe(false);
+    const answered = results.filter((result) => result.status === 'fulfilled');
+    const turnedAway = results.filter((result) => result.status === 'rejected');
+    expect(answered.length).toBeGreaterThanOrEqual(UPLOAD_LOCK_LIMIT);
+    for (const result of answered) {
+      expect(result.value.status).toHaveBeenCalledWith(204);
+    }
+    for (const result of turnedAway) {
+      expect(result.reason).toBeInstanceOf(ServiceUnavailableException);
+    }
+    // what a standard client does still works, and so does the next status request for every upload
+    await expect(bulkCheck(test, auth, randomBytes(20))).resolves.toMatchObject({
+      results: [{ action: AssetUploadAction.ACCEPT }],
+    });
+    for (const id of ids) {
+      const status = await getStatus(test, auth, id);
+      expect(status.status).toHaveBeenCalledWith(204);
+    }
+  }, 30_000);
+
+  it('should turn away a request above the limit while uploads are running, and take it when one of them ends', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const ids = await startUploads(test, auth, UPLOAD_LOCK_LIMIT + 1);
+    const extraId = ids.pop()!;
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+    test.storage.createOrAppendWriteStream.mockClear();
+
+    // UPLOAD_LOCK_LIMIT requests whose body is still arriving: each one holds the lock of its upload
+    const requests = ids.map(() => new PassThrough());
+    const running = ids.map((id, i) => {
+      const res = createRes();
+      const dto = { uploadOffset: 100, contentLength: 100, uploadComplete: false, version: 8 } as any;
+      return { res, done: test.sut.resumeUpload(auth, requests[i], res, id, dto) };
+    });
+    const settled = Promise.allSettled(running.map(({ done }) => done));
+    await vitest.waitFor(() => expect(test.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(ids.length));
+
+    // one more upload request on this process: 503 at once
+    await expect(getStatus(test, auth, extraId)).rejects.toThrow('Too many uploads are running');
+    await expect(test.sut.cancelUpload(auth, extraId, createRes())).rejects.toBeInstanceOf(ServiceUnavailableException);
+    // a standard client is served meanwhile
+    await expect(bulkCheck(test, auth, randomBytes(20))).resolves.toMatchObject({
+      results: [{ action: AssetUploadAction.ACCEPT }],
+    });
+    const { status } = await test.legacy.uploadAsset(auth, legacyDto(), legacyFile(randomBytes(20)));
+    expect(status).toBe(AssetMediaStatus.CREATED);
+
+    // the client of one upload goes away: its request fails and its place is free
+    requests[0].destroy();
+    await expect(running[0].done).rejects.toThrow();
+    const extra = await getStatus(test, auth, extraId);
+    expect(extra.status).toHaveBeenCalledWith(204);
+
+    // the other bodies arrive: those requests are answered as usual
+    for (const req of requests.slice(1)) {
+      req.end(Buffer.alloc(100));
+    }
+    await settled;
+    for (const { res } of running.slice(1)) {
+      expect(res.status).toHaveBeenCalledWith(204);
+    }
+    // every place is free again
+    const again = await Promise.all(ids.map((id) => getStatus(test, auth, id)));
+    for (const res of again) {
+      expect(res.status).toHaveBeenCalledWith(204);
+    }
+  }, 20_000);
 });
 
 // RUFH-FIX [step 17]: the sync stream is what the standard mobile app reads to decide which files are backed up

@@ -30,6 +30,7 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
+import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 
 // RUFH-FIX [step 14]: see acquireUuidLock
 const UUID_LOCK_TIMEOUT = '10s';
@@ -64,6 +65,7 @@ export const probes: Record<VectorIndex, number> = {
 @Injectable()
 export class DatabaseRepository {
   private readonly asyncLock = new AsyncLock();
+  private readonly limitUploadLocks = createUploadLockLimit();
 
   constructor(
     @InjectKysely() private db: Kysely<DB>,
@@ -478,7 +480,16 @@ export class DatabaseRepository {
     return res as R;
   }
 
-  async withUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
+  // RUFH-FIX [step 29]: at most UPLOAD_LOCK_LIMIT callers of this process hold or wait for an upload lock; one more
+  // gets 503 at once. Each caller keeps a pooled connection and needs a second one for its queries, so 10 of them
+  // stalled the whole pool for every client (issue #9). The count, the number and the alternatives not taken ((b)
+  // queries on the reserved connection, (c) a pool for the locks, (d) no database session for the lock, a bounded
+  // queue instead of the 503): utils/upload-limit.ts. Provisional, mertalev decides the final design.
+  withUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
+    return this.limitUploadLocks(() => this.withUnlimitedUuidLock(uuid, callback));
+  }
+
+  private async withUnlimitedUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
     let res;
     await this.db.connection().execute(async (connection) => {
       // RUFH-FIX [step 14]: acquire outside the try block, a lock we did not get must not be released
