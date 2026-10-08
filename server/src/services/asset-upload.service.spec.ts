@@ -1,6 +1,7 @@
 import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { createWriteStream } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
 import { AssetType, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
@@ -362,7 +363,8 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
-      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, { flush: false });
+      // RUFH-FIX [step 24]: was `{ flush: false }`, a part that is not the last is flushed now
+      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
       expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
@@ -841,6 +843,89 @@ describe(AssetUploadService.name, () => {
       await expect(upload).rejects.toThrow('Request closed before all data received');
       expect(events).toEqual(['file closed', 'lock released', 'size read', 'lock released']);
       expect(res.status).toHaveBeenCalledWith(204);
+    });
+  });
+
+  // RUFH-FIX [step 24]: every part is flushed to disk (fsync) before its file is closed, not only the last one
+  describe('flush to disk on every part', () => {
+    const id = factory.uuid();
+    const owner = authStub.user1;
+    const dto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
+    let events: string[];
+    let res: any;
+
+    beforeEach(() => {
+      events = [];
+      res = createRes();
+      res.send.mockImplementation(() => void events.push('answer sent'));
+
+      mocks.database.withUuidLock.mockImplementation((_id, callback) =>
+        Promise.resolve(callback()).finally(() => void events.push('lock released')),
+      );
+
+      // a real file write stream of Node on a disk that only records what is asked of it, opened like
+      // StorageRepository.createOrAppendWriteStream does: Node itself decides from `flush` whether it calls fsync
+      const disk = {
+        open: (_path: unknown, _flags: unknown, _mode: unknown, callback: (error: null, fd: number) => void) =>
+          callback(null, 1),
+        write: (...args: any[]) => args.at(-1)(null, args[1].length, args[1]),
+        close: (_fd: number, callback: (error: null) => void) => callback(null),
+        fsync: (_fd: number, callback: (error: null) => void) => {
+          events.push('file flushed');
+          callback(null);
+        },
+      };
+      mocks.storage.createOrAppendWriteStream.mockImplementation((path, options) =>
+        createWriteStream(path, { flags: 'a', flush: options?.flush ?? true, fs: disk }).on(
+          'close',
+          () => void events.push('file closed'),
+        ),
+      );
+
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(void 0);
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+    });
+
+    it('should flush a part that is not the last before the offset is answered', async () => {
+      await sut.resumeUpload(owner, newRequest('data'), res, id, dto as any);
+
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(events).toEqual(['file flushed', 'file closed', 'answer sent', 'lock released']);
+    });
+
+    it('should flush the bytes of a part that was cut off before the lock is released', async () => {
+      await expect(sut.resumeUpload(owner, newRequest('da'), res, id, dto as any)).rejects.toThrow(
+        'Request closed before all data received',
+      );
+
+      expect(events).toEqual(['file flushed', 'file closed', 'lock released']);
+    });
+
+    it('should flush the first request of an upload when it is not the last part', async () => {
+      const startDto = {
+        assetData: { filename: 'test.jpg', fileCreatedAt: new Date(), fileModifiedAt: new Date(), isFavorite: false },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 100,
+        uploadComplete: false,
+        contentLength: 4,
+        version: 8,
+      };
+      mocks.crypto.randomUUID.mockReturnValue(id);
+
+      await sut.startUpload(owner, newRequest('data'), res, startDto as any);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(events).toEqual(['file flushed', 'file closed', 'answer sent', 'lock released']);
+    });
+
+    it('should still flush the last part', async () => {
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      await sut.resumeUpload(owner, newRequest('data'), res, id, { ...dto, uploadComplete: true } as any);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(events).toEqual(['file flushed', 'file closed', 'answer sent', 'lock released']);
     });
   });
 

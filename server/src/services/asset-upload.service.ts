@@ -97,9 +97,17 @@ export class AssetUploadService extends BaseService {
       await this.storageRepository.mkdir(dirname(path));
 
       let checksumBuffer: Buffer | undefined;
+      // RUFH-FIX [step 24]: flush every part to disk (fsync) before its file is closed, not only the last one
+      // (issue #12). `flush` was `isComplete` here and `uploadComplete` in resumeUpload, so the server confirmed an
+      // offset for bytes that could still be only in the memory of the operating system; after a power loss or a
+      // crash of the host the file could then disagree with the offset the client was told. Node runs the fsync
+      // before it closes the file, also when the request was cut off (the bytes that arrived are kept), so it is
+      // done before `pipe`'s wait settles: before the lock is released and before the answer is sent. Cost: one
+      // fsync per request that writes data. Alternatives not taken: flush only parts above a size or at most every
+      // N seconds (a tuning value, and a weaker promise); a setting to turn it off; leave it to the final checksum.
       const writeStream = isDuplicate
-        ? this.storageRepository.createWriteStream(path, { flush: isComplete })
-        : this.storageRepository.createOrAppendWriteStream(path, { flush: isComplete });
+        ? this.storageRepository.createWriteStream(path, { flush: true })
+        : this.storageRepository.createOrAppendWriteStream(path, { flush: true });
       this.pipe(req, writeStream, contentLength);
       if (isComplete) {
         const hash = createHash('sha1');
@@ -168,7 +176,8 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
-      const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: uploadComplete });
+      // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
+      const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
       this.pipe(req, writeStream, contentLength);
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
