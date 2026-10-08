@@ -31,6 +31,7 @@ import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
+import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
 
 // RUFH-FIX [step 14]: see acquireUuidLock
 const UUID_LOCK_TIMEOUT = '10s';
@@ -532,6 +533,13 @@ export class DatabaseRepository {
       await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
     } catch (error) {
       if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
+        // RUFH-FIX [step 30]: Postgres can grant the lock at the moment it cancels the wait; the connection then went
+        // back to the pool with the lock and the upload answered 503 until a restart (issue #49). Give it back here,
+        // on the same connection, if this session holds it. Provisional, mertalev decides the final implementation.
+        // The statement, why it is this one, and the alternatives not taken ((1) pg_try_advisory_lock in a bounded
+        // retry loop, (3) destroy the connection, (4) a safety net in the cleanup job or at start-up) are in
+        // utils/upload-lock.ts
+        await releaseUploadLockIfHeld(uuid, connection);
         throw new ServiceUnavailableException('Upload is busy, try again later');
       }
       throw error;

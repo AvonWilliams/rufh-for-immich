@@ -112,6 +112,76 @@ describe(DatabaseRepository.name, () => {
       ).resolves.toEqual(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => 'ok'));
     }, 30_000);
 
+    // RUFH-FIX [step 30]: Postgres can grant the lock to a waiter whose wait has just timed out and still fail the
+    // statement with 55P03. The caller got the 503 and never released, so its pooled connection kept the lock and
+    // the upload answered 503 until a restart (issue #49). Forced here, not left to chance: the waiting backend is
+    // paused (`kill -STOP` inside the Postgres container, the test user is a superuser) until its lock timeout has
+    // passed, the holder unlocks, which gives the lock to the paused waiter, and the backend goes on.
+    it('should not keep a lock that was granted while the wait timed out', async () => {
+      const { ctx, sut } = setup();
+      const id = randomUUID();
+      const callback = vitest.fn();
+      const locks = sql<{ pid: number; granted: boolean }>`
+        SELECT pid, granted FROM pg_locks
+        WHERE locktype = 'advisory' AND objsubid = 1
+          AND classid = ((uuid_hash_extended(${id}, 0) >> 32) & 4294967295)::oid
+          AND objid = (uuid_hash_extended(${id}, 0) & 4294967295)::oid`;
+      const signal = (name: 'STOP' | 'CONT', pid: number, connection: Kysely<DB>) =>
+        sql.raw(`COPY (SELECT 1) TO PROGRAM 'kill -${name} ${pid}'`).execute(connection);
+
+      const waiterPid = await ctx.database.connection().execute(async (holder) => {
+        await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
+        const start = Date.now();
+        const waiter = sut.withUuidLock(id, callback);
+        waiter.catch(() => {});
+        let pid: number | undefined;
+        while (pid === undefined) {
+          const { rows } = await locks.execute(holder);
+          pid = rows.find((row) => !row.granted)?.pid;
+        }
+        await signal('STOP', pid, holder);
+        try {
+          // the lock timeout (10 s) passes while the waiter is paused
+          await new Promise((resolve) => setTimeout(resolve, 10_500 - (Date.now() - start)));
+          await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${id}, 0))`.execute(holder);
+          // the lock now belongs to the waiter, which has not seen its timeout yet
+          const { rows } = await locks.execute(holder);
+          expect(rows).toEqual([{ pid, granted: true }]);
+        } finally {
+          await signal('CONT', pid, holder);
+        }
+        await expect(waiter).rejects.toBeInstanceOf(ServiceUnavailableException);
+        await expect(waiter).rejects.toThrow('Upload is busy, try again later');
+        return pid;
+      });
+
+      expect(callback).not.toHaveBeenCalled();
+      // no session holds the lock
+      const { rows: held } = await locks.execute(ctx.database);
+      expect(held).toEqual([]);
+      // and the connection that waited has no lock timeout left on it: all 10 connections of the pool are taken at
+      // once, so it is among them
+      const sessions: { pid: number; lockTimeout: string }[] = [];
+      let free!: () => void;
+      const all = new Promise<void>((resolve) => (free = resolve));
+      await Promise.all(
+        Array.from({ length: 10 }, () =>
+          ctx.database.connection().execute(async (connection) => {
+            const { rows } = await sql<{ pid: number; lockTimeout: string }>`
+              SELECT pg_backend_pid() AS pid, current_setting('lock_timeout') AS "lockTimeout"`.execute(connection);
+            sessions.push(rows[0]);
+            if (sessions.length === 10) {
+              free();
+            }
+            await all;
+          }),
+        ),
+      );
+      expect(sessions).toContainEqual({ pid: waiterPid, lockTimeout: '0' });
+      // the upload can be locked again at once
+      await expect(sut.withUuidLock(id, () => Promise.resolve('ok'))).resolves.toBe('ok');
+    }, 30_000);
+
     it('should free the place of a caller whose callback fails', async () => {
       const { sut } = setup();
       for (let i = 0; i < UPLOAD_LOCK_LIMIT + 1; i++) {
