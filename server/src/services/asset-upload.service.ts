@@ -19,6 +19,7 @@ import { requireUploadAccess } from 'src/utils/access.js';
 import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { withRetry } from 'src/utils/misc.js';
+import { isUploadAbortNewer } from 'src/utils/upload-abort.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
 type CompletionData = { id: string; path: string; fileModifiedAt: Date; sharedLink?: AuthSharedLink };
@@ -38,7 +39,9 @@ export class AssetUploadService extends BaseService {
     if (!entry) {
       return false;
     }
-    if (abortTime > entry.startTime) {
+    // RUFH-FIX [step 27]: from another API process the time arrives as a string, and `string > Date` is always
+    // false, so that request was never aborted (issue #24). The rule and the alternatives: utils/upload-abort.ts
+    if (isUploadAbortNewer(abortTime, entry.startTime)) {
       entry.req.destroy();
       this.activeRequests.delete(assetId);
     }

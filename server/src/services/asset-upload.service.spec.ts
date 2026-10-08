@@ -797,6 +797,32 @@ describe(AssetUploadService.name, () => {
       expect(ownerReq.destroyed).toBe(true);
       expect(res.status).toHaveBeenCalledWith(204);
     });
+
+    // RUFH-FIX [step 27]: an `UploadAbort` event from another API process went through JSON on the way (the Redis
+    // adapter of socket.io), so the time in it arrives as a string, not as a Date
+    const received = (abortTime: Date) => JSON.parse(JSON.stringify({ assetId: id, abortTime }));
+
+    describe('for an abort event from another API process', () => {
+      it('should abort it when the event is newer than the request', () => {
+        expect(sut.onUploadAbort(received(new Date(Date.now() + 1000)))).toBe(true);
+
+        expect(ownerReq.destroyed).toBe(true);
+      });
+
+      it('should not abort it when the event is older than the request', () => {
+        expect(sut.onUploadAbort(received(new Date(Date.now() - 60_000)))).toBe(true);
+
+        expect(ownerReq.destroyed).toBe(false);
+      });
+
+      it('should not abort it for another upload', () => {
+        const event = { ...received(new Date(Date.now() + 1000)), assetId: factory.uuid() };
+
+        expect(sut.onUploadAbort(event)).toBe(false);
+
+        expect(ownerReq.destroyed).toBe(false);
+      });
+    });
   });
 
   // RUFH-FIX [step 23]: a request that ends early must keep the upload lock until its file is written and closed
