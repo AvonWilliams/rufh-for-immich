@@ -265,6 +265,77 @@ describe(AssetUploadService.name, () => {
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
   });
 
+  // RUFH-FIX [step 28]: a completion that has started runs to the end; a HEAD, a DELETE or a new PATCH for the upload
+  // waits for the real upload lock and then sees the finished state (issue #40)
+  describe('while the last request computes the final checksum', () => {
+    const finalDto = {
+      uploadOffset: SIZE,
+      contentLength: 0,
+      uploadComplete: true,
+      uploadLength: undefined,
+      version: 8,
+    };
+
+    const duringCompletion = async (send: (test: Context, auth: AuthDto, id: string, res: any) => Promise<void>) => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const auth = factory.auth({ user: { id: user.id } });
+      const checksum = randomBytes(20);
+      const id = await startUpload(test, auth, checksum);
+      const serverSend = test.ctx.getMock(WebsocketRepository).serverSend;
+
+      // the last PATCH is inside the lock and its final checksum is not done until the test says so
+      let finishHash!: () => void;
+      test.storage.stat.mockResolvedValue({ size: SIZE } as any);
+      test.crypto.hashFile.mockReturnValue(new Promise((resolve) => (finishHash = () => resolve(checksum))));
+      const completingRes = createRes();
+      const completing = test.sut.resumeUpload(auth, newRequest(), completingRes, id, finalDto as any);
+      await vitest.waitFor(() => expect(test.crypto.hashFile).toHaveBeenCalled());
+
+      // the other request finds no running request to abort (it tells the other API processes) and asks for the lock
+      serverSend.mockClear();
+      const res = createRes();
+      const waiting = send(test, auth, id, res);
+      await vitest.waitFor(() => expect(serverSend).toHaveBeenCalledTimes(1));
+      expect(completingRes.status).not.toHaveBeenCalled();
+
+      finishHash();
+      await Promise.all([completing, waiting]);
+
+      expect(completingRes.status).toHaveBeenCalledWith(200);
+      expect(completingRes.send).toHaveBeenCalledWith({ id });
+      expect(test.storage.unlink).not.toHaveBeenCalled();
+      await expect(getUploads(test, user.id)).resolves.toEqual([]);
+      await expect(getAssets(test, user.id)).resolves.toEqual([expect.objectContaining({ id })]);
+      return res;
+    };
+
+    it('should let a HEAD wait and then answer that the upload is complete', async () => {
+      const res = await duringCompletion(({ sut }, auth, id, res) =>
+        sut.getUploadStatus(auth, res, id, { version: 8 } as any),
+      );
+
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
+    });
+
+    it('should let a DELETE wait and then answer completed-upload', async () => {
+      const res = await duringCompletion(({ sut }, auth, id, res) => sut.cancelUpload(auth, id, res));
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    });
+
+    it('should let a new PATCH wait and then answer completed-upload', async () => {
+      const res = await duringCompletion(({ sut }, auth, id, res) =>
+        sut.resumeUpload(auth, newRequest(), res, id, finalDto as any),
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    });
+  });
+
   it('should report a completed resumable upload as a duplicate to a later legacy upload', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();

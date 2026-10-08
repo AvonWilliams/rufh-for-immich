@@ -1,5 +1,7 @@
+import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
-import { isUploadAbortNewer } from 'src/utils/upload-abort.js';
+import { holdUploadRequest, isUploadAbortNewer, isUploadCompleting } from 'src/utils/upload-abort.js';
 
 describe('isUploadAbortNewer', () => {
   const startTime = new Date('2026-10-08T12:00:00.000Z');
@@ -44,5 +46,72 @@ describe('isUploadAbortNewer', () => {
   it('should not apply when the time cannot be read', () => {
     expect(isUploadAbortNewer('not a time', startTime)).toBe(false);
     expect(isUploadAbortNewer(undefined as unknown as string, startTime)).toBe(false);
+  });
+});
+
+// RUFH-FIX [step 28]: a held request is "receiving" until its body has ended, then "completing" (issue #40)
+describe('holdUploadRequest', () => {
+  const startTime = new Date('2026-10-08T12:00:00.000Z');
+
+  it('should keep the request and its start time', () => {
+    const req = new PassThrough();
+
+    expect(holdUploadRequest(req, startTime)).toEqual({ req, startTime, phase: 'receiving' });
+  });
+
+  it('should be receiving while the request waits and nobody reads it', () => {
+    const req = new PassThrough();
+    const held = holdUploadRequest(req, startTime);
+    req.end('data');
+
+    expect(isUploadCompleting(held)).toBe(false);
+  });
+
+  it('should be receiving while data arrives', async () => {
+    const req = new PassThrough();
+    const held = holdUploadRequest(req, startTime);
+    req.write('data');
+
+    await once(req, 'data');
+
+    expect(isUploadCompleting(held)).toBe(false);
+  });
+
+  it('should be completing as soon as the body has ended, before the request closes', async () => {
+    const req = new PassThrough();
+    const held = holdUploadRequest(req, startTime);
+    const atEnd = { closed: true, completing: false };
+    req.once('end', () => {
+      atEnd.closed = req.closed;
+      atEnd.completing = isUploadCompleting(held);
+    });
+    req.resume();
+    req.end('data');
+
+    await once(req, 'close');
+
+    expect(atEnd).toEqual({ closed: false, completing: true });
+  });
+
+  it('should stay completing after the request has closed', async () => {
+    const req = new PassThrough();
+    const held = holdUploadRequest(req, startTime);
+    req.resume();
+    req.end('data');
+
+    await once(req, 'close');
+
+    expect(isUploadCompleting(held)).toBe(true);
+  });
+
+  it('should stay receiving when the request closes before its body has ended', async () => {
+    const req = new PassThrough();
+    const held = holdUploadRequest(req, startTime);
+    req.write('da');
+    req.destroy();
+
+    await once(req, 'close');
+
+    expect(isUploadCompleting(held)).toBe(false);
   });
 });

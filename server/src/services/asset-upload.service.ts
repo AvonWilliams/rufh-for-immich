@@ -19,7 +19,12 @@ import { requireUploadAccess } from 'src/utils/access.js';
 import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { withRetry } from 'src/utils/misc.js';
-import { isUploadAbortNewer } from 'src/utils/upload-abort.js';
+import {
+  HeldUploadRequest,
+  holdUploadRequest,
+  isUploadAbortNewer,
+  isUploadCompleting,
+} from 'src/utils/upload-abort.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
 type CompletionData = { id: string; path: string; fileModifiedAt: Date; sharedLink?: AuthSharedLink };
@@ -31,13 +36,19 @@ export class AssetUploadService extends BaseService {
   // and will prevent the new request from proceeding until the previous one
   // times out. As normal client behavior will not have concurrent requests,
   // we can assume the previous request has already failed on the client end.
-  private activeRequests = new Map<string, { req: Readable; startTime: Date }>();
+  private activeRequests = new Map<string, HeldUploadRequest>();
 
   @OnEvent({ name: 'UploadAbort', workers: [ImmichWorker.Api], server: true })
   onUploadAbort({ assetId, abortTime }: ArgOf<'UploadAbort'>) {
     const entry = this.activeRequests.get(assetId);
     if (!entry) {
       return false;
+    }
+    // RUFH-FIX [step 28]: the body of this request has ended and it is completing (flush, final checksum, creation
+    // of the asset): nothing may abort it now, the caller waits for the lock (issue #40). The phase, the reason and
+    // the alternatives: utils/upload-abort.ts
+    if (isUploadCompleting(entry)) {
+      return true;
     }
     // RUFH-FIX [step 27]: from another API process the time arrives as a string, and `string > Date` is always
     // false, so that request was never aborted (issue #24). The rule and the alternatives: utils/upload-abort.ts
@@ -470,7 +481,7 @@ export class AssetUploadService extends BaseService {
 
   private addRequest(assetId: string, req: Readable) {
     const addTime = new Date();
-    const activeRequest = { req, startTime: addTime };
+    const activeRequest = holdUploadRequest(req, addTime);
     this.abortExistingRequest(assetId, addTime);
     this.activeRequests.set(assetId, activeRequest);
     req.on('close', () => {

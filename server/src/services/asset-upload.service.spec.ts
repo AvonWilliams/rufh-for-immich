@@ -825,6 +825,154 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  // RUFH-FIX [step 28]: once the body of a request has ended, nothing may abort it: the flush, the final checksum and
+  // the creation of the asset run to the end, and whoever wanted to abort waits for the lock (issue #40)
+  describe('abort while an upload completes', () => {
+    const id = factory.uuid();
+    const owner = authStub.user1;
+    // the whole file is on disk already; the last request only says "complete"
+    const finalDto = { uploadOffset: 100, contentLength: 0, uploadComplete: true, uploadLength: undefined, version: 8 };
+    const abortEvent = () => ({ assetId: id, abortTime: new Date(Date.now() + 1000) });
+    let isCompleted: boolean;
+    let finishHash: () => void;
+
+    beforeEach(() => {
+      // a lock that lets one request in at a time, like the real one
+      let queue: Promise<unknown> = Promise.resolve();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => {
+        const result = queue.then(callback);
+        queue = result.catch(() => {});
+        return result;
+      });
+
+      // the upload record is there until the completion has made an asset of it
+      isCompleted = false;
+      mocks.assetUpload.get.mockImplementation(() => Promise.resolve(isCompleted ? undefined : newUpload()));
+      mocks.asset.getCompletionMetadata.mockImplementation(() =>
+        Promise.resolve(isCompleted ? newCompletedAsset() : undefined),
+      );
+      mocks.assetUpload.complete.mockImplementation(() => {
+        isCompleted = true;
+        return Promise.resolve({ id } as any);
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+
+      // a slow final checksum: it is not done until the test says so
+      mocks.crypto.hashFile.mockReturnValue(
+        new Promise((resolve) => (finishHash = () => resolve(Buffer.from('checksum')))),
+      );
+    });
+
+    // the one moment at which the request is still in the list of running requests although its body has ended
+    const abortAtEndOfBody = async (event: { assetId: string; abortTime: Date | string }) => {
+      const req = new PassThrough();
+      const res = createRes();
+      const upload = sut.resumeUpload(owner, req, res, id, finalDto as any);
+      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalled());
+      const seen = { handled: false, destroyed: true };
+      req.once('end', () => {
+        seen.handled = sut.onUploadAbort(event as any);
+        seen.destroyed = req.destroyed;
+      });
+
+      req.end();
+      await vitest.waitFor(() => expect(mocks.crypto.hashFile).toHaveBeenCalled());
+      finishHash();
+      await upload;
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      return seen;
+    };
+
+    describe('between the end of the body and the close of the request', () => {
+      it('should not destroy the request for an abort from this process', async () => {
+        await expect(abortAtEndOfBody(abortEvent())).resolves.toEqual({ handled: true, destroyed: false });
+      });
+
+      it('should not destroy the request for an abort event from another API process', async () => {
+        const event = JSON.parse(JSON.stringify(abortEvent()));
+
+        await expect(abortAtEndOfBody(event)).resolves.toEqual({ handled: true, destroyed: false });
+      });
+    });
+
+    // In each test the other request finds no running request to abort, tells the other API processes (`serverSend`)
+    // and then asks for the lock.
+    describe('during the final checksum', () => {
+      let completingRes: any;
+      let completing: Promise<void>;
+
+      beforeEach(async () => {
+        completingRes = createRes();
+        completing = sut.resumeUpload(owner, newRequest(), completingRes, id, finalDto as any);
+        await vitest.waitFor(() => expect(mocks.crypto.hashFile).toHaveBeenCalled());
+        mocks.websocket.serverSend.mockClear();
+      });
+
+      const expectCompletedOnce = () => {
+        expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(1);
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+        expect(completingRes.status).toHaveBeenCalledWith(200);
+        expect(completingRes.send).toHaveBeenCalledWith({ id });
+      };
+
+      it('should let a HEAD of the owner wait and then answer that the upload is complete', async () => {
+        const res = createRes();
+        const status = sut.getUploadStatus(owner, res, id, { version: 8 } as any);
+        await vitest.waitFor(() => expect(mocks.websocket.serverSend).toHaveBeenCalledTimes(1));
+        expect(res.status).not.toHaveBeenCalled();
+
+        finishHash();
+        await Promise.all([completing, status]);
+
+        expectCompletedOnce();
+        expect(res.status).toHaveBeenCalledWith(204);
+        expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
+        expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+      });
+
+      it('should let a DELETE of the owner wait and then answer completed-upload without removing anything', async () => {
+        const res = createRes();
+        const cancel = sut.cancelUpload(owner, id, res);
+        await vitest.waitFor(() => expect(mocks.websocket.serverSend).toHaveBeenCalledTimes(1));
+        expect(res.status).not.toHaveBeenCalled();
+
+        finishHash();
+        await Promise.all([completing, cancel]);
+
+        expectCompletedOnce();
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      });
+
+      it('should let a new PATCH of the owner wait and then answer completed-upload without writing', async () => {
+        const res = createRes();
+        const patch = sut.resumeUpload(owner, newRequest(), res, id, finalDto as any);
+        await vitest.waitFor(() => expect(mocks.websocket.serverSend).toHaveBeenCalledTimes(1));
+        expect(res.status).not.toHaveBeenCalled();
+
+        finishHash();
+        await Promise.all([completing, patch]);
+
+        expectCompletedOnce();
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+        expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+      });
+
+      it('should complete when an abort event arrives from another API process', async () => {
+        sut.onUploadAbort(JSON.parse(JSON.stringify(abortEvent())));
+
+        finishHash();
+        await completing;
+
+        expectCompletedOnce();
+      });
+    });
+  });
+
   // RUFH-FIX [step 23]: a request that ends early must keep the upload lock until its file is written and closed
   describe('request closed while the file is still being written', () => {
     const id = factory.uuid();
