@@ -703,6 +703,147 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  // RUFH-FIX [step 23]: a request that ends early must keep the upload lock until its file is written and closed
+  describe('request closed while the file is still being written', () => {
+    const id = factory.uuid();
+    const owner = authStub.user1;
+    const dto = { uploadOffset: 0, contentLength: 100, uploadComplete: false, uploadLength: undefined, version: 8 };
+    let events: string[];
+    let req: PassThrough;
+    let writeHeld: Promise<void>;
+    let finishWrite: (error?: Error) => void;
+
+    // everything the code under test does without the disk is done after one turn of the event loop
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    beforeEach(() => {
+      events = [];
+      req = new PassThrough();
+
+      // a lock that lets one request in at a time, like the real one
+      let queue: Promise<unknown> = Promise.resolve();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => {
+        const result = queue.then(callback).finally(() => void events.push('lock released'));
+        queue = result.catch(() => {});
+        return result;
+      });
+
+      // a slow disk: a write is not done until the test says so
+      writeHeld = new Promise((resolve) => {
+        mocks.storage.createOrAppendWriteStream.mockImplementation(() => {
+          const writeStream = new Writable({
+            write: (_chunk, _encoding, callback) => {
+              finishWrite = callback;
+              resolve();
+            },
+          });
+          return writeStream.on('close', () => void events.push('file closed'));
+        });
+      });
+
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(void 0);
+      mocks.storage.stat.mockImplementation(() => {
+        events.push('size read');
+        return Promise.resolve({ size: 0 } as any);
+      });
+    });
+
+    it('should keep the lock of a PATCH until the file is closed when the client goes away', async () => {
+      const upload = sut.resumeUpload(owner, req, createRes(), id, dto as any);
+      upload.catch(() => {});
+      req.write('da');
+      await writeHeld;
+      events = [];
+
+      req.destroy();
+      await once(req, 'close');
+      await settle();
+      expect(events).toEqual([]);
+
+      finishWrite();
+      await expect(upload).rejects.toThrow('Request closed before all data received');
+      expect(events).toEqual(['file closed', 'lock released']);
+    });
+
+    it('should keep the lock of the first request until the file is closed when the client goes away', async () => {
+      const startDto = {
+        assetData: { filename: 'test.jpg', fileCreatedAt: new Date(), fileModifiedAt: new Date(), isFavorite: false },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 100,
+        uploadComplete: false,
+        contentLength: 100,
+        version: 8,
+      };
+      mocks.crypto.randomUUID.mockReturnValue(id);
+      const upload = sut.startUpload(owner, req, createRes(), startDto as any);
+      upload.catch(() => {});
+      req.write('da');
+      await writeHeld;
+
+      req.destroy();
+      await once(req, 'close');
+      await settle();
+      expect(events).toEqual([]);
+
+      finishWrite();
+      await expect(upload).rejects.toThrow('Request closed before all data received');
+      expect(events).toEqual(['file closed', 'lock released']);
+    });
+
+    it('should report a write error that comes after the client went away', async () => {
+      const upload = sut.resumeUpload(owner, req, createRes(), id, dto as any);
+      upload.catch(() => {});
+      req.write('da');
+      await writeHeld;
+      events = [];
+
+      req.destroy();
+      await once(req, 'close');
+      finishWrite(new Error('disk full'));
+      await expect(upload).rejects.toThrow('disk full');
+      expect(events).toEqual(['file closed', 'lock released']);
+    });
+
+    it('should not wait for a file that failed and closed before the client went away', async () => {
+      const upload = sut.resumeUpload(owner, req, createRes(), id, dto as any);
+      upload.catch(() => {});
+      req.write('da');
+      await writeHeld;
+      events = [];
+
+      finishWrite(new Error('disk full'));
+      await expect(upload).rejects.toThrow('disk full');
+      expect(events).toEqual(['file closed', 'lock released']);
+
+      // the request closes when the file is closed already: nothing is left to wait for, and nothing may be thrown
+      req.destroy();
+      await once(req, 'close');
+      await settle();
+      expect(events).toEqual(['file closed', 'lock released']);
+    });
+
+    it('should not let the HEAD that aborts a PATCH read the file size before the file is closed', async () => {
+      const res = createRes();
+      const upload = sut.resumeUpload(owner, req, createRes(), id, dto as any);
+      upload.catch(() => {});
+      req.write('da');
+      await writeHeld;
+      events = [];
+
+      const status = sut.getUploadStatus(owner, res, id, { version: 8 } as any);
+      await settle();
+      expect(req.destroyed).toBe(true);
+      expect(events).toEqual([]);
+
+      finishWrite();
+      await status;
+      await expect(upload).rejects.toThrow('Request closed before all data received');
+      expect(events).toEqual(['file closed', 'lock released', 'size read', 'lock released']);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+  });
+
   describe('onStart', () => {
     const mockDto = {
       assetData: {

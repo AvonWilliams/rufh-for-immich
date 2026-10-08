@@ -466,7 +466,17 @@ export class AssetUploadService extends BaseService {
 
     const onClose = () => {
       if (receivedLength < size) {
-        writeStream.emit('error', new Error('Request closed before all data received'));
+        // RUFH-FIX [step 23]: report the short request only when the write stream has closed. The error was emitted
+        // here at once, before `end()`: the caller's wait rejected and the upload lock was released while the stream
+        // still held data (about 1 MiB, its buffer) and had the file open, so the next request for the upload could
+        // read a file size that was too small (issue #8). The listener goes in front of the caller's, so the wait
+        // still rejects with this error instead of resolving on 'close'. The bytes that arrived are kept. A write stream that has already
+        // closed (after a write error) never runs the listener: the caller's wait was settled by that error.
+        // Alternatives not taken: `writeStream.destroy(error)` and wait for 'close' (frees the lock sooner but drops
+        // data the server already received); replace this function with `pipeline` from `node:stream/promises`.
+        writeStream.prependOnceListener('close', () =>
+          writeStream.emit('error', new Error('Request closed before all data received')),
+        );
       }
       writeStream.end();
     };
