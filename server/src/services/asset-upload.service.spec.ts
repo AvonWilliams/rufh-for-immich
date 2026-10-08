@@ -167,6 +167,99 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  // RUFH-FIX [step 25]: an upload completes only when the file has the length stored when the upload was started
+  describe('size check on completion', () => {
+    const id = factory.uuid();
+    const inconsistentLengthProblem = {
+      type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
+      title: 'inconsistent length values for upload',
+    };
+    const finalDto = { uploadOffset: 0, contentLength: 10, uploadComplete: true, uploadLength: undefined, version: 8 };
+    const expectUploadKept = (res: any) => {
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(inconsistentLengthProblem);
+      expect(mocks.crypto.hashFile).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+      // the client declared the checksum of the bytes it really sends, so the checksum check alone passes
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+    });
+
+    it('should not complete with a last part that ends before the stored size', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('0123456789'), res, id, finalDto as any);
+
+      expectUploadKept(res);
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+
+    it('should not complete without data when the file is shorter than the stored size', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, id, {
+        ...finalDto,
+        uploadOffset: 40,
+        contentLength: 0,
+      } as any);
+
+      expectUploadKept(res);
+    });
+
+    it('should complete with a last part that ends at the stored size', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('0123456789'), res, id, {
+        ...finalDto,
+        uploadOffset: 90,
+      } as any);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, undefined);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith({ id });
+    });
+
+    it('should not let a conventional upload complete an unfinished upload that was started with another length', async () => {
+      const data = 'data';
+      const res = createRes();
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id, path: uploadPath });
+      // started with Upload-Length 100; this request declares and sends 4 bytes with the same checksum
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, {
+        assetData: {
+          filename: 'test.jpg',
+          deviceAssetId: 'device-asset-1',
+          deviceId: 'device-1',
+          fileCreatedAt: new Date('2025-01-01T00:00:00Z'),
+          fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+          isFavorite: false,
+        },
+        checksum: createHash('sha1').update(data).digest(),
+        uploadLength: data.length,
+        contentLength: data.length,
+      } as any);
+
+      expectUploadKept(res);
+      expect(mocks.storage.createWriteStream).not.toHaveBeenCalled();
+    });
+  });
+
   // RUFH-FIX [step 13]: a request that closed while it waited for the lock must not hold the lock forever
   describe('request closed while waiting for the lock', () => {
     it('should fail the upload and close the file instead of waiting forever', async () => {
@@ -297,7 +390,8 @@ describe(AssetUploadService.name, () => {
       const res = createRes();
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
-      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      // RUFH-FIX [step 25]: was `newUpload()` (size 100); the unfinished upload must have the length of this request
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: data.length });
 
       await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
 
@@ -920,6 +1014,8 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should still flush the last part', async () => {
+      // RUFH-FIX [step 25]: the stored size was 100; a last part must end at the stored size to be accepted
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: 4 });
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
 
       await sut.resumeUpload(owner, newRequest('data'), res, id, { ...dto, uploadComplete: true } as any);

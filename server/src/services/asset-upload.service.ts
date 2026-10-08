@@ -93,6 +93,15 @@ export class AssetUploadService extends BaseService {
         if (!existingUpload) {
           return this.sendAlreadyCompleted(res);
         }
+        // RUFH-FIX [step 25]: this request replaces the file of an unfinished upload of the same checksum, and the
+        // completion below takes the size of the asset and the quota charge from the length stored when THAT upload
+        // was started, which was never compared with this request (issue #20). A client could start with a wrong
+        // `Upload-Length` and then send the file in one request: checked against the quota with the real length,
+        // charged with the stored one. Answered like the other length conflicts, before the file is overwritten;
+        // the unfinished upload is kept. Alternative not taken: store the length of this request in the record.
+        if (existingUpload.size !== uploadLength) {
+          return this.sendInconsistentLength(res);
+        }
       }
       await this.storageRepository.mkdir(dirname(path));
 
@@ -169,6 +178,21 @@ export class AssetUploadService extends BaseService {
       if (declaredLength !== undefined && newLength > declaredLength) {
         res.status(400).send('Upload would exceed declared length');
         return;
+      }
+
+      // RUFH-FIX [step 25]: an upload completes only when the file then has the declared length (issue #20). Only
+      // "more than declared" was rejected (step 10); a last part that ended before the declared length was written
+      // and only the checksum was compared. The client declares the checksum too, so with the checksum of the short
+      // content the upload completed, and the asset size and the quota charge came from the declared length; with
+      // another checksum (the "complete" flag on a part that is not the last) the whole upload was deleted (460).
+      // Checked before anything is written: the offset is the size of the file (above) and a body shorter than its
+      // Content-Length fails in `pipe`, so `newLength` is the size the file would have. The upload and its file are
+      // kept, the client can send the right part or cancel; the cleanup job has the same rule (removeStaleUpload).
+      // Alternatives not taken: accept the shorter file and correct the size and the quota at completion (a declared
+      // length that means nothing); compare the file size after the write (the wrong bytes are appended by then);
+      // remove the upload as for a checksum mismatch (see #11).
+      if (uploadComplete && declaredLength !== undefined && newLength !== declaredLength) {
+        return this.sendInconsistentLength(res);
       }
 
       if (contentLength === 0 && !uploadComplete) {
