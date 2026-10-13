@@ -7,6 +7,7 @@ import { ImmichHeader, Permission } from 'src/enum.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { validateSyncOrReject } from 'src/utils/request.js';
+import { UploadRetryAfter } from 'src/utils/upload-retry.js';
 import { UUIDParamDto } from 'src/validation.js';
 
 const apiInteropVersion = {
@@ -33,6 +34,10 @@ const SOCKET_TIMEOUT_MS = 30_000;
 
 @ApiTags('Upload')
 @Controller('upload')
+// RUFH-FIX [step 31]: the two 503 answers of the upload lock ("Upload is busy", "Too many uploads are running") carry
+// a `Retry-After` header on every route of this controller (issue #6). A Nest exception cannot carry a header, so an
+// interceptor sets it: utils/upload-retry.ts, with the value and the alternatives not taken. Provisional.
+@UploadRetryAfter()
 export class AssetUploadController {
   constructor(private service: AssetUploadService) {}
 

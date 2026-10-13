@@ -1,3 +1,5 @@
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
@@ -5,7 +7,11 @@ import { serializeDictionary } from 'structured-headers';
 import request from 'supertest';
 import type { Request, Response } from 'express';
 import { AssetUploadController } from 'src/controllers/asset-upload.controller.js';
+import { ErrorInterceptor } from 'src/middleware/error.interceptor.js';
+import { LoggingInterceptor } from 'src/middleware/logging.interceptor.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
+import { createUploadLockLimit } from 'src/utils/upload-limit.js';
+import { UPLOAD_RETRY_AFTER_SECONDS } from 'src/utils/upload-retry.js';
 import { factory } from 'test/small.factory.js';
 import { ControllerContext, controllerSetup, mockBaseService } from 'test/utils.js';
 
@@ -496,6 +502,108 @@ describe(AssetUploadController.name, () => {
 
       expect(status).toBe(201);
       expect(seen).toEqual({ atStart: 30_000, whileReceiving: 30_000, afterBody: 0 });
+    });
+  });
+
+  // RUFH-FIX [step 31]: the two 503 answers of the upload lock tell the client when to ask again (issue #6). The
+  // service is mocked and fails the way the lock fails; the answer is written by the real exception filter.
+  describe('Retry-After', () => {
+    const uploadId = factory.uuid();
+    const retryAfter = String(UPLOAD_RETRY_AFTER_SECONDS);
+    // an app of its own, with the two interceptors that app.module.ts puts around every route as well: the error
+    // passes them on its way to the exception filter on a real server
+    let app: ControllerContext;
+
+    beforeAll(async () => {
+      app = await controllerSetup(AssetUploadController, [
+        { provide: AssetUploadService, useValue: service },
+        { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
+        { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
+      ]);
+      return () => app.close();
+    });
+
+    const routes = [
+      {
+        route: 'POST /upload',
+        fail: (error: Error) => service.startUpload.mockRejectedValue(error),
+        send: () =>
+          request(app.getHttpServer())
+            .post('/upload')
+            .set('Upload-Draft-Interop-Version', '8')
+            .set('X-Immich-Asset-Data', makeAssetData())
+            .set('Repr-Digest', checksum)
+            .set('Upload-Complete', '?1')
+            .set('Upload-Length', '1024')
+            .send(buffer),
+      },
+      {
+        route: 'PATCH /upload/:id',
+        fail: (error: Error) => service.resumeUpload.mockRejectedValue(error),
+        send: () =>
+          request(app.getHttpServer())
+            .patch(`/upload/${uploadId}`)
+            .set('Upload-Draft-Interop-Version', '8')
+            .set('Upload-Offset', '0')
+            .set('Upload-Complete', '?1')
+            .set('Content-Type', 'application/partial-upload')
+            .send(buffer),
+      },
+      {
+        route: 'HEAD /upload/:id',
+        fail: (error: Error) => service.getUploadStatus.mockRejectedValue(error),
+        send: () => request(app.getHttpServer()).head(`/upload/${uploadId}`).set('Upload-Draft-Interop-Version', '8'),
+      },
+      {
+        route: 'DELETE /upload/:id',
+        fail: (error: Error) => service.cancelUpload.mockRejectedValue(error),
+        send: () => request(app.getHttpServer()).delete(`/upload/${uploadId}`),
+      },
+    ];
+
+    const errors = [
+      {
+        cause: 'the lock timeout',
+        message: 'Upload is busy, try again later',
+        // made in DatabaseRepository.acquireUuidLock, which needs a database: the medium spec of the repository shows
+        // that it is this class with this text
+        create: () => Promise.resolve(new ServiceUnavailableException('Upload is busy, try again later')),
+      },
+      {
+        cause: 'the upload limit',
+        message: 'Too many uploads are running, try again later',
+        // the real error of step 29: a limit of 0 turns every caller away
+        create: () => createUploadLockLimit(0)(() => Promise.resolve()).catch((error: unknown) => error),
+      },
+    ];
+
+    describe.each(errors)('with the 503 of $cause', ({ message, create }) => {
+      it.each(routes)('should be sent by $route, status and body as before', async ({ route, fail, send }) => {
+        fail((await create()) as Error);
+
+        const { status, body, headers } = await send();
+
+        expect(status).toBe(503);
+        expect(body).toEqual(route.startsWith('HEAD') ? {} : { message });
+        expect(headers['retry-after']).toBe(retryAfter);
+      });
+    });
+
+    it('should not be sent with another error', async () => {
+      service.cancelUpload.mockRejectedValue(new BadRequestException('Quota has been exceeded!'));
+
+      const { status, body, headers } = await request(app.getHttpServer()).delete(`/upload/${uploadId}`);
+
+      expect(status).toBe(400);
+      expect(body).toEqual({ message: 'Quota has been exceeded!' });
+      expect(headers['retry-after']).toBeUndefined();
+    });
+
+    it('should not be sent with an answer of the service', async () => {
+      const { status, headers } = await request(app.getHttpServer()).delete(`/upload/${uploadId}`);
+
+      expect(status).toBe(200);
+      expect(headers['retry-after']).toBeUndefined();
     });
   });
 });

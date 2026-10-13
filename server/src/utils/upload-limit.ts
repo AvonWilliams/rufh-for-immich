@@ -28,8 +28,8 @@ import { ServiceUnavailableException } from '@nestjs/common';
 // with an expiry time, or `pg_try_advisory_lock`); let the callers above the limit wait in a bounded queue instead
 // of answering 503 at once (timers, and a request that waits must be dropped when its client goes away).
 // Limits: an upload request keeps its place while its body arrives, so 5 slow uploads make the process answer 503 to
-// every other upload request (the rest of the API keeps working); no `Retry-After` header (issue #6); the count is
-// per process, not per user.
+// every other upload request (the rest of the API keeps working); the count is per process, not per user.
+// RUFH-FIX [step 31]: on the upload routes this 503 carries a `Retry-After` header, see utils/upload-retry.ts
 export const UPLOAD_LOCK_LIMIT = 5;
 
 export type UploadLockLimit = <R>(run: () => Promise<R>) => Promise<R>;

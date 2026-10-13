@@ -661,6 +661,56 @@ describe(`${AssetUploadService.name} and the database pool`, () => {
   }, 20_000);
 });
 
+// RUFH-FIX [step 31]: the cleanup job takes the same lock as the upload routes, but outside of any request. The
+// `Retry-After` header of the two 503 answers is put on the HTTP answer by an interceptor of the upload controller
+// (utils/upload-retry.ts); the job must get the error of the lock as it always did (issue #6, points 3 and 4).
+describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
+  it('should fail the job with the unchanged 503 of the lock, and do the work when the lock is free', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20));
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+    const failure = async (job: Promise<JobStatus>) => {
+      const error = await job.catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      return (error as ServiceUnavailableException).getResponse();
+    };
+
+    // as many callers inside the lock as the limit allows: the job is turned away at once
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const lock = test.ctx.get(DatabaseRepository);
+    const callers = Array.from({ length: UPLOAD_LOCK_LIMIT }, () => lock.withUuidLock(randomUUID(), () => held));
+    await expect(failure(test.sut.removeStaleUpload({ id }))).resolves.toEqual({
+      message: 'Too many uploads are running, try again later',
+      error: 'Service Unavailable',
+      statusCode: 503,
+    });
+    letGo();
+    await Promise.all(callers);
+
+    // another session holds the lock of this upload for longer than the lock timeout
+    await test.ctx.database.connection().execute(async (holder) => {
+      await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
+      try {
+        await expect(failure(test.sut.removeStaleUpload({ id }))).resolves.toEqual({
+          message: 'Upload is busy, try again later',
+          error: 'Service Unavailable',
+          statusCode: 503,
+        });
+      } finally {
+        await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${id}, 0))`.execute(holder);
+      }
+    });
+
+    // the two failed jobs changed nothing, and the next one does the work
+    await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
+    await expect(test.sut.removeStaleUpload({ id })).resolves.toBe(JobStatus.Success);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+  }, 30_000);
+});
+
 // RUFH-FIX [step 17]: the sync stream is what the standard mobile app reads to decide which files are backed up
 describe(`${AssetUploadService.name} and the sync stream`, () => {
   it('should not sync an unfinished or cancelled upload, and sync the asset once when the upload completes', async () => {
