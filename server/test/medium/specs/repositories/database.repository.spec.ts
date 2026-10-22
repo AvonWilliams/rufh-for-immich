@@ -182,6 +182,88 @@ describe(DatabaseRepository.name, () => {
       await expect(sut.withUuidLock(id, () => Promise.resolve('ok'))).resolves.toBe('ok');
     }, 30_000);
 
+    // RUFH-FIX [step 32]: a wait that ends with the lock timeout is an expected answer (503), not a failed query, but
+    // the query log printed it as one: a dump of 22 lines for every such request and no short line (issue #6). Now
+    // the repository logs one line with the id of the upload and the query log leaves this one statement out. Every
+    // other failed query is still printed in full, another lock timeout too.
+    it('should log one line instead of the query dump when the wait times out, and only then', async () => {
+      const { ctx, sut } = setup();
+      const id = randomUUID();
+      const key = 320_000 + Math.floor(Math.random() * 1000);
+      const dump = vitest.spyOn(console, 'error').mockImplementation(() => {});
+      const warn = vitest.spyOn(LoggingRepository.prototype, 'warn').mockImplementation(() => {});
+      const error = vitest.spyOn(LoggingRepository.prototype, 'error').mockImplementation(() => {});
+
+      try {
+        await ctx.database.connection().execute(async (holder) => {
+          await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
+          try {
+            const failure = await sut.withUuidLock(id, () => Promise.resolve('ok')).catch((error: unknown) => error);
+            // the caller gets the error it always got
+            expect(failure).toBeInstanceOf(ServiceUnavailableException);
+            expect((failure as ServiceUnavailableException).getResponse()).toEqual({
+              message: 'Upload is busy, try again later',
+              error: 'Service Unavailable',
+              statusCode: 503,
+            });
+          } finally {
+            await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${id}, 0))`.execute(holder);
+          }
+        });
+
+        expect(dump).not.toHaveBeenCalled();
+        // one line, one argument (no stack, no details), with the id of the upload
+        expect(warn.mock.calls).toEqual([[expect.stringContaining(id)]]);
+        expect(warn.mock.calls[0][0]).not.toContain('\n');
+        expect(error).not.toHaveBeenCalled();
+
+        // a lock timeout of another statement (here the lock of `withLock`, with a timeout set by hand)
+        await ctx.database.connection().execute(async (holder) => {
+          await sql`SELECT pg_advisory_lock(${key})`.execute(holder);
+          try {
+            await ctx.database.connection().execute(async (waiter) => {
+              await sql`SELECT set_config('lock_timeout', '200ms', false)`.execute(waiter);
+              try {
+                await expect(sql`SELECT pg_advisory_lock(${key})`.execute(waiter)).rejects.toMatchObject({
+                  code: '55P03',
+                });
+              } finally {
+                await sql`RESET lock_timeout`.execute(waiter);
+              }
+            });
+          } finally {
+            await sql`SELECT pg_advisory_unlock(${key})`.execute(holder);
+          }
+        });
+        // and a failed query that is no lock timeout
+        await expect(sql`SELECT 1 / 0`.execute(ctx.database)).rejects.toThrow('division by zero');
+
+        expect(dump.mock.calls).toEqual([
+          [
+            'Query failed :',
+            {
+              durationMs: expect.any(Number),
+              error: expect.objectContaining({ code: '55P03' }),
+              sql: 'SELECT pg_advisory_lock($1)',
+              params: [key],
+            },
+          ],
+          [
+            'Query failed :',
+            {
+              durationMs: expect.any(Number),
+              error: expect.objectContaining({ code: '22012' }),
+              sql: 'SELECT 1 / 0',
+              params: [],
+            },
+          ],
+        ]);
+        expect(warn).toHaveBeenCalledTimes(1);
+      } finally {
+        vitest.restoreAllMocks();
+      }
+    }, 30_000);
+
     it('should free the place of a caller whose callback fails', async () => {
       const { sut } = setup();
       for (let i = 0; i < UPLOAD_LOCK_LIMIT + 1; i++) {

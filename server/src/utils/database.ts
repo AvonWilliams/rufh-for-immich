@@ -49,6 +49,7 @@ import { DB } from 'src/schema/index.js';
 import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
 import type { AudioStreamInfo, VectorExtension, VideoFormat, VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { fromChecksum } from 'src/utils/request.js';
+import { isUploadLockTimeout } from 'src/utils/upload-lock.js';
 
 export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyConfig => {
   return {
@@ -68,6 +69,11 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
       }
 
       if (isAssetChecksumConstraint(event.error)) {
+        return;
+      }
+
+      // RUFH-FIX [step 32]: no dump for a timed-out wait for an upload lock, which logs one line: utils/upload-lock.ts
+      if (isUploadLockTimeout(event.error, event.query.sql)) {
         return;
       }
 

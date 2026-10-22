@@ -41,3 +41,32 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
       AND held.objid = (key.hash & 4294967295)::oid
   `.execute(connection);
 };
+
+// RUFH-FIX [step 32]: tells the query log (`getKyselyConfig` in utils/database.ts) that a failed query is a wait for
+// a per-upload lock that ended with the lock timeout of step 14 (issue #6, point 2). That wait is an expected event:
+// the request answers `503 "Upload is busy, try again later"` and the client tries again. The query log printed it
+// like a broken query, with `console.error`: 22 lines for every such request (the error with its stack, the
+// statement, the id), and there was no short line anywhere; the 503 itself is only a debug line. Clients that retry
+// behind one busy upload filled the log with it. Now the query log leaves this one event out, and
+// `DatabaseRepository.acquireUuidLock` writes one line with the id of the upload instead, at `warn`: a lock that
+// stays busy is something an operator has to see with the default log level, as the dump was.
+//
+// Both conditions must hold, the error code alone is not enough: Postgres answers 55P03 to every statement that
+// gives up waiting for a lock. The migrations take their lock with a lock timeout of their own (one hour, kysely
+// `PostgresAdapter.acquireMigrationLock`), and an operator can set `lock_timeout` on the database or on the role.
+// Those failures, and every other failed query, are printed in full as before.
+// The text is the statement of `acquireUuidLock` as the query log sees it. If the statement is changed there and
+// not here, the dump comes back next to the short line, so nothing is hidden, and a test on a real Postgres fails
+// (test/medium/specs/repositories/database.repository.spec.ts).
+//
+// TODO: provisional, like the lock timeout of step 14 itself: mertalev needs to decide the final form.
+// Alternatives not taken: leave every 55P03 out of the query log (shorter, but it hides the lock timeout of a
+// migration and of any other statement); `pg_try_advisory_lock` in a bounded retry loop, so that no statement fails
+// at all (alternative (1) above); the short line at `debug` (an install with the default log level would no longer
+// see that an upload is stuck); leave the dump (the only trace so far, but 22 lines for an answer that is no fault).
+// Limit: there is still one line for every such 503, so many retries are many lines.
+const LOCK_NOT_AVAILABLE = '55P03';
+const UPLOAD_LOCK_STATEMENT = 'SELECT pg_advisory_lock(uuid_hash_extended($1, 0))';
+
+export const isUploadLockTimeout = (error: unknown, statement: string): boolean =>
+  (error as { code?: string })?.code === LOCK_NOT_AVAILABLE && statement === UPLOAD_LOCK_STATEMENT;

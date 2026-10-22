@@ -533,6 +533,8 @@ export class DatabaseRepository {
       await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
     } catch (error) {
       if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
+        // RUFH-FIX [step 32]: the one log line of this timeout; the query log skips its dump: utils/upload-lock.ts
+        this.logger.warn(`Upload ${uuid} is busy: gave up waiting for its lock after ${UUID_LOCK_TIMEOUT}`);
         // RUFH-FIX [step 30]: Postgres can grant the lock at the moment it cancels the wait; the connection then went
         // back to the pool with the lock and the upload answered 503 until a restart (issue #49). Give it back here,
         // on the same connection, if this session holds it. Provisional, mertalev decides the final implementation.
