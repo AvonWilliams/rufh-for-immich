@@ -1,5 +1,4 @@
 import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
-import { DateTime } from 'luxon';
 import { createHash } from 'node:crypto';
 import { dirname, extname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -320,10 +319,11 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanupQueueAll, queue: QueueName.BackgroundTask })
   async removeStaleUploads(): Promise<void> {
     const config = await this.getConfig({ withCache: false });
-    // RUFH-FIX [step 21]: maxAgeHours counts from the last data that arrived, not from the start of the upload
-    const updatedBefore = DateTime.now().minus({ hours: config.backup.upload.maxAgeHours }).toJSDate();
+    // RUFH-FIX [step 21]: maxAgeHours counts from the last data that arrived, not from the start of the upload.
+    // RUFH-FIX [#53]: the cutoff is computed in the database with `now()`, the same clock that stamps `updatedAt`, so
+    // a clock difference between the API host and the database host cannot mark a live upload as stale.
     let jobs: JobItem[] = [];
-    const uploads = this.assetUploadRepository.streamStale(updatedBefore);
+    const uploads = this.assetUploadRepository.streamStale(config.backup.upload.maxAgeHours);
     for await (const upload of uploads) {
       jobs.push({ name: JobName.PartialAssetCleanup, data: upload });
       if (!(jobs.length >= JOBS_ASSET_PAGINATION_SIZE)) {
@@ -339,16 +339,13 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
   removeStaleUpload({ id }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
     return this.databaseRepository.withUuidLock(id, async () => {
-      const upload = await this.assetUploadRepository.getForCleanupJob(id);
-      if (!upload) {
-        return JobStatus.Skipped;
-      }
-      // RUFH-FIX [step 33]: re-check the last activity inside the lock. A PATCH records its activity under the same lock
-      // (touch), so when the job holds the lock the time it reads is final. Without this, a resume between the listing and
-      // the job run is deleted anyway (issue #45).
+      // RUFH-FIX [step 33, #53]: the staleness is checked in the database inside the lock, with the same clock that
+      // stamps `updatedAt`. A PATCH records its activity under the same lock (touch), so when the job holds the lock
+      // the time it reads is final; a resume between the listing and the job run returns no row and is skipped
+      // (issue #45). Doing the comparison in the database also removes the API-host-vs-database clock skew (issue #53).
       const { backup } = await this.getConfig({ withCache: false });
-      const updatedBefore = DateTime.now().minus({ hours: backup.upload.maxAgeHours }).toJSDate();
-      if (upload.updatedAt >= updatedBefore) {
+      const upload = await this.assetUploadRepository.getForCleanupJob(id, backup.upload.maxAgeHours);
+      if (!upload) {
         return JobStatus.Skipped;
       }
       const { checksum, fileModifiedAt, path, size } = upload;

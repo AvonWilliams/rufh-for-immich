@@ -18,12 +18,12 @@ select
   "path",
   "size",
   "checksum",
-  "fileModifiedAt",
-  "updatedAt"
+  "fileModifiedAt"
 from
   "asset_upload"
 where
   "id" = $1
+  and "updatedAt" < now() - make_interval(hours => $2)
 
 -- AssetUploadRepository.getByChecksum
 select
@@ -62,4 +62,4 @@ select
 from
   "asset_upload"
 where
-  "updatedAt" < $1
+  "updatedAt" < now() - make_interval(hours => $1)

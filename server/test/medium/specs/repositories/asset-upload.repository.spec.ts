@@ -42,6 +42,8 @@ const newUpload = (ownerId: string) => {
   };
 };
 
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+
 const getQuota = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) => {
   const user = await ctx.database
     .selectFrom('user')
@@ -283,21 +285,24 @@ describe(AssetUploadRepository.name, () => {
   });
 
   // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
+  // RUFH-FIX [#53]: staleness is checked in the database (see streamStale), so a fresh upload returns nothing.
   describe('getForCleanupJob', () => {
-    it('should return the upload by id alone', async () => {
+    it('should return the upload by id only when it is stale', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
-      const upload = newUpload(user.id);
-      await sut.create(upload);
+      const stale = newUpload(user.id);
+      const fresh = newUpload(user.id);
+      await sut.create({ ...stale, updatedAt: hoursAgo(100) });
+      await sut.create({ ...fresh, updatedAt: hoursAgo(1) });
 
-      await expect(sut.getForCleanupJob(upload.id)).resolves.toEqual({
-        path: upload.path,
-        size: upload.size,
-        checksum: upload.checksum,
-        fileModifiedAt: upload.fileModifiedAt,
-        updatedAt: expect.any(Date),
+      await expect(sut.getForCleanupJob(stale.id, 72)).resolves.toEqual({
+        path: stale.path,
+        size: stale.size,
+        checksum: stale.checksum,
+        fileModifiedAt: stale.fileModifiedAt,
       });
-      await expect(sut.getForCleanupJob(randomUUID())).resolves.toBeUndefined();
+      await expect(sut.getForCleanupJob(fresh.id, 72)).resolves.toBeUndefined();
+      await expect(sut.getForCleanupJob(randomUUID(), 72)).resolves.toBeUndefined();
     });
   });
 
@@ -346,21 +351,20 @@ describe(AssetUploadRepository.name, () => {
   });
 
   // RUFH-FIX [step 21]: an upload is stale when nothing arrived for a long time, however long ago it was started
+  // RUFH-FIX [#53]: the cutoff is `now()` in the database, so the test times are relative to the current time.
   describe('streamStale', () => {
-    it('should return only uploads without activity since the given date', async () => {
+    it('should return only uploads without activity for longer than maxAgeHours', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
-      const longAgo = new Date('2020-01-01T00:00:00.000Z');
       const idle = newUpload(user.id);
       const active = newUpload(user.id);
       const fresh = newUpload(user.id);
-      await sut.create({ ...idle, createdAt: longAgo, updatedAt: longAgo });
-      // started just as long ago, but data arrived after the limit
-      await sut.create({ ...active, createdAt: longAgo, updatedAt: new Date('2020-01-03T00:00:00.000Z') });
+      await sut.create({ ...idle, updatedAt: hoursAgo(100) });
+      await sut.create({ ...active, updatedAt: hoursAgo(1) });
       await sut.create(fresh);
 
       const ids: string[] = [];
-      for await (const { id } of sut.streamStale(new Date('2020-01-02T00:00:00.000Z'))) {
+      for await (const { id } of sut.streamStale(72)) {
         ids.push(id);
       }
 
@@ -373,11 +377,11 @@ describe(AssetUploadRepository.name, () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
-      const anHourAgo = new Date(Date.now() - 3_600_000);
-      await sut.create({ ...upload, createdAt: anHourAgo, updatedAt: anHourAgo });
+      const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000);
+      await sut.create({ ...upload, createdAt: twoHoursAgo, updatedAt: twoHoursAgo });
       const getStaleIds = async () => {
         const ids: string[] = [];
-        for await (const { id } of sut.streamStale(new Date(Date.now() - 60_000))) {
+        for await (const { id } of sut.streamStale(1)) {
           ids.push(id);
         }
         return ids;
@@ -391,7 +395,7 @@ describe(AssetUploadRepository.name, () => {
         .select(['createdAt', 'updatedAt'])
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
-      expect(row.createdAt).toEqual(anHourAgo);
+      expect(row.createdAt).toEqual(twoHoursAgo);
       expect(row.updatedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
       await expect(getStaleIds()).resolves.not.toContain(upload.id);
     });

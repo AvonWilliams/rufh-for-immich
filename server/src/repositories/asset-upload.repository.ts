@@ -28,12 +28,15 @@ export class AssetUploadRepository {
   }
 
   // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
-  @GenerateSql({ params: [DummyValue.UUID] })
-  getForCleanupJob(id: string) {
+  // RUFH-FIX [#53]: staleness is checked in the database with the same clock that stamps `updatedAt`, so a clock
+  // difference between the API host and the database host cannot make the job cancel a live upload.
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.NUMBER] })
+  getForCleanupJob(id: string, maxAgeHours: number) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'updatedAt'])
+      .select(['path', 'size', 'checksum', 'fileModifiedAt'])
       .where('id', '=', id)
+      .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
       .executeTakeFirst();
   }
 
@@ -141,8 +144,14 @@ export class AssetUploadRepository {
 
   // RUFH-FIX [step 21]: an upload is stale when no data arrived for maxAgeHours. Alternative (original PR and
   // build-plan document): count from the creation time, which removes a slow upload that is still running.
-  @GenerateSql({ params: [DummyValue.DATE], stream: true })
-  streamStale(updatedBefore: Date) {
-    return this.db.selectFrom('asset_upload').select(['id']).where('updatedAt', '<', updatedBefore).stream();
+  // RUFH-FIX [#53]: the cutoff is `now()` in the database, the same clock that stamps `updatedAt` (see
+  // getForCleanupJob), so a clock difference between hosts cannot mark a live upload as stale.
+  @GenerateSql({ params: [DummyValue.NUMBER], stream: true })
+  streamStale(maxAgeHours: number) {
+    return this.db
+      .selectFrom('asset_upload')
+      .select(['id'])
+      .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
+      .stream();
   }
 }
