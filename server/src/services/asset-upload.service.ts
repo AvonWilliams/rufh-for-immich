@@ -26,7 +26,7 @@ import {
 } from 'src/utils/upload-abort.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
-type CompletionData = { id: string; path: string; fileModifiedAt: Date; sharedLink?: AuthSharedLink };
+type CompletionData = { id: string; path: string; fileModifiedAt: Date; ownerId: string; sharedLink?: AuthSharedLink };
 
 @Injectable()
 export class AssetUploadService extends BaseService {
@@ -145,10 +145,16 @@ export class AssetUploadService extends BaseService {
         return;
       }
       if (dto.checksum.compare(checksumBuffer!) !== 0) {
-        return await this.sendChecksumMismatch(res, id, path);
+        return await this.sendChecksumMismatch(res, id, path, auth.user.id);
       }
 
-      const completionData = { id, path, fileModifiedAt: assetData.fileModifiedAt, sharedLink: auth.sharedLink };
+      const completionData = {
+        id,
+        path,
+        fileModifiedAt: assetData.fileModifiedAt,
+        ownerId: auth.user.id,
+        sharedLink: auth.sharedLink,
+      };
       if (!(await this.onComplete(completionData))) {
         return this.sendAlreadyCompleted(res);
       }
@@ -222,7 +228,7 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
         // the bytes that did arrive stay on disk. The cleanup of stale uploads goes by this time (see
         // AssetUploadRepository.streamStale for the alternative). A status request (HEAD) does not count.
-        await this.assetUploadRepository.touch(id);
+        await this.assetUploadRepository.touch(id, auth.user.id);
       }
       this.setCompleteHeader(res, version, uploadComplete);
       if (!uploadComplete) {
@@ -238,10 +244,10 @@ export class AssetUploadService extends BaseService {
 
       const checksum = await this.cryptoRepository.hashFile(path);
       if (providedChecksum.compare(checksum) !== 0) {
-        return await this.sendChecksumMismatch(res, id, path);
+        return await this.sendChecksumMismatch(res, id, path, auth.user.id);
       }
 
-      if (!(await this.onComplete({ id, path, fileModifiedAt, sharedLink: auth.sharedLink }))) {
+      if (!(await this.onComplete({ id, path, fileModifiedAt, ownerId: auth.user.id, sharedLink: auth.sharedLink }))) {
         return this.sendAlreadyCompleted(res);
       }
       res.status(200).send({ id });
@@ -267,7 +273,7 @@ export class AssetUploadService extends BaseService {
       if (!upload) {
         return this.sendNoUpload(auth, assetId, res);
       }
-      await this.onCancel(assetId, upload.path);
+      await this.onCancel(assetId, upload.path, auth.user.id);
       res.status(204).send();
     });
   }
@@ -337,14 +343,14 @@ export class AssetUploadService extends BaseService {
   }
 
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
-  removeStaleUpload({ id }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
+  removeStaleUpload({ id, ownerId }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 33, #53]: the staleness is checked in the database inside the lock, with the same clock that
       // stamps `updatedAt`. A PATCH records its activity under the same lock (touch), so when the job holds the lock
       // the time it reads is final; a resume between the listing and the job run returns no row and is skipped
       // (issue #45). Doing the comparison in the database also removes the API-host-vs-database clock skew (issue #53).
       const { backup } = await this.getConfig({ withCache: false });
-      const upload = await this.assetUploadRepository.getForCleanupJob(id, backup.upload.maxAgeHours);
+      const upload = await this.assetUploadRepository.getForCleanupJob(id, ownerId, backup.upload.maxAgeHours);
       if (!upload) {
         return JobStatus.Skipped;
       }
@@ -362,10 +368,10 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does
         // not end in onCancel, which would delete the file of a finished asset. When an asset with the checksum
         // exists, onComplete has removed the upload already.
-        await this.onComplete({ id, path, fileModifiedAt });
+        await this.onComplete({ id, path, fileModifiedAt, ownerId });
         return JobStatus.Success;
       }
-      await this.onCancel(id, path);
+      await this.onCancel(id, path, ownerId);
       return JobStatus.Success;
     });
   }
@@ -437,13 +443,13 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
   // checksum exists; the upload is removed then and the caller answers "already completed".
-  async onComplete({ id, path, fileModifiedAt, sharedLink }: CompletionData): Promise<boolean> {
+  async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink }: CompletionData): Promise<boolean> {
     this.logger.log('Completing upload for asset', id);
     const type = mimeTypes.assetType(path);
     let isDuplicate = false;
     const asset = await withRetry(async () => {
       try {
-        return await this.assetUploadRepository.complete(id, type, sharedLink);
+        return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink);
       } catch (error: any) {
         // RUFH-FIX [step 17]: caught here so that withRetry does not repeat a failure that cannot go away
         if (!isAssetChecksumConstraint(error)) {
@@ -457,7 +463,7 @@ export class AssetUploadService extends BaseService {
       // example a legacy upload of the same file). The upload is removed and the client is told "already completed".
       // Not possible in the original PR and the build-plan document, where the legacy upload is told "duplicate"
       // instead (issue #1).
-      await this.onCancel(id, path);
+      await this.onCancel(id, path, ownerId);
       return false;
     }
     if (!asset) {
@@ -478,10 +484,10 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. Nothing was
   // charged at the start, so the quota is not touched.
-  async onCancel(assetId: string, path: string): Promise<void> {
+  async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
     this.logger.log('Cancelling upload for asset', assetId);
     await withRetry(() => this.storageRepository.unlink(path));
-    await withRetry(() => this.assetUploadRepository.remove(assetId));
+    await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
   }
 
   private addRequest(assetId: string, req: Readable) {
@@ -590,10 +596,10 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  private sendChecksumMismatch(res: Response, assetId: string, path: string) {
+  private sendChecksumMismatch(res: Response, assetId: string, path: string, ownerId: string) {
     this.logger.warn(`Removing upload asset ${assetId} due to checksum mismatch`);
     res.status(460).send('File on server does not match provided checksum');
-    return this.onCancel(assetId, path);
+    return this.onCancel(assetId, path, ownerId);
   }
 
   private validateQuota(auth: AuthDto, size: number): void {

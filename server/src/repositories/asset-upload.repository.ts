@@ -27,15 +27,17 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
   // RUFH-FIX [#53]: staleness is checked in the database with the same clock that stamps `updatedAt`, so a clock
   // difference between the API host and the database host cannot make the job cancel a live upload.
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.NUMBER] })
-  getForCleanupJob(id: string, maxAgeHours: number) {
+  // RUFH-FIX [#54]: like every mutation on this table, this is scoped to the owner, so a caller that only knows an id
+  // cannot read or act on another user's upload (defense in depth; the service already checks ownership).
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.NUMBER] })
+  getForCleanupJob(id: string, ownerId: string, maxAgeHours: number) {
     return this.db
       .selectFrom('asset_upload')
       .select(['path', 'size', 'checksum', 'fileModifiedAt'])
       .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
       .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
       .executeTakeFirst();
   }
@@ -50,11 +52,18 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, AssetType.Image, { albumId: DummyValue.UUID, id: DummyValue.UUID }] })
-  complete(id: string, type: AssetType, sharedLink?: { albumId?: string | null; id: string }) {
+  @GenerateSql({
+    params: [DummyValue.UUID, AssetType.Image, DummyValue.UUID, { albumId: DummyValue.UUID, id: DummyValue.UUID }],
+  })
+  complete(id: string, type: AssetType, ownerId: string, sharedLink?: { albumId?: string | null; id: string }) {
     return this.db.transaction().execute(async (tx) => {
-      // deleting the row first makes a second call a no-op
-      const upload = await tx.deleteFrom('asset_upload').where('id', '=', id).returningAll().executeTakeFirst();
+      // deleting the row first makes a second call a no-op; scoped to the owner (issue #54)
+      const upload = await tx
+        .deleteFrom('asset_upload')
+        .where('id', '=', id)
+        .where('ownerId', '=', ownerId)
+        .returningAll()
+        .executeTakeFirst();
       if (!upload) {
         return;
       }
@@ -127,18 +136,19 @@ export class AssetUploadRepository {
     });
   }
 
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async remove(id: string): Promise<void> {
-    await this.db.deleteFrom('asset_upload').where('id', '=', id).execute();
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async remove(id: string, ownerId: string): Promise<void> {
+    await this.db.deleteFrom('asset_upload').where('id', '=', id).where('ownerId', '=', ownerId).execute();
   }
 
   // RUFH-FIX [step 21]: records that data arrived for the upload; `updatedAt` is its time of last activity
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async touch(id: string): Promise<void> {
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  async touch(id: string, ownerId: string): Promise<void> {
     await this.db
       .updateTable('asset_upload')
       .set({ updatedAt: sql`now()` })
       .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
       .execute();
   }
 
@@ -150,7 +160,7 @@ export class AssetUploadRepository {
   streamStale(maxAgeHours: number) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['id'])
+      .select(['id', 'ownerId'])
       .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
       .stream();
   }

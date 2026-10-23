@@ -227,7 +227,7 @@ describe(AssetUploadService.name, () => {
         uploadOffset: 90,
       } as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith({ id });
     });
@@ -354,7 +354,12 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith({ id: assetId });
     });
@@ -397,7 +402,12 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id);
       expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(existingId, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        existingId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
       expect(res.send).toHaveBeenCalledWith({ id: existingId });
     });
 
@@ -421,7 +431,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(460);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
@@ -434,7 +444,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
   });
 
@@ -473,7 +483,7 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, newRequest('data'), createRes(), id, appendDto as any);
 
       expect(mocks.assetUpload.touch).toHaveBeenCalledTimes(1);
-      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
     });
 
     it('should record the activity when the request ends before all the data arrived', async () => {
@@ -486,7 +496,7 @@ describe(AssetUploadService.name, () => {
       ).rejects.toThrow('Request closed before all data received');
 
       expect(mocks.assetUpload.touch).toHaveBeenCalledTimes(1);
-      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
     });
 
     it('should not record activity for a request that writes nothing', async () => {
@@ -516,7 +526,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
       expect(mocks.storage.utimes).toHaveBeenCalledWith(uploadPath, expect.any(Date), upload.fileModifiedAt);
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith({ id });
@@ -530,7 +540,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(auth, newRequest(), createRes(), id, finalDto as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, auth.sharedLink);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, auth.user.id, auth.sharedLink);
     });
 
     it('should remove the upload when the checksum does not match', async () => {
@@ -543,7 +553,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(460);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
       // nothing was charged at the start, so there is nothing to give back
       expect(mocks.user.updateUsage).not.toHaveBeenCalled();
@@ -561,7 +571,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
@@ -605,7 +615,7 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
@@ -1390,9 +1400,16 @@ describe(AssetUploadService.name, () => {
     const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
 
     it('should create the asset from the upload and queue metadata extraction job', async () => {
-      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(true);
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+      ).resolves.toBe(true);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.AssetExtractMetadata,
         data: { id: assetId, source: 'upload' },
@@ -1403,7 +1420,7 @@ describe(AssetUploadService.name, () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
 
       // no `file` in the event: the quota was charged in the completion transaction, not by the event listener
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
@@ -1414,13 +1431,23 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should determine asset type from filename extension', async () => {
-      await sut.onComplete({ id: assetId, path: `/upload/${assetId}/video.mp4`, fileModifiedAt });
+      await sut.onComplete({
+        id: assetId,
+        path: `/upload/${assetId}/video.mp4`,
+        fileModifiedAt,
+        ownerId: authStub.user1.user.id,
+      });
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Video, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Video,
+        authStub.user1.user.id,
+        undefined,
+      );
     });
 
     it('should update file modification time', async () => {
-      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
 
       expect(mocks.storage.utimes).toHaveBeenCalledWith(path, expect.any(Date), fileModifiedAt);
     });
@@ -1428,7 +1455,9 @@ describe(AssetUploadService.name, () => {
     it('should handle utimes failure gracefully', async () => {
       mocks.storage.utimes.mockRejectedValue(new Error('Permission denied'));
 
-      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(true);
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+      ).resolves.toBe(true);
 
       // Should still complete asset and queue job
       expect(mocks.assetUpload.complete).toHaveBeenCalled();
@@ -1441,7 +1470,7 @@ describe(AssetUploadService.name, () => {
         .mockRejectedValueOnce(new Error('Transient error'))
         .mockResolvedValue(void 0);
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(3);
     });
@@ -1449,11 +1478,13 @@ describe(AssetUploadService.name, () => {
     it('should remove the upload without a retry when an asset with the checksum exists', async () => {
       mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
 
-      await expect(sut.onComplete({ id: assetId, path, fileModifiedAt })).resolves.toBe(false);
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+      ).resolves.toBe(false);
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(1);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
       expect(mocks.event.emit).not.toHaveBeenCalled();
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
@@ -1461,7 +1492,7 @@ describe(AssetUploadService.name, () => {
     it('should retry job queueing on transient failures', async () => {
       mocks.job.queue.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
 
       expect(mocks.job.queue).toHaveBeenCalledTimes(2);
     });
@@ -1472,16 +1503,16 @@ describe(AssetUploadService.name, () => {
     const path = `/upload/${assetId}/file.jpg`;
 
     it('should delete file and remove the upload record', async () => {
-      await sut.onCancel(assetId, path);
+      await sut.onCancel(assetId, path, authStub.user1.user.id);
 
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     it('should retry unlink on transient failures', async () => {
       mocks.storage.unlink.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
 
-      await sut.onCancel(assetId, path);
+      await sut.onCancel(assetId, path, authStub.user1.user.id);
 
       expect(mocks.storage.unlink).toHaveBeenCalledTimes(2);
     });
@@ -1489,7 +1520,7 @@ describe(AssetUploadService.name, () => {
     it('should retry remove on transient failures', async () => {
       mocks.assetUpload.remove.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
 
-      await sut.onCancel(assetId, path);
+      await sut.onCancel(assetId, path, authStub.user1.user.id);
 
       expect(mocks.assetUpload.remove).toHaveBeenCalledTimes(2);
     });
@@ -1497,7 +1528,11 @@ describe(AssetUploadService.name, () => {
 
   describe('removeStaleUploads', () => {
     it('should queue cleanup jobs for stale uploads', async () => {
-      const staleUploads = [{ id: factory.uuid() }, { id: factory.uuid() }, { id: factory.uuid() }];
+      const staleUploads = [
+        { id: factory.uuid(), ownerId: factory.uuid() },
+        { id: factory.uuid(), ownerId: factory.uuid() },
+        { id: factory.uuid(), ownerId: factory.uuid() },
+      ];
 
       mocks.assetUpload.streamStale.mockReturnValue(
         // eslint-disable-next-line @typescript-eslint/require-await
@@ -1520,7 +1555,7 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should batch cleanup jobs', async () => {
-      const uploads = Array.from({ length: 1500 }, () => ({ id: factory.uuid() }));
+      const uploads = Array.from({ length: 1500 }, () => ({ id: factory.uuid(), ownerId: factory.uuid() }));
 
       mocks.assetUpload.streamStale.mockReturnValue(
         // eslint-disable-next-line @typescript-eslint/require-await
@@ -1553,7 +1588,7 @@ describe(AssetUploadService.name, () => {
     it('should skip if upload not found', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue(void 0);
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Skipped);
       expect(mocks.storage.stat).not.toHaveBeenCalled();
@@ -1575,11 +1610,20 @@ describe(AssetUploadService.name, () => {
       // `===`, which only passes for the very same instance, so a matching file was never completed.
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.assetUpload.getForCleanupJob).toHaveBeenCalledWith(assetId, expect.any(Number));
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(mocks.assetUpload.getForCleanupJob).toHaveBeenCalledWith(
+        assetId,
+        authStub.user1.user.id,
+        expect.any(Number),
+      );
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
 
@@ -1594,12 +1638,12 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
       mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     // RUFH-FIX [step 17]: once the asset exists, its file must stay, whatever fails afterwards
@@ -1614,9 +1658,16 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
       mocks.job.queue.mockRejectedValue(new Error('queue is down'));
 
-      await expect(sut.removeStaleUpload({ id: assetId })).rejects.toThrow('queue is down');
+      await expect(sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id })).rejects.toThrow(
+        'queue is down',
+      );
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
     });
@@ -1631,11 +1682,11 @@ describe(AssetUploadService.name, () => {
 
       mocks.storage.stat.mockResolvedValue({ size: 512 } as any);
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     it('should cancel upload if checksum does not match', async () => {
@@ -1649,11 +1700,11 @@ describe(AssetUploadService.name, () => {
       mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('actual-checksum'));
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     it('should cancel upload if file does not exist', async () => {
@@ -1668,10 +1719,10 @@ describe(AssetUploadService.name, () => {
       error.code = 'ENOENT';
       mocks.storage.stat.mockRejectedValue(error);
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     it('should cancel upload if stat fails with permission error', async () => {
@@ -1686,10 +1737,10 @@ describe(AssetUploadService.name, () => {
       error.code = 'EACCES';
       mocks.storage.stat.mockRejectedValue(error);
 
-      const result = await sut.removeStaleUpload({ id: assetId });
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
       expect(result).toBe(JobStatus.Success);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
   });
 });

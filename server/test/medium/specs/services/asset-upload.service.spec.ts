@@ -544,17 +544,17 @@ describe(AssetUploadService.name, () => {
     const queued = test.ctx.getMock(JobRepository).queueAll.mock.calls.flatMap(([jobs]) => jobs);
     expect(queued).toEqual(
       expect.arrayContaining([
-        { name: JobName.PartialAssetCleanup, data: { id: whole } },
-        { name: JobName.PartialAssetCleanup, data: { id: broken } },
+        { name: JobName.PartialAssetCleanup, data: { id: whole, ownerId: user.id } },
+        { name: JobName.PartialAssetCleanup, data: { id: broken, ownerId: user.id } },
       ]),
     );
 
     test.storage.stat.mockResolvedValue({ size: SIZE } as any);
     test.crypto.hashFile.mockResolvedValue(wholeChecksum);
-    await expect(test.sut.removeStaleUpload({ id: whole })).resolves.toBe(JobStatus.Success);
+    await expect(test.sut.removeStaleUpload({ id: whole, ownerId: user.id })).resolves.toBe(JobStatus.Success);
     test.storage.stat.mockResolvedValue({ size: 100 } as any);
-    await expect(test.sut.removeStaleUpload({ id: broken })).resolves.toBe(JobStatus.Success);
-    await expect(test.sut.removeStaleUpload({ id: broken })).resolves.toBe(JobStatus.Skipped);
+    await expect(test.sut.removeStaleUpload({ id: broken, ownerId: user.id })).resolves.toBe(JobStatus.Success);
+    await expect(test.sut.removeStaleUpload({ id: broken, ownerId: user.id })).resolves.toBe(JobStatus.Skipped);
 
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
     await expect(getAssets(test, user.id)).resolves.toEqual([
@@ -682,7 +682,7 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
     const held = new Promise<void>((resolve) => (letGo = resolve));
     const lock = test.ctx.get(DatabaseRepository);
     const callers = Array.from({ length: UPLOAD_LOCK_LIMIT }, () => lock.withUuidLock(randomUUID(), () => held));
-    await expect(failure(test.sut.removeStaleUpload({ id }))).resolves.toEqual({
+    await expect(failure(test.sut.removeStaleUpload({ id, ownerId: user.id }))).resolves.toEqual({
       message: 'Too many uploads are running, try again later',
       error: 'Service Unavailable',
       statusCode: 503,
@@ -694,7 +694,7 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
     await test.ctx.database.connection().execute(async (holder) => {
       await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
       try {
-        await expect(failure(test.sut.removeStaleUpload({ id }))).resolves.toEqual({
+        await expect(failure(test.sut.removeStaleUpload({ id, ownerId: user.id }))).resolves.toEqual({
           message: 'Upload is busy, try again later',
           error: 'Service Unavailable',
           statusCode: 503,
@@ -706,7 +706,7 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
 
     // the two failed jobs changed nothing, and the next one does the work
     await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
-    await expect(test.sut.removeStaleUpload({ id })).resolves.toBe(JobStatus.Success);
+    await expect(test.sut.removeStaleUpload({ id, ownerId: user.id })).resolves.toBe(JobStatus.Success);
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
   }, 30_000);
 });
@@ -737,10 +737,10 @@ describe(`${AssetUploadService.name} and the sync stream`, () => {
 
     await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetsV2]);
 
-    await uploads.remove(cancelled.id);
+    await uploads.remove(cancelled.id, auth.user.id);
     await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetsV2]);
 
-    await uploads.complete(completed.id, AssetType.Image);
+    await uploads.complete(completed.id, AssetType.Image, auth.user.id);
     const response = await ctx.syncStream(auth, [SyncRequestType.AssetsV2]);
     expect(response).toEqual([
       expect.objectContaining({ type: SyncEntityType.AssetV2, data: expect.objectContaining({ id: completed.id }) }),

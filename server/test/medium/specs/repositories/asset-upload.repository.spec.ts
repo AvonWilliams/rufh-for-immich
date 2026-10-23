@@ -122,7 +122,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = { ...newUpload(user.id), isFavorite: true, iCloudId: 'icloud-1' };
       await sut.create(upload);
 
-      const asset = await sut.complete(upload.id, AssetType.Image);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
 
       expect(asset).toMatchObject({
         id: upload.id,
@@ -165,7 +165,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image);
+      await sut.complete(upload.id, AssetType.Image, user.id);
 
       const metadata = await ctx.database
         .selectFrom('asset_metadata')
@@ -180,11 +180,11 @@ describe(AssetUploadRepository.name, () => {
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
       await sut.create(upload);
-      await sut.complete(upload.id, AssetType.Image);
+      await sut.complete(upload.id, AssetType.Image, user.id);
 
       // completing twice must not create or charge anything a second time
-      await expect(sut.complete(upload.id, AssetType.Image)).resolves.toBeUndefined();
-      await expect(sut.complete(randomUUID(), AssetType.Image)).resolves.toBeUndefined();
+      await expect(sut.complete(upload.id, AssetType.Image, user.id)).resolves.toBeUndefined();
+      await expect(sut.complete(randomUUID(), AssetType.Image, user.id)).resolves.toBeUndefined();
       await expect(countAssets(ctx, user.id)).resolves.toBe(1);
       await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
     });
@@ -197,7 +197,7 @@ describe(AssetUploadRepository.name, () => {
       // a standard (non-resumable) upload of the same file finished in the meantime
       await ctx.newAsset({ ownerId: user.id, checksum: upload.checksum });
 
-      await expect(sut.complete(upload.id, AssetType.Image)).rejects.toMatchObject({
+      await expect(sut.complete(upload.id, AssetType.Image, user.id)).rejects.toMatchObject({
         constraint_name: ASSET_CHECKSUM_CONSTRAINT,
       });
 
@@ -213,7 +213,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image, { id: randomUUID(), albumId: album.id });
+      await sut.complete(upload.id, AssetType.Image, user.id, { id: randomUUID(), albumId: album.id });
 
       const albumAssets = await ctx.database
         .selectFrom('album_asset')
@@ -234,7 +234,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image, { id: sharedLink.id, albumId: null });
+      await sut.complete(upload.id, AssetType.Image, user.id, { id: sharedLink.id, albumId: null });
 
       const linkAssets = await ctx.database
         .selectFrom('shared_link_asset')
@@ -255,7 +255,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Timeline });
 
-      const asset = await sut.complete(upload.id, AssetType.Image);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
 
       expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id });
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Hidden });
@@ -272,8 +272,10 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(first);
       await sut.create(second);
 
-      await expect(sut.complete(first.id, AssetType.Image)).resolves.toMatchObject({ livePhotoVideoId: null });
-      await expect(sut.complete(second.id, AssetType.Image)).resolves.toMatchObject({ livePhotoVideoId: null });
+      await expect(sut.complete(first.id, AssetType.Image, user.id)).resolves.toMatchObject({ livePhotoVideoId: null });
+      await expect(sut.complete(second.id, AssetType.Image, user.id)).resolves.toMatchObject({
+        livePhotoVideoId: null,
+      });
 
       const untouched = await ctx.database
         .selectFrom('asset')
@@ -284,7 +286,7 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // RUFH-FIX [step 17]: the cleanup job only knows the id of the upload, not its owner
+  // RUFH-FIX [#54]: the cleanup job carries the owner, so the stale lookup is scoped to the owner.
   // RUFH-FIX [#53]: staleness is checked in the database (see streamStale), so a fresh upload returns nothing.
   describe('getForCleanupJob', () => {
     it('should return the upload by id only when it is stale', async () => {
@@ -295,14 +297,14 @@ describe(AssetUploadRepository.name, () => {
       await sut.create({ ...stale, updatedAt: hoursAgo(100) });
       await sut.create({ ...fresh, updatedAt: hoursAgo(1) });
 
-      await expect(sut.getForCleanupJob(stale.id, 72)).resolves.toEqual({
+      await expect(sut.getForCleanupJob(stale.id, user.id, 72)).resolves.toEqual({
         path: stale.path,
         size: stale.size,
         checksum: stale.checksum,
         fileModifiedAt: stale.fileModifiedAt,
       });
-      await expect(sut.getForCleanupJob(fresh.id, 72)).resolves.toBeUndefined();
-      await expect(sut.getForCleanupJob(randomUUID(), 72)).resolves.toBeUndefined();
+      await expect(sut.getForCleanupJob(fresh.id, user.id, 72)).resolves.toBeUndefined();
+      await expect(sut.getForCleanupJob(randomUUID(), user.id, 72)).resolves.toBeUndefined();
     });
   });
 
@@ -313,7 +315,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.remove(upload.id);
+      await sut.remove(upload.id, user.id);
 
       await expect(sut.get(upload.id, user.id)).resolves.toBeUndefined();
       await expect(countAssets(ctx, user.id)).resolves.toBe(0);
@@ -388,7 +390,7 @@ describe(AssetUploadRepository.name, () => {
       };
       await expect(getStaleIds()).resolves.toContain(upload.id);
 
-      await sut.touch(upload.id);
+      await sut.touch(upload.id, user.id);
 
       const row = await ctx.database
         .selectFrom('asset_upload')

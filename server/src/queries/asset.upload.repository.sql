@@ -23,7 +23,8 @@ from
   "asset_upload"
 where
   "id" = $1
-  and "updatedAt" < now() - make_interval(hours => $2)
+  and "ownerId" = $2
+  and "updatedAt" < now() - make_interval(hours => $3)
 
 -- AssetUploadRepository.getByChecksum
 select
@@ -40,6 +41,7 @@ begin
 delete from "asset_upload"
 where
   "id" = $1
+  and "ownerId" = $2
 returning
   *
 commit
@@ -48,6 +50,7 @@ commit
 delete from "asset_upload"
 where
   "id" = $1
+  and "ownerId" = $2
 
 -- AssetUploadRepository.touch
 update "asset_upload"
@@ -55,10 +58,12 @@ set
   "updatedAt" = now()
 where
   "id" = $1
+  and "ownerId" = $2
 
 -- AssetUploadRepository.streamStale
 select
-  "id"
+  "id",
+  "ownerId"
 from
   "asset_upload"
 where
