@@ -1437,7 +1437,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    it('should create the asset, then set the file time, then announce it, then queue the job', async () => {
+    it('should create the asset, then queue the job, then set the file time, then announce it', async () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
 
@@ -1445,7 +1445,7 @@ describe(AssetUploadService.name, () => {
 
       // no `file` in the event: the quota was charged in the completion transaction, not by the event listener
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
-      const order = [mocks.assetUpload.complete, mocks.storage.utimes, mocks.event.emit, mocks.job.queue].map(
+      const order = [mocks.assetUpload.complete, mocks.job.queue, mocks.storage.utimes, mocks.event.emit].map(
         (mock) => mock.mock.invocationCallOrder[0],
       );
       expect(order).toEqual([...order].sort((a, b) => a - b));

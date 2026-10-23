@@ -482,14 +482,18 @@ export class AssetUploadService extends BaseService {
       return false;
     }
 
+    // RUFH-FIX [#59]: queue the metadata job first, right after the asset is committed. A hard crash in the steps
+    // below (setting the file times, announcing the asset) must not lose it: the asset would otherwise be left with
+    // no metadata job queued. The job reads the file, so it does not depend on the file times or the event.
+    const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
+    await withRetry(() => this.jobRepository.queue(jobData));
+
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
       await this.eventRepository.emit('AssetCreate', { asset });
     } catch (error: any) {
       this.logger.error(`onComplete error for ${path}: ${error.message}`);
     }
-    const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
-    await withRetry(() => this.jobRepository.queue(jobData));
     return true;
   }
 
