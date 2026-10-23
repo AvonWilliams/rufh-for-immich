@@ -305,6 +305,11 @@ describe(AssetUploadRepository.name, () => {
       });
       await expect(sut.getForCleanupJob(fresh.id, user.id, 72)).resolves.toBeUndefined();
       await expect(sut.getForCleanupJob(randomUUID(), user.id, 72)).resolves.toBeUndefined();
+
+      // RUFH-FIX [#56]: the stale upload must not outlive this test, or the later `streamStale` test (which streams
+      // every stale upload, not just this user's) also sees it and its exact-length assertion fails.
+      await sut.remove(stale.id, user.id);
+      await sut.remove(fresh.id, user.id);
     });
   });
 
