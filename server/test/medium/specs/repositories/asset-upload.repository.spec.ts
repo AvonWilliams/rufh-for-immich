@@ -284,6 +284,39 @@ describe(AssetUploadRepository.name, () => {
         .execute();
       expect(untouched).toEqual([{ visibility: AssetVisibility.Timeline }, { visibility: AssetVisibility.Timeline }]);
     });
+
+    // RUFH-FIX [#55]: the generated `.sql` snapshot for `complete` only shows the `delete` because the SQL generator
+    // runs with a dummy id that matches no row, so the transaction short-circuits after the delete. This test pins
+    // the real SQL of the full transaction, so the asset INSERT, the exif INSERT and the quota UPDATE cannot be lost
+    // without a failure here.
+    it('should run the full completion transaction: delete the upload, insert the asset, insert exif and charge quota', async () => {
+      const queries: string[] = [];
+      const capturing = await getKyselyDB(undefined, (event) => {
+        if (event.level === 'query') {
+          queries.push(event.query.sql);
+        }
+      });
+      const { ctx, sut } = setup(capturing);
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      queries.length = 0;
+
+      await sut.complete(upload.id, AssetType.Image, user.id);
+
+      expect(queries).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/^delete from "asset_upload"/),
+          expect.stringMatching(/^insert into "asset" /),
+          expect.stringMatching(/^insert into "asset_exif"/),
+          expect.stringMatching(/^update "user"/),
+        ]),
+      );
+      // the transaction opened and committed rather than returning after the no-op delete
+      expect(queries).toContain('begin');
+      expect(queries).toContain('commit');
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
+    });
   });
 
   // RUFH-FIX [#54]: the cleanup job carries the owner, so the stale lookup is scoped to the owner.

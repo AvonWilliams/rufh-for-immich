@@ -5,7 +5,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { transformException } from '@nestjs/platform-express/multer/multer/multer.utils';
 import { Test } from '@nestjs/testing';
 import { NextFunction } from 'express';
-import { Kysely } from 'kysely';
+import { Kysely, KyselyConfig } from 'kysely';
 import multer, { memoryStorage } from 'multer';
 import { ClsService } from 'nestjs-cls';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
@@ -505,7 +505,9 @@ const templateName = 'mich';
 
 const withDatabase = (url: string, name: string) => url.replace(`/${templateName}`, () => `/${name}`);
 
-export const getKyselyDB = async (suffix?: string): Promise<Kysely<DB>> => {
+// RUFH-FIX [#55]: an optional `log` hook lets a test capture the SQL a query emits (e.g. to pin a transaction whose
+// statements are normally hidden behind a data-dependent branch).
+export const getKyselyDB = async (suffix?: string, log?: KyselyConfig['log']): Promise<Kysely<DB>> => {
   const testUrl = process.env.IMMICH_TEST_POSTGRES_URL!;
   const connection = { connectionType: 'url', url: withDatabase(testUrl, 'postgres') } as DatabaseConnectionParams;
   const sql = createPostgres({ maxConnections: 1, connection });
@@ -514,7 +516,8 @@ export const getKyselyDB = async (suffix?: string): Promise<Kysely<DB>> => {
   const dbName = `immich_${suffix ?? randomSuffix}`;
   await sql.unsafe(`CREATE DATABASE ${dbName} WITH TEMPLATE ${templateName} OWNER postgres;`);
 
-  return new Kysely<DB>(getKyselyConfig({ connectionType: 'url', url: withDatabase(testUrl, dbName) }));
+  const config = getKyselyConfig({ connectionType: 'url', url: withDatabase(testUrl, dbName) });
+  return new Kysely<DB>(log ? { ...config, log } : config);
 };
 
 export const newRandomImage = () => {
