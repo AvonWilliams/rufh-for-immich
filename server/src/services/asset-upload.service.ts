@@ -475,8 +475,11 @@ export class AssetUploadService extends BaseService {
       return false;
     }
     if (!asset) {
+      // RUFH-FIX [#58]: the row was gone by the time `complete` ran (a second completion, or cleanup under the lock),
+      // so no asset was created here. Return false so the caller answers already-completed instead of a false 200 that
+      // claims an asset id with nothing behind it.
       this.logger.error(`Failed to mark asset ${id} as complete: not found or already completed`);
-      return true;
+      return false;
     }
 
     try {

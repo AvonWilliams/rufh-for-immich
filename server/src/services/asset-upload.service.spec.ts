@@ -370,6 +370,17 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id: assetId });
     });
 
+    it('should answer completed-upload when the upload row is gone at completion', async () => {
+      const res = createRes();
+      // the row vanished between the checksum check and the completion (a second completion, or cleanup under the lock)
+      mocks.assetUpload.complete.mockResolvedValue(void 0);
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    });
+
     it('should answer completed-upload when an asset with the checksum exists', async () => {
       const res = createRes();
       mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
