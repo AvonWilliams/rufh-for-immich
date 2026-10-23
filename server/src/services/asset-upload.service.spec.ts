@@ -52,6 +52,10 @@ describe(AssetUploadService.name, () => {
     mocks.assetUpload.create.mockResolvedValue();
     mocks.assetUpload.remove.mockResolvedValue();
     mocks.assetUpload.touch.mockResolvedValue();
+    // RUFH-FIX [#24]: start and abort times come from the database clock (DatabaseRepository.now), one call per
+    // handler. The mock returns an increasing time so an abort that arrives after a request is newer than it.
+    let clock = Date.now();
+    mocks.database.now.mockImplementation(() => Promise.resolve(new Date(++clock)));
   });
 
   // RUFH-FIX [step 8]: the upload service must reject shared links that do not allow uploads, like asset-media does

@@ -97,7 +97,7 @@ export class AssetUploadService extends BaseService {
       this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
     }
 
-    this.addRequest(id, req);
+    this.addRequest(id, req, await this.databaseRepository.now());
     await this.databaseRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
@@ -172,7 +172,7 @@ export class AssetUploadService extends BaseService {
     if (!(await this.assetUploadRepository.get(id, auth.user.id))) {
       return this.sendNoUpload(auth, id, res);
     }
-    this.addRequest(id, req);
+    this.addRequest(id, req, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(id, async () => {
       const completionData = await this.assetUploadRepository.get(id, auth.user.id);
       if (!completionData) {
@@ -267,7 +267,7 @@ export class AssetUploadService extends BaseService {
     if (!(await this.assetUploadRepository.get(assetId, auth.user.id))) {
       return this.sendNoUpload(auth, assetId, res);
     }
-    this.abortExistingRequest(assetId);
+    this.abortExistingRequest(assetId, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(assetId, async () => {
       const upload = await this.assetUploadRepository.get(assetId, auth.user.id);
       if (!upload) {
@@ -291,7 +291,7 @@ export class AssetUploadService extends BaseService {
       res.status(404).send('Asset not found');
       return;
     }
-    this.abortExistingRequest(id);
+    this.abortExistingRequest(id, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
       // this id means the upload completed (the asset keeps the id of the upload).
@@ -490,10 +490,11 @@ export class AssetUploadService extends BaseService {
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
   }
 
-  private addRequest(assetId: string, req: Readable) {
-    const addTime = new Date();
-    const activeRequest = holdUploadRequest(req, addTime);
-    this.abortExistingRequest(assetId, addTime);
+  // RUFH-FIX [#24]: startTime and abortTime both come from the database clock (passed in by the handler), so the
+  // abort comparison of two API processes never depends on the wall clock of either host.
+  private addRequest(assetId: string, req: Readable, startTime: Date) {
+    const activeRequest = holdUploadRequest(req, startTime);
+    this.abortExistingRequest(assetId, startTime);
     this.activeRequests.set(assetId, activeRequest);
     req.on('close', () => {
       if (this.activeRequests.get(assetId)?.req === req) {
@@ -502,7 +503,7 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  private abortExistingRequest(assetId: string, abortTime = new Date()) {
+  private abortExistingRequest(assetId: string, abortTime: Date) {
     const abortEvent = { assetId, abortTime };
     // only emit if we didn't just abort it ourselves
     if (!this.onUploadAbort(abortEvent)) {

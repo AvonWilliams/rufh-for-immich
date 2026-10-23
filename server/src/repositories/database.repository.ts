@@ -114,6 +114,15 @@ export class DatabaseRepository {
     return rows[0].server_version;
   }
 
+  // RUFH-FIX [#24]: the database clock, for timestamps that must agree across API processes. The upload service
+  // stamps the start time of a request and the abort time of its successor from this one clock, so a difference
+  // between the clocks of two hosts cannot make an abort compare wrong.
+  @GenerateSql()
+  async now(): Promise<Date> {
+    const { rows } = await sql<{ now: Date }>`SELECT now() AS "now"`.execute(this.db);
+    return rows[0].now;
+  }
+
   getPostgresVersionRange(): string {
     return POSTGRES_VERSION_RANGE;
   }
