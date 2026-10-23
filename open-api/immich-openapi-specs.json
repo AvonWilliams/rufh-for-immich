@@ -17500,6 +17500,43 @@
         ],
         "x-immich-permission": "asset.upload"
       },
+      "options": {
+        "operationId": "getUploadItemOptions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The supported upload options and limits for this upload.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Upload"
+        ]
+      },
       "patch": {
         "operationId": "resumeUpload",
         "parameters": [

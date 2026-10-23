@@ -57,7 +57,22 @@ export async function configureExpress(
   app.use(urlencoded({ limit: '10mb' }));
 
   if (configRepository.isDev()) {
-    app.enableCors();
+    // RUFH-FIX [#63]: the resumable-upload protocol returns its state in headers (Upload-Offset, Location,
+    // Retry-After, Upload-Complete, Upload-Limit, Upload-Length, Accept-Patch). A browser client on another origin
+    // (the dev web app runs on its own port) can read them only when the server lists them here; otherwise the
+    // browser sees the answer but not these headers. Standard clients are native or same-origin and do not need
+    // CORS at all.
+    app.enableCors({
+      exposedHeaders: [
+        'Upload-Offset',
+        'Upload-Limit',
+        'Upload-Complete',
+        'Upload-Length',
+        'Retry-After',
+        'Location',
+        'Accept-Patch',
+      ],
+    });
   }
 
   app.setGlobalPrefix('api', { exclude: excludePaths });

@@ -7887,6 +7887,14 @@ export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
         })
     }));
 }
+export function getUploadItemOptions({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}`, {
+        ...opts,
+        method: "OPTIONS"
+    }));
+}
 export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, uploadOffset, body }: {
     contentLength: string;
     id: string;

@@ -416,6 +416,35 @@ describe(AssetUploadController.name, () => {
     });
   });
 
+  describe('OPTIONS /upload/:id', () => {
+    const uploadId = factory.uuid();
+
+    beforeEach(() => {
+      service.getUploadOptions.mockImplementation((res) => {
+        res
+          .status(204)
+          .setHeader('Accept-Patch', 'application/partial-upload')
+          .setHeader('Upload-Limit', 'min-size=1, max-size=2')
+          .send();
+        return Promise.resolve();
+      });
+    });
+
+    it('should answer the supported options without authentication', async () => {
+      const { status, headers } = await request(ctx.getHttpServer()).options(`/upload/${uploadId}`);
+
+      expect(status).toBe(204);
+      expect(headers['accept-patch']).toBe('application/partial-upload');
+      expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+    });
+
+    it('should validate UUID parameter', async () => {
+      const { status } = await request(ctx.getHttpServer()).options('/upload/invalid-uuid');
+
+      expect(status).toBe(400);
+    });
+  });
+
   describe('HEAD /upload/:id', () => {
     const uploadId = factory.uuid();
 

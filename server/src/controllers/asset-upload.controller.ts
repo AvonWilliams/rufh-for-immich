@@ -258,4 +258,21 @@ export class AssetUploadController {
   getUploadOptions(@Res() res: Response) {
     return this.service.getUploadOptions(res);
   }
+
+  // RUFH-FIX [#63]: a browser sends a CORS preflight OPTIONS for an upload id before PATCH or DELETE (both are
+  // non-simple methods). The collection OPTIONS above does not match that path, so without this the preflight falls
+  // through to a 404 when CORS is not enabled. The answer is the same public capability line as the collection.
+  @Options(':id')
+  @Authenticated({ public: true })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description: 'The supported upload options and limits for this upload.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
+  getUploadItemOptions(@Res() res: Response, @Param() _: UUIDParamDto) {
+    return this.service.getUploadOptions(res);
+  }
 }
