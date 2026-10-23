@@ -295,6 +295,7 @@ describe(AssetUploadRepository.name, () => {
         size: upload.size,
         checksum: upload.checksum,
         fileModifiedAt: upload.fileModifiedAt,
+        updatedAt: expect.any(Date),
       });
       await expect(sut.getForCleanupJob(randomUUID())).resolves.toBeUndefined();
     });

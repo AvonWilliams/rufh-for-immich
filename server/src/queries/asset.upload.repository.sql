@@ -18,7 +18,8 @@ select
   "path",
   "size",
   "checksum",
-  "fileModifiedAt"
+  "fileModifiedAt",
+  "updatedAt"
 from
   "asset_upload"
 where

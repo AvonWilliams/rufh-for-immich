@@ -343,6 +343,14 @@ export class AssetUploadService extends BaseService {
       if (!upload) {
         return JobStatus.Skipped;
       }
+      // RUFH-FIX [step 33]: re-check the last activity inside the lock. A PATCH records its activity under the same lock
+      // (touch), so when the job holds the lock the time it reads is final. Without this, a resume between the listing and
+      // the job run is deleted anyway (issue #45).
+      const { backup } = await this.getConfig({ withCache: false });
+      const updatedBefore = DateTime.now().minus({ hours: backup.upload.maxAgeHours }).toJSDate();
+      if (upload.updatedAt >= updatedBefore) {
+        return JobStatus.Skipped;
+      }
       const { checksum, fileModifiedAt, path, size } = upload;
       let isWhole = false;
       try {

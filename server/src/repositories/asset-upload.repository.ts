@@ -32,7 +32,7 @@ export class AssetUploadRepository {
   getForCleanupJob(id: string) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt'])
+      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'updatedAt'])
       .where('id', '=', id)
       .executeTakeFirst();
   }

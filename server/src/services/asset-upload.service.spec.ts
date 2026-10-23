@@ -1549,6 +1549,9 @@ describe(AssetUploadService.name, () => {
   describe('removeStaleUpload', () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
+    // RUFH-FIX [step 33]: older than the 72 h default cutoff, so these uploads are still stale and take the
+    // removal/completion path (issue #45).
+    const staleUpdatedAt = new Date(Date.now() - 80 * 3600 * 1000);
 
     it('should skip if upload not found', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue(void 0);
@@ -1567,6 +1570,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum,
         fileModifiedAt,
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
 
@@ -1588,6 +1592,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
       mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
@@ -1608,6 +1613,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
       mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
@@ -1626,6 +1632,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
 
@@ -1643,6 +1650,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('expected-checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
 
@@ -1661,6 +1669,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
 
@@ -1679,6 +1688,7 @@ describe(AssetUploadService.name, () => {
         path,
         checksum: Buffer.from('checksum'),
         fileModifiedAt: new Date(),
+        updatedAt: staleUpdatedAt,
         size: 1024,
       });
 
@@ -1690,6 +1700,25 @@ describe(AssetUploadService.name, () => {
 
       expect(result).toBe(JobStatus.Success);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId);
+    });
+
+    // RUFH-FIX [step 33]: a PATCH after the listing touched `updatedAt` under the same lock, so the upload is no
+    // longer stale and must survive (issue #45). Without the re-check the job would cancel it (size 512 < 1024).
+    it('should skip an upload that received data after the listing', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
+        path,
+        checksum: Buffer.from('checksum'),
+        fileModifiedAt: new Date(),
+        size: 1024,
+        updatedAt: new Date(Date.now() - 60 * 1000),
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 512 } as any);
+
+      const result = await sut.removeStaleUpload({ id: assetId });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.stat).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
     });
   });
 });
