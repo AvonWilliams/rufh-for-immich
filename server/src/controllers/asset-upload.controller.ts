@@ -72,6 +72,12 @@ export class AssetUploadController {
     res.setTimeout(SOCKET_TIMEOUT_MS);
     // RUFH-FIX [step 26]: the socket timeout stops when the body has arrived (see resumeUpload)
     req.once('end', () => res.setTimeout(0));
+    // RUFH-FIX [#43]: the socket timeout also stops when the response is flushed, so an early answer that never reads
+    // the body (a 409/503/400) does not leave the 30 s idle timeout armed on the keep-alive socket (issue #43). The
+    // socket is captured up front because `res.socket` is already detached by the time `finish` fires, so
+    // `res.setTimeout(0)` there is a no-op.
+    const socket = res.socket;
+    res.once('finish', () => socket?.setTimeout(0));
     return this.service.startUpload(auth, req, res, validateSyncOrReject(StartUploadDto, req.headers));
   }
 
@@ -99,13 +105,19 @@ export class AssetUploadController {
     // longer fixed timeout (only moves the file size at which it happens); the checksum in a background job
     // (changes what the final answer means).
     req.once('end', () => res.setTimeout(0));
+    // RUFH-FIX [#43]: like startUpload, clear the idle timeout when the response is flushed, so an early answer that
+    // never reads the body does not leave it armed on the keep-alive socket (issue #43). The socket is captured up
+    // front because `res.socket` is already detached by the time `finish` fires.
+    const socket = res.socket;
+    res.once('finish', () => socket?.setTimeout(0));
     return this.service.resumeUpload(auth, req, res, id, validateSyncOrReject(ResumeUploadDto, req.headers));
   }
 
   @Delete(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   cancelUpload(@Auth() auth: AuthDto, @Res() res: Response, @Param() { id }: UUIDParamDto) {
-    res.setTimeout(SOCKET_TIMEOUT_MS);
+    // RUFH-FIX [#43]: DELETE has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto
+    // the keep-alive socket; it is not armed here (issue #43).
     return this.service.cancelUpload(auth, id, res);
   }
 
@@ -113,7 +125,8 @@ export class AssetUploadController {
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader(apiInteropVersion)
   getUploadStatus(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
-    res.setTimeout(SOCKET_TIMEOUT_MS);
+    // RUFH-FIX [#43]: HEAD has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto the
+    // keep-alive socket; it is not armed here (issue #43).
     return this.service.getUploadStatus(auth, res, id, validateSyncOrReject(GetUploadStatusDto, req.headers));
   }
 
