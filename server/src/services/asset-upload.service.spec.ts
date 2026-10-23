@@ -1358,12 +1358,32 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
     });
 
-    it('should throw InternalServerErrorException if duplicate lookup fails', async () => {
+    it('should retry the create when the duplicate vanishes before the lookup', async () => {
+      const assetId = factory.uuid();
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+      mocks.assetUpload.create
+        .mockRejectedValueOnce(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT))
+        .mockResolvedValue(void 0);
+      mocks.assetUpload.getByChecksum.mockResolvedValue(void 0);
+
+      const result = await sut.onStart(authStub.user1, mockDto);
+
+      expect(result).toEqual({
+        id: assetId,
+        path: expect.stringContaining(assetId),
+        isDuplicate: false,
+        isComplete: false,
+      });
+      expect(mocks.assetUpload.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('should throw InternalServerErrorException if the duplicate lookup keeps failing', async () => {
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue(void 0);
 
       await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow(InternalServerErrorException);
+      expect(mocks.assetUpload.create).toHaveBeenCalledTimes(3);
     });
 
     it('should throw InternalServerErrorException for non-checksum errors', async () => {

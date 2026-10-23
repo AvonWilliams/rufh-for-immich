@@ -424,37 +424,41 @@ export class AssetUploadService extends BaseService {
     // original PR; build-plan document, S5); let a standard upload replace the partial, or complete it in place; hide
     // partials from the duplicate checks and answer 409; leave partials out of the unique checksum index; count a
     // partial as a duplicate only while it was recently active; only shorten the cleanup window.
-    try {
-      await this.assetUploadRepository.create({
-        id: assetId,
-        ownerId: auth.user.id,
-        checksum,
-        size: uploadLength,
-        path,
-        originalFileName: assetData.filename,
-        fileCreatedAt: assetData.fileCreatedAt,
-        fileModifiedAt: assetData.fileModifiedAt,
-        isFavorite: assetData.isFavorite,
-        livePhotoVideoId: assetData.livePhotoVideoId,
-        iCloudId: assetData.iCloudId,
-      });
-    } catch (error: any) {
-      if (!isAssetUploadChecksumConstraint(error)) {
-        this.logger.error(`Error creating upload record: ${error.message}`);
-        throw new InternalServerErrorException('Error creating asset');
-      }
+    // RUFH-FIX [#61]: bounded retry of the create. The checksum constraint fires when another unfinished upload has the
+    // checksum; if that row is gone by the time we look it up (completed or removed between the failed create and this
+    // lookup, a TOCTOU), retry the create instead of answering a spurious 500.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.assetUploadRepository.create({
+          id: assetId,
+          ownerId: auth.user.id,
+          checksum,
+          size: uploadLength,
+          path,
+          originalFileName: assetData.filename,
+          fileCreatedAt: assetData.fileCreatedAt,
+          fileModifiedAt: assetData.fileModifiedAt,
+          isFavorite: assetData.isFavorite,
+          livePhotoVideoId: assetData.livePhotoVideoId,
+          iCloudId: assetData.iCloudId,
+        });
+        return { id: assetId, path, isDuplicate: false, isComplete: false };
+      } catch (error: any) {
+        if (!isAssetUploadChecksumConstraint(error)) {
+          this.logger.error(`Error creating upload record: ${error.message}`);
+          throw new InternalServerErrorException('Error creating asset');
+        }
 
-      const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum);
-      if (!duplicate) {
-        throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
+        const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum);
+        if (duplicate) {
+          // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
+          // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
+          return { id: duplicate.id, path: duplicate.path, isDuplicate: true, isComplete: false };
+        }
       }
-
-      // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
-      // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
-      return { id: duplicate.id, path: duplicate.path, isDuplicate: true, isComplete: false };
     }
 
-    return { id: assetId, path, isDuplicate: false, isComplete: false };
+    throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
   }
 
   // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
