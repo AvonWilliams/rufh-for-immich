@@ -17105,7 +17105,21 @@
         "parameters": [],
         "responses": {
           "204": {
-            "description": ""
+            "description": "The supported upload options and limits.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -17168,6 +17182,24 @@
             }
           },
           {
+            "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "x-immich-asset-data",
             "in": "header",
             "description": "RFC 9651 structured dictionary containing asset metadata with the following keys:\n- device-asset-id (string, required): Unique device asset identifier\n- device-id (string, required): Device identifier\n- file-created-at (string/date, required): ISO 8601 date string or Unix timestamp\n- file-modified-at (string/date, required): ISO 8601 date string or Unix timestamp\n- filename (string, required): Original filename\n- is-favorite (boolean, optional): Favorite status\n- live-photo-video-id (string, optional): Live photo ID for assets from iOS devices\n- icloud-id (string, optional): iCloud identifier for assets from iOS devices",
@@ -17178,6 +17210,18 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file bytes to upload",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17187,7 +17231,78 @@
                 }
               }
             },
-            "description": ""
+            "description": "The upload completed and the asset was created.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The upload was created but the file is not complete yet; continue with PATCH.",
+            "headers": {
+              "Location": {
+                "description": "URL of the upload resource",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age)",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Inconsistent length values, or the upload is already completed."
+          },
+          "409": {
+            "description": "An unfinished upload already exists for this file.",
+            "headers": {
+              "Location": {
+                "description": "URL of the upload resource",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "460": {
+            "description": "The file on the server does not match the provided checksum."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17239,8 +17354,25 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "204": {
+            "description": "The upload was cancelled."
+          },
+          "400": {
+            "description": "The upload is already completed."
+          },
+          "404": {
+            "description": "No unfinished upload with this id exists."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17299,8 +17431,57 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "204": {
+            "description": "The current state of the upload.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache control directive",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Length": {
+                "description": "Total length of the upload in bytes",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age)",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The upload is already completed."
+          },
+          "404": {
+            "description": "No upload or asset with this id exists."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17376,6 +17557,24 @@
             }
           },
           {
+            "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "upload-offset",
             "in": "header",
             "description": "Non-negative byte offset indicating the starting position of the data in the request body within the entire file.",
@@ -17385,6 +17584,18 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/partial-upload": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file bytes to append at the given offset",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17394,7 +17605,63 @@
                 }
               }
             },
-            "description": ""
+            "description": "The upload completed and the asset was created.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The part was received; the upload is not complete yet.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Inconsistent length values, or the upload is already completed."
+          },
+          "404": {
+            "description": "No unfinished upload with this id exists."
+          },
+          "409": {
+            "description": "The offset does not match the offset of the upload.",
+            "headers": {
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "460": {
+            "description": "The file on the server does not match the provided checksum."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [

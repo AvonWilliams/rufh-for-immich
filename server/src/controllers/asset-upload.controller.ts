@@ -1,5 +1,18 @@
 import { Controller, Delete, Head, HttpCode, HttpStatus, Options, Param, Patch, Post, Req, Res } from '@nestjs/common';
-import { ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiBody,
+  ApiConflictResponse,
+  ApiConsumes,
+  ApiCreatedResponse,
+  ApiHeader,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiResponse,
+  ApiServiceUnavailableResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
 import { GetUploadStatusDto, Header, ResumeUploadDto, StartUploadDto, UploadOkDto } from 'src/dtos/asset-upload.dto.js';
 import { type AuthDto } from 'src/dtos/auth.dto.js';
@@ -28,6 +41,31 @@ const apiContentLength = {
   description: 'Non-negative size of the request body in bytes.',
   required: true,
 };
+
+const apiUploadLength = {
+  name: Header.UploadLength,
+  description: 'Total length of the upload in bytes. Required for a new upload unless the request completes the file.',
+  required: false,
+};
+
+const apiUploadIncomplete = {
+  name: Header.UploadIncomplete,
+  description:
+    'Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.',
+  required: false,
+};
+
+// RUFH-FIX [#62]: response headers of the upload routes, declared so the OpenAPI spec and the generated SDKs describe
+// the full protocol. The generated SDK would otherwise know nothing of Location, Upload-Offset or Retry-After.
+const apiLocation = { description: 'URL of the upload resource', schema: { type: 'string' } };
+const apiUploadOffsetResponse = { description: 'Current byte offset of the upload', schema: { type: 'string' } };
+const apiUploadLimitResponse = { description: 'Server upload limits (min-size, max-age)', schema: { type: 'string' } };
+const apiUploadLengthResponse = { description: 'Total length of the upload in bytes', schema: { type: 'string' } };
+const apiUploadCompleteResponse = {
+  description: 'Structured boolean, whether the upload is complete',
+  schema: { type: 'string' },
+};
+const apiRetryAfter = { description: 'Seconds until the request should be retried', schema: { type: 'string' } };
 
 // This is important to let go of the asset lock for an inactive request
 const SOCKET_TIMEOUT_MS = 30_000;
@@ -67,7 +105,34 @@ export class AssetUploadController {
   @ApiHeader({ ...apiInteropVersion, required: false })
   @ApiHeader({ ...apiUploadComplete, required: false })
   @ApiHeader(apiContentLength)
-  @ApiOkResponse({ type: UploadOkDto })
+  @ApiHeader(apiUploadLength)
+  @ApiHeader(apiUploadIncomplete)
+  @ApiConsumes('application/octet-stream')
+  @ApiBody({ description: 'The file bytes to upload', required: true, schema: { type: 'string', format: 'binary' } })
+  @ApiOkResponse({
+    type: UploadOkDto,
+    description: 'The upload completed and the asset was created.',
+    headers: { 'Upload-Complete': apiUploadCompleteResponse },
+  })
+  @ApiCreatedResponse({
+    description: 'The upload was created but the file is not complete yet; continue with PATCH.',
+    headers: {
+      Location: apiLocation,
+      'Upload-Limit': apiUploadLimitResponse,
+      'Upload-Offset': apiUploadOffsetResponse,
+      'Upload-Complete': apiUploadCompleteResponse,
+    },
+  })
+  @ApiConflictResponse({
+    description: 'An unfinished upload already exists for this file.',
+    headers: { Location: apiLocation, 'Upload-Offset': apiUploadOffsetResponse },
+  })
+  @ApiBadRequestResponse({ description: 'Inconsistent length values, or the upload is already completed.' })
+  @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
+  @ApiServiceUnavailableResponse({
+    description: 'The upload is busy or too many uploads are running.',
+    headers: { 'Retry-After': apiRetryAfter },
+  })
   startUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response): Promise<void> {
     res.setTimeout(SOCKET_TIMEOUT_MS);
     // RUFH-FIX [step 26]: the socket timeout stops when the body has arrived (see resumeUpload)
@@ -92,7 +157,34 @@ export class AssetUploadController {
   @ApiHeader(apiInteropVersion)
   @ApiHeader(apiUploadComplete)
   @ApiHeader(apiContentLength)
-  @ApiOkResponse({ type: UploadOkDto })
+  @ApiHeader(apiUploadLength)
+  @ApiHeader(apiUploadIncomplete)
+  @ApiConsumes('application/partial-upload')
+  @ApiBody({
+    description: 'The file bytes to append at the given offset',
+    required: true,
+    schema: { type: 'string', format: 'binary' },
+  })
+  @ApiOkResponse({
+    type: UploadOkDto,
+    description: 'The upload completed and the asset was created.',
+    headers: { 'Upload-Complete': apiUploadCompleteResponse },
+  })
+  @ApiNoContentResponse({
+    description: 'The part was received; the upload is not complete yet.',
+    headers: { 'Upload-Offset': apiUploadOffsetResponse, 'Upload-Complete': apiUploadCompleteResponse },
+  })
+  @ApiConflictResponse({
+    description: 'The offset does not match the offset of the upload.',
+    headers: { 'Upload-Offset': apiUploadOffsetResponse },
+  })
+  @ApiBadRequestResponse({ description: 'Inconsistent length values, or the upload is already completed.' })
+  @ApiNotFoundResponse({ description: 'No unfinished upload with this id exists.' })
+  @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
+  @ApiServiceUnavailableResponse({
+    description: 'The upload is busy or too many uploads are running.',
+    headers: { 'Retry-After': apiRetryAfter },
+  })
   resumeUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
     res.setTimeout(SOCKET_TIMEOUT_MS);
     // RUFH-FIX [step 26]: the socket timeout only guards the time in which the body arrives; it is switched off when
@@ -115,6 +207,13 @@ export class AssetUploadController {
 
   @Delete(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
+  @ApiNoContentResponse({ description: 'The upload was cancelled.' })
+  @ApiBadRequestResponse({ description: 'The upload is already completed.' })
+  @ApiNotFoundResponse({ description: 'No unfinished upload with this id exists.' })
+  @ApiServiceUnavailableResponse({
+    description: 'The upload is busy or too many uploads are running.',
+    headers: { 'Retry-After': apiRetryAfter },
+  })
   cancelUpload(@Auth() auth: AuthDto, @Res() res: Response, @Param() { id }: UUIDParamDto) {
     // RUFH-FIX [#43]: DELETE has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto
     // the keep-alive socket; it is not armed here (issue #43).
@@ -124,6 +223,22 @@ export class AssetUploadController {
   @Head(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader(apiInteropVersion)
+  @ApiNoContentResponse({
+    description: 'The current state of the upload.',
+    headers: {
+      'Upload-Offset': apiUploadOffsetResponse,
+      'Upload-Complete': apiUploadCompleteResponse,
+      'Upload-Length': apiUploadLengthResponse,
+      'Upload-Limit': apiUploadLimitResponse,
+      'Cache-Control': { description: 'Cache control directive', schema: { type: 'string' } },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'The upload is already completed.' })
+  @ApiNotFoundResponse({ description: 'No upload or asset with this id exists.' })
+  @ApiServiceUnavailableResponse({
+    description: 'The upload is busy or too many uploads are running.',
+    headers: { 'Retry-After': apiRetryAfter },
+  })
   getUploadStatus(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
     // RUFH-FIX [#43]: HEAD has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto the
     // keep-alive socket; it is not armed here (issue #43).
@@ -133,6 +248,13 @@ export class AssetUploadController {
   @Options()
   @Authenticated({ public: true })
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({
+    description: 'The supported upload options and limits.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
   getUploadOptions(@Res() res: Response) {
     return this.service.getUploadOptions(res);
   }
