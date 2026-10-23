@@ -68,6 +68,12 @@ export class AssetUploadRepository {
         return;
       }
 
+      // RUFH-FIX [deferred]: the motion video must already exist for a live photo to link. When the photo completes
+      // first (video still uploading), `motionAsset` is undefined and the photo is inserted with `livePhotoVideoId`
+      // null, silently losing the pairing. Re-linking on the video's later completion would need the video to hide
+      // itself for the photo, plus keeping a dangling reference here — deferred as a future-client concern. The legacy
+      // upload has the same rule: asset.util `onBeforeLink` throws when the video is missing, so a future resumable
+      // client must upload the motion video before the still photo.
       const motionAsset = upload.livePhotoVideoId
         ? await tx
             .updateTable('asset')
