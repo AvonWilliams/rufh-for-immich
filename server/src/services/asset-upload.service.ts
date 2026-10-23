@@ -87,9 +87,10 @@ export class AssetUploadService extends BaseService {
 
       if (isResumable) {
         this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
-        // this is a 5xx to indicate the client should do offset retrieval and resume
-        res.status(500).send('Incomplete asset already exists');
-        return;
+        // RUFH-FIX [#42]: a second resumable start answers 409 with the address and the current offset, so a client
+        // that lost the first answer (the 104 does not pass the tunnel, CP-5) can find and resume its own unfinished
+        // upload. The offset is the size of the file that already arrived.
+        return this.sendIncompleteUpload(res, location, await this.getCurrentOffset(path));
       }
     }
 
@@ -141,7 +142,14 @@ export class AssetUploadService extends BaseService {
         this.setCompleteHeader(res, version, uploadComplete);
       }
       if (!isComplete) {
-        res.status(201).set('Location', location).setHeader('Upload-Limit', this.getUploadLimits(backup)).send();
+        res
+          .status(201)
+          .set('Location', location)
+          .setHeader('Upload-Limit', this.getUploadLimits(backup))
+          // RUFH-FIX [#42]: a new incomplete upload answers its offset (0: nothing has been written yet), like a
+          // resumed part does.
+          .setHeader('Upload-Offset', '0')
+          .send();
         return;
       }
       if (dto.checksum.compare(checksumBuffer!) !== 0) {
@@ -576,6 +584,21 @@ export class AssetUploadService extends BaseService {
       type: 'https://iana.org/assignments/http-problem-types#completed-upload',
       title: 'upload is already completed',
     });
+  }
+
+  // RUFH-FIX [#42]: a second resumable start for the same file points the client at the existing unfinished upload:
+  // its address (Location) and how far it got (Upload-Offset). 409 Conflict, because the state of the resource (an
+  // upload already exists) conflicts with starting a new one.
+  private sendIncompleteUpload(res: Response, location: string, offset: number): void {
+    res
+      .status(409)
+      .contentType('application/problem+json')
+      .set('Location', location)
+      .setHeader('Upload-Offset', offset.toString())
+      .send({
+        type: 'https://iana.org/assignments/http-problem-types#incomplete-upload',
+        title: 'an unfinished upload already exists for this file',
+      });
   }
 
   // RUFH-FIX [step 17]: there is no unfinished upload with this id. If an asset has the id, the upload completed

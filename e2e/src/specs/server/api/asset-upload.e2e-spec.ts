@@ -318,7 +318,7 @@ describe('/upload', () => {
     });
 
     // TODO: find a way to test interim responses
-    it('should return 500 if existing incomplete asset', async () => {
+    it('should answer 409 with the existing upload address and offset on a duplicate start', async () => {
       const content = randomBytes(1024);
 
       const firstRequest = await request(app)
@@ -334,6 +334,7 @@ describe('/upload', () => {
 
       expect(firstRequest.status).toBe(201);
       expect(firstRequest.headers['upload-complete']).toBe('?0');
+      expect(firstRequest.headers['upload-offset']).toBe('0');
       expect(firstRequest.headers['location']).toMatch(/^\/api\/upload\/[a-zA-Z0-9-]+$/);
 
       const secondRequest = await request(app)
@@ -347,8 +348,9 @@ describe('/upload', () => {
         .set('Upload-Length', '1024')
         .send();
 
-      expect(secondRequest.status).toBe(500);
-      expect(secondRequest.text).toEqual('Incomplete asset already exists');
+      expect(secondRequest.status).toBe(409);
+      expect(secondRequest.headers['location']).toMatch(/^\/api\/upload\/[a-zA-Z0-9-]+$/);
+      expect(secondRequest.headers['upload-offset']).toBe('1024');
     });
 
     it('should reject asset with mismatching checksum', async () => {

@@ -329,6 +329,8 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${assetId}`);
+      // RUFH-FIX [#42]: a new incomplete upload answers its offset, so the client knows where to resume
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(
         expect.objectContaining({
           id: assetId,
@@ -386,11 +388,15 @@ describe(AssetUploadService.name, () => {
       res.socket = { destroyed: false, write: vitest.fn() };
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
+      // RUFH-FIX [#42]: the answer carries the current offset, the size of the bytes that already arrived
+      mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
 
       await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
 
       expect(res.socket.write).toHaveBeenCalledWith(expect.stringContaining(`Location: /api/upload/${existingId}\r\n`));
-      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${existingId}`);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
