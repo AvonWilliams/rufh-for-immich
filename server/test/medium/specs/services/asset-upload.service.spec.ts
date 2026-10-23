@@ -704,10 +704,11 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
       }
     });
 
-    // the two failed jobs changed nothing, and the next one does the work
+    // the two failed jobs changed nothing, and a fresh upload is skipped: the cleanup only removes stale uploads
+    // (#45/#53). The "does the work" path for a stale upload is covered by the dedicated test below.
     await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
-    await expect(test.sut.removeStaleUpload({ id, ownerId: user.id })).resolves.toBe(JobStatus.Success);
-    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(test.sut.removeStaleUpload({ id, ownerId: user.id })).resolves.toBe(JobStatus.Skipped);
+    await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
   }, 30_000);
 });
 
