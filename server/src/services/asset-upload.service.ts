@@ -363,14 +363,22 @@ export class AssetUploadService extends BaseService {
         return JobStatus.Skipped;
       }
       const { checksum, fileModifiedAt, path, size } = upload;
-      let isWhole = false;
+      let isWhole: boolean;
       try {
         const stat = await this.storageRepository.stat(path);
         // RUFH-FIX [step 12]: compare the bytes. `===` on two Buffers compares object identity, which is never true for
         // the freshly computed hash, so finished uploads were always cancelled instead of completed.
         isWhole = size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path));
       } catch (error: any) {
+        // RUFH-FIX [#60]: a missing file (ENOENT) means the upload is broken and can be removed. Any other failure to
+        // read or hash the file is transient (permission, disk, a file being written) and must not delete the whole
+        // file; skip it and let the next nightly run retry.
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          await this.onCancel(id, path, ownerId);
+          return JobStatus.Success;
+        }
         this.logger.debugFn(() => `Failed to check upload file ${path}: ${error.message}`);
+        return JobStatus.Skipped;
       }
       if (isWhole) {
         // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does

@@ -1746,7 +1746,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
-    it('should cancel upload if stat fails with permission error', async () => {
+    it('should skip, not cancel, when stat fails with a transient error', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
         checksum: Buffer.from('checksum'),
@@ -1760,8 +1760,29 @@ describe(AssetUploadService.name, () => {
 
       const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
 
-      expect(result).toBe(JobStatus.Success);
-      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should skip, not cancel, when hashing fails with a transient error', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
+        path,
+        checksum: Buffer.from('checksum'),
+        fileModifiedAt: new Date(),
+        size: 1024,
+      });
+
+      mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
+      const error = new Error('Input/output error') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      mocks.crypto.hashFile.mockRejectedValue(error);
+
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
     });
   });
 });
