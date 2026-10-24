@@ -28,6 +28,18 @@ const UploadAssetDataSchema = z.object({
 
 export class UploadAssetDataDto extends createZodDto(UploadAssetDataSchema) {}
 
+// RUFH-FIX [#68]: the client percent-encodes the filename (Uri.encodeComponent) because an RFC 8941
+// sf-string member is ASCII-only; a raw non-ASCII name would make parseDictionary throw and the start
+// answer 400. Decode it back here so the stored originalFileName is the real name. Falls back to the
+// raw value on malformed input so a literal '%' from any other client still round-trips.
+function decodeFilename(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 const structuredDictionary = z.string().transform((value, ctx) => {
   try {
     return parseDictionary(value);
@@ -54,7 +66,7 @@ const assetData = structuredDictionary.transform((dict, ctx) => {
     }
     return z.NEVER;
   }
-  return result.data;
+  return { ...result.data, filename: decodeFilename(result.data.filename) };
 });
 
 const checksum = structuredDictionary.transform((dict, ctx) => {

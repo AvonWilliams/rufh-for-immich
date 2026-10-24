@@ -236,6 +236,25 @@ describe(AssetUploadController.name, () => {
       );
     });
 
+    it('should percent-decode the filename from the asset data', async () => {
+      // The client percent-encodes non-ASCII filenames so the sf-string stays
+      // ASCII; the server must decode them back to the real name.
+      const assetData = makeAssetData({ filename: 'photo_%C3%A9t%C3%A9.jpg' });
+
+      await request(ctx.getHttpServer())
+        .post('/upload')
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', checksum)
+        .set('Upload-Complete', '?1')
+        .set('Upload-Length', '1024')
+        .send(buffer);
+
+      expect(service.startUpload).toHaveBeenCalledTimes(1);
+      const dto = service.startUpload.mock.calls[0][3];
+      expect(dto.assetData.filename).toBe('photo_été.jpg');
+    });
+
     it('should accept Upload-Incomplete header for version 3', async () => {
       const { body, status } = await request(ctx.getHttpServer())
         .post('/upload')
