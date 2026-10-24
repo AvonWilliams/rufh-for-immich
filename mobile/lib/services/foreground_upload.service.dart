@@ -528,7 +528,12 @@ class ForegroundUploadService {
     }
   }
 
-  bool _isRufh() => UploadCapabilityService().cached()?.mode == UploadCapabilityMode.rufh;
+  // `RUFH_FORCE_LEGACY` (a `--dart-define`) forces the untouched legacy
+  // `uploadFile` path so it can be exercised end-to-end against a RUFH
+  // server's legacy endpoint (backward-compat testing). Inert when absent.
+  bool _isRufh() =>
+      !const bool.fromEnvironment('RUFH_FORCE_LEGACY') &&
+      UploadCapabilityService().cached()?.mode == UploadCapabilityMode.rufh;
 
   bool _shouldRequireWiFi(LocalAsset asset) {
     final backup = SettingsRepository.instance.appConfig.backup;
