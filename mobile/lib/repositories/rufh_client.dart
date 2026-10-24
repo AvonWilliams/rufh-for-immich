@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/store.model.dart';
@@ -113,6 +115,86 @@ class RufhClient {
     }
   }
 
+  /// Appends one piece at [offset] into the upload. Reads only the piece's
+  /// bytes (`File.openRead(start, end + 1)`), so peak memory is one piece.
+  Future<RufhResult> append({
+    required String uploadId,
+    required int offset, // == start; the Upload-Offset header value
+    required File file,
+    required int start,
+    required int end, // inclusive
+    required bool isLast,
+    Future<void>? abortTrigger,
+    void Function(int bytes, int totalBytes)? onProgress,
+  }) async {
+    final request = RufhProgressStreamedRequest(
+      'PATCH',
+      Uri.parse('$_endpoint/upload/$uploadId'),
+      abortTrigger: abortTrigger,
+      onProgress: onProgress,
+    )..contentLength = end - start + 1;
+    request.headers
+      ..[hContentType] = rufhPatchContentType
+      ..[hInteropVersion] = '$rufhInteropVersion'
+      ..[hUploadOffset] = '$offset'
+      ..[hUploadComplete] = isLast ? '?1' : '?0';
+
+    // Stream the range into the sink, then close it. openRead's end is
+    // exclusive, so pass end + 1 to cover the inclusive range. The close is
+    // not awaited; `send` reads the stream while the file is still feeding it.
+    unawaited(
+      request.sink
+          .addStream(file.openRead(start, end + 1))
+          .then((_) => request.sink.close(), onError: (_) => request.sink.close()),
+    );
+
+    try {
+      final response = await _client.send(request);
+      final status = response.statusCode;
+      final headers = response.headers;
+
+      switch (status) {
+        case 204:
+          await response.stream.drain();
+          return RufhResult(RufhStatus.appended, uploadId: uploadId, offset: _parseInt(headers[hUploadOffset]));
+        case 200:
+          return RufhResult(
+            RufhStatus.completed,
+            assetId: _parseAssetId(await response.stream.bytesToString()),
+            uploadId: uploadId,
+          );
+        case 409:
+          await response.stream.drain();
+          return RufhResult(RufhStatus.offsetMismatch, uploadId: uploadId, offset: _parseInt(headers[hUploadOffset]));
+        case 400:
+          return _map400(await response.stream.bytesToString());
+        case 460:
+          await response.stream.drain();
+          return const RufhResult(RufhStatus.checksumMismatch, statusCode: 460);
+        case 404:
+          await response.stream.drain();
+          return const RufhResult(RufhStatus.notFound, statusCode: 404);
+        case 503:
+          await response.stream.drain();
+          return RufhResult(
+            RufhStatus.busy,
+            retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
+            statusCode: status,
+          );
+        case 405:
+          await response.stream.drain();
+          return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
+        default:
+          await response.stream.drain();
+          return RufhResult(RufhStatus.failure, statusCode: status);
+      }
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException catch (error) {
+      return RufhResult(RufhStatus.failure, detail: error.toString());
+    }
+  }
+
   /// Reads the server's committed offset and completeness. A completed upload
   /// answers 204 with `upload-complete: ?1` and the full offset.
   Future<RufhResult> getOffset({required String uploadId, Future<void>? abortTrigger}) async {
@@ -203,5 +285,37 @@ class RufhClient {
   static int? _parseRetryAfter(String? value) {
     final seconds = _parseInt(value);
     return seconds == null || seconds < 0 ? null : seconds;
+  }
+}
+
+/// A [http.StreamedRequest] that supports abortion and reports upload progress
+/// per byte chunk, mirroring `ProgressMultipartRequest.finalize()`.
+class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortable {
+  RufhProgressStreamedRequest(super.method, super.url, {this.abortTrigger, this.onProgress});
+
+  @override
+  final Future<void>? abortTrigger;
+
+  final void Function(int bytes, int totalBytes)? onProgress;
+
+  @override
+  http.ByteStream finalize() {
+    final byteStream = super.finalize();
+    if (onProgress == null) {
+      return byteStream;
+    }
+
+    final total = contentLength ?? 0;
+    var bytes = 0;
+    final stream = byteStream.transform(
+      StreamTransformer.fromHandlers(
+        handleData: (List<int> data, EventSink<List<int>> sink) {
+          bytes += data.length;
+          onProgress!(bytes, total);
+          sink.add(data);
+        },
+      ),
+    );
+    return http.ByteStream(stream);
   }
 }

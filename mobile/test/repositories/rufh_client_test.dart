@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
@@ -188,6 +189,101 @@ void main() {
     test('network error is swallowed (best-effort)', () async {
       final client = MockClient((_) async => throw http.ClientException('down'));
       await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
+    });
+  });
+
+  group('append', () {
+    late Directory tempDir;
+    late File file;
+
+    setUpAll(() async {
+      tempDir = await Directory.systemTemp.createTemp('rufh_client_test');
+      file = File('${tempDir.path}/asset.bin');
+      await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    });
+
+    tearDownAll(() async {
+      await tempDir.delete(recursive: true);
+    });
+
+    test('streams the inclusive range with the right headers and maps 204', () async {
+      var progressBytes = 0;
+      var progressTotal = 0;
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '30'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.append(
+        uploadId: 'uuid-1',
+        offset: 10,
+        file: file,
+        start: 10,
+        end: 29,
+        isLast: false,
+        onProgress: (bytes, total) {
+          progressBytes = bytes;
+          progressTotal = total;
+        },
+      );
+
+      expect(result.status, RufhStatus.appended);
+      expect(result.offset, 30);
+      expect(captured.method, 'PATCH');
+      expect(captured.url.toString(), '$_endpoint/upload/uuid-1');
+      expect(captured.headers['upload-offset'], '10');
+      expect(captured.headers['upload-complete'], '?0');
+      expect(captured.headers['content-type'], 'application/partial-upload');
+      expect(captured.headers['upload-draft-interop-version'], '6');
+      // openRead's end is exclusive: [10, 29] inclusive must yield 20 bytes.
+      expect(captured.bodyBytes, List<int>.generate(20, (i) => i + 10));
+      expect(progressBytes, 20);
+      expect(progressTotal, 20);
+    });
+
+    test('marks the last piece upload-complete ?1', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '100'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 99, isLast: true);
+
+      expect(captured.headers['upload-complete'], '?1');
+      expect(captured.bodyBytes.length, 100);
+    });
+
+    test('maps 200, 409, 460, 404', () async {
+      expect(
+        (await RufhClient(
+          httpClient: clientReturning(200, body: jsonEncode({'id': 'asset-9'})),
+        ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: true)).status,
+        RufhStatus.completed,
+      );
+
+      final mismatch = await RufhClient(
+        httpClient: clientReturning(409, headers: {'upload-offset': '5'}),
+      ).append(uploadId: 'u', offset: 9, file: file, start: 0, end: 9, isLast: false);
+      expect(mismatch.status, RufhStatus.offsetMismatch);
+      expect(mismatch.offset, 5);
+
+      expect(
+        (await RufhClient(
+          httpClient: clientReturning(460),
+        ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: false)).status,
+        RufhStatus.checksumMismatch,
+      );
+
+      expect(
+        (await RufhClient(
+          httpClient: clientReturning(404),
+        ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: false)).status,
+        RufhStatus.notFound,
+      );
     });
   });
 }
