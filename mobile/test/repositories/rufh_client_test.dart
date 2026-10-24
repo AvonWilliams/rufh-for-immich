@@ -194,6 +194,26 @@ void main() {
       expect(result.status, RufhStatus.failure);
       expect(result.detail, contains('timed out'));
     });
+
+    test('arms the request abort trigger on timeout', () async {
+      Future<void>? capturedTrigger;
+      final client = MockClient.streaming((request, bodyStream) async {
+        capturedTrigger = (request as http.Abortable).abortTrigger;
+        await bodyStream.drain();
+        // Block: the timeout is what ends the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: client, headTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.status, RufhStatus.failure);
+      // Even with no user abort, the timeout arms the request so an aborting
+      // client actually stops the socket rather than leaving it streaming.
+      expect(capturedTrigger, isNotNull);
+      await capturedTrigger;
+    });
   });
 
   group('cancel', () {
@@ -316,6 +336,26 @@ void main() {
 
       expect(result.status, RufhStatus.failure);
       expect(result.detail, contains('timed out'));
+    });
+
+    test('arms the request abort trigger on timeout', () async {
+      Future<void>? capturedTrigger;
+      final client = MockClient.streaming((request, bodyStream) async {
+        capturedTrigger = (request as http.Abortable).abortTrigger;
+        await bodyStream.drain();
+        // Block: the timeout is what ends the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: client, appendTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+
+      expect(result.status, RufhStatus.failure);
+      // Even with no user abort, the timeout arms the request so an aborting
+      // client actually stops the socket rather than leaving it streaming.
+      expect(capturedTrigger, isNotNull);
+      await capturedTrigger;
     });
   });
 }

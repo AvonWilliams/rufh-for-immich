@@ -142,10 +142,11 @@ class RufhClient {
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
+    final timeout = _AbortOrTimeout(abortTrigger, appendTimeout);
     final request = RufhProgressStreamedRequest(
       'PATCH',
       Uri.parse('$_endpoint/upload/$uploadId'),
-      abortTrigger: abortTrigger,
+      abortTrigger: timeout.trigger,
       onProgress: onProgress,
     )..contentLength = end - start + 1;
     request.headers
@@ -165,6 +166,7 @@ class RufhClient {
 
     try {
       final response = await _client.send(request).timeout(appendTimeout);
+      timeout.dispose();
       final status = response.statusCode;
       final headers = response.headers;
 
@@ -204,10 +206,16 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
+      timeout.dispose();
+      if (timeout.timedOut) {
+        return RufhResult(RufhStatus.failure, detail: 'Append timed out after ${appendTimeout.inSeconds}s');
+      }
       rethrow;
     } on TimeoutException {
+      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: 'Append timed out after ${appendTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
+      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }
   }
@@ -215,11 +223,13 @@ class RufhClient {
   /// Reads the server's committed offset and completeness. A completed upload
   /// answers 204 with `upload-complete: ?1` and the full offset.
   Future<RufhResult> getOffset({required String uploadId, Future<void>? abortTrigger}) async {
-    final request = http.AbortableRequest('HEAD', Uri.parse('$_endpoint/upload/$uploadId'), abortTrigger: abortTrigger)
+    final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
+    final request = http.AbortableRequest('HEAD', Uri.parse('$_endpoint/upload/$uploadId'), abortTrigger: timeout.trigger)
       ..headers[hInteropVersion] = '$rufhInteropVersion';
 
     try {
       final response = await _client.send(request).timeout(headTimeout);
+      timeout.dispose();
       await response.stream.drain();
       final status = response.statusCode;
       final headers = response.headers;
@@ -243,10 +253,16 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
+      timeout.dispose();
+      if (timeout.timedOut) {
+        return RufhResult(RufhStatus.failure, detail: 'HEAD timed out after ${headTimeout.inSeconds}s');
+      }
       rethrow;
     } on TimeoutException {
+      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: 'HEAD timed out after ${headTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
+      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }
   }
@@ -336,5 +352,43 @@ class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortab
       ),
     );
     return http.ByteStream(stream);
+  }
+}
+
+/// Arms a request to abort on either a user [abortTrigger] or a [timeout],
+/// whichever fires first, and reports whether the timeout (not the user) won.
+/// The trigger is handed to the request at construction so an aborting client
+/// actually stops the socket instead of leaving it streaming after a timeout.
+class _AbortOrTimeout {
+  _AbortOrTimeout(Future<void>? abortTrigger, Duration timeout) {
+    _timer = Timer(timeout, () {
+      if (!_completer.isCompleted) {
+        _timedOut = true;
+        _completer.complete();
+      }
+    });
+    if (abortTrigger != null) {
+      unawaited(abortTrigger.whenComplete(() {
+        if (!_completer.isCompleted) {
+          _timer.cancel();
+          _completer.complete();
+        }
+      }));
+    }
+  }
+
+  late final Timer _timer;
+  final Completer<void> _completer = Completer<void>();
+  bool _timedOut = false;
+
+  Future<void> get trigger => _completer.future;
+  bool get timedOut => _timedOut;
+
+  /// Cancels the timeout timer once the response has arrived, so a completed
+  /// request is never aborted late.
+  void dispose() {
+    if (_timer.isActive) {
+      _timer.cancel();
+    }
   }
 }
