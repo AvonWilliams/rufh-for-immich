@@ -21,16 +21,8 @@ void main() {
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    db = Drift(
-      drift.DatabaseConnection(
-        NativeDatabase.memory(),
-        closeStreamsSynchronously: true,
-      ),
-    );
-    await StoreService.init(
-      storeRepository: StoreRepository(db),
-      listenUpdates: false,
-    );
+    db = Drift(drift.DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    await StoreService.init(storeRepository: StoreRepository(db), listenUpdates: false);
     await Store.put(StoreKey.serverEndpoint, _endpoint);
   });
 
@@ -44,8 +36,7 @@ void main() {
     await Store.put(StoreKey.serverEndpoint, _endpoint);
   });
 
-  UploadCapabilityService serviceWith(MockClient client) =>
-      UploadCapabilityService(client: client);
+  UploadCapabilityService serviceWith(MockClient client) => UploadCapabilityService(client: client);
 
   MockClient clientReturning(int statusCode, {Map<String, String> headers = const {}}) {
     return MockClient((request) async {
@@ -56,27 +47,18 @@ void main() {
   }
 
   group('detect', () {
-    test(
-      '204 with upload-limit header is rufh with parsed max-append-size',
-      () async {
-        final sut = serviceWith(
-          clientReturning(
-            204,
-            headers: {
-              'upload-limit':
-                  'min-size=1, max-age=3600, max-append-size=1048576',
-            },
-          ),
-        );
+    test('204 with upload-limit header is rufh with parsed max-append-size', () async {
+      final sut = serviceWith(
+        clientReturning(204, headers: {'upload-limit': 'min-size=1, max-age=3600, max-append-size=1048576'}),
+      );
 
-        final capability = await sut.detect();
+      final capability = await sut.detect();
 
-        expect(capability.mode, UploadCapabilityMode.rufh);
-        expect(capability.maxAppendSize, 1048576);
-        expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
-        expect(sut.cached()?.maxAppendSize, 1048576);
-      },
-    );
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.maxAppendSize, 1048576);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+    });
 
     test('404 is legacy', () async {
       final sut = serviceWith(clientReturning(404));
@@ -97,27 +79,17 @@ void main() {
       expect(capability.maxAppendSize, isNull);
     });
 
-    test(
-      'upload-limit header without max-append-size is rufh with null size',
-      () async {
-        final sut = serviceWith(
-          clientReturning(
-            204,
-            headers: {'upload-limit': 'min-size=1, max-age=3600'},
-          ),
-        );
+    test('upload-limit header without max-append-size is rufh with null size', () async {
+      final sut = serviceWith(clientReturning(204, headers: {'upload-limit': 'min-size=1, max-age=3600'}));
 
-        final capability = await sut.detect();
+      final capability = await sut.detect();
 
-        expect(capability.mode, UploadCapabilityMode.rufh);
-        expect(capability.maxAppendSize, isNull);
-      },
-    );
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.maxAppendSize, isNull);
+    });
 
     test('network error is legacy', () async {
-      final sut = UploadCapabilityService(
-        client: MockClient((_) async => throw const SocketException('down')),
-      );
+      final sut = UploadCapabilityService(client: MockClient((_) async => throw const SocketException('down')));
 
       final capability = await sut.detect();
 
@@ -127,18 +99,14 @@ void main() {
 
   group('cached', () {
     test('returns null when nothing is stored', () {
-      final sut = UploadCapabilityService(
-        client: MockClient((_) async => http.Response('', 404)),
-      );
+      final sut = UploadCapabilityService(client: MockClient((_) async => http.Response('', 404)));
 
       expect(sut.cached(), isNull);
     });
 
     test('returns null when the stored value is unparseable', () async {
       await Store.put(StoreKey.uploadCapability, 'not-json');
-      final sut = UploadCapabilityService(
-        client: MockClient((_) async => http.Response('', 404)),
-      );
+      final sut = UploadCapabilityService(client: MockClient((_) async => http.Response('', 404)));
 
       expect(sut.cached(), isNull);
     });
@@ -146,9 +114,7 @@ void main() {
 
   group('markLegacy', () {
     test('stores the legacy capability', () async {
-      final sut = UploadCapabilityService(
-        client: MockClient((_) async => http.Response('', 404)),
-      );
+      final sut = UploadCapabilityService(client: MockClient((_) async => http.Response('', 404)));
 
       await sut.markLegacy();
 

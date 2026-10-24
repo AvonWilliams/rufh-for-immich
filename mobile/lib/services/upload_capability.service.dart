@@ -10,7 +10,7 @@ import 'package:immich_mobile/infrastructure/repositories/network.repository.dar
 /// (RUFH). The decision is persisted as a JSON string under
 /// [StoreKey.uploadCapability].
 class UploadCapabilityService {
-  UploadCapabilityService({http.Client? client}) : _client = client;
+  UploadCapabilityService({this._client});
 
   final http.Client? _client;
 
@@ -46,9 +46,7 @@ class UploadCapabilityService {
   Future<void> markLegacy() async {
     await Store.put(
       StoreKey.uploadCapability,
-      jsonEncode(
-        const UploadCapability(mode: UploadCapabilityMode.legacy).toJson(),
-      ),
+      jsonEncode(const UploadCapability(mode: UploadCapabilityMode.legacy).toJson()),
     );
   }
 
@@ -58,10 +56,7 @@ class UploadCapabilityService {
       final response = await _httpClient.send(request);
       final uploadLimit = response.headers['upload-limit'];
       if (response.statusCode == 204 && uploadLimit != null) {
-        return UploadCapability(
-          mode: UploadCapabilityMode.rufh,
-          maxAppendSize: _parseMaxAppendSize(uploadLimit),
-        );
+        return UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: _parseMaxAppendSize(uploadLimit));
       }
     } catch (_) {
       // Probe failure (network error, unexpected response) -> legacy.
