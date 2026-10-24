@@ -163,6 +163,7 @@ class ProgressMultipartRequest extends MultipartRequest with Abortable {
 class UploadResult {
   final bool isSuccess;
   final bool isCancelled;
+  final bool isLegacyFallback;
   final String? remoteAssetId;
   final String? errorMessage;
   final int? statusCode;
@@ -171,6 +172,7 @@ class UploadResult {
   const UploadResult({
     required this.isSuccess,
     required this.isCancelled,
+    this.isLegacyFallback = false,
     this.remoteAssetId,
     this.errorMessage,
     this.statusCode,
@@ -187,5 +189,11 @@ class UploadResult {
 
   factory UploadResult.cancelled() {
     return const UploadResult(isSuccess: false, isCancelled: true);
+  }
+
+  /// The server does not support resumable upload (405). The caller should
+  /// retry via the legacy multipart path rather than fail the asset.
+  factory UploadResult.legacyFallback() {
+    return const UploadResult(isSuccess: false, isCancelled: false, isLegacyFallback: true);
   }
 }

@@ -364,7 +364,7 @@ class ForegroundUploadService {
         // The motion video has no `visibility` member on the RUFH wire: the
         // server hides it when the still photo links (see server `complete`),
         // so the end state matches the legacy `visibility: hidden` upload.
-        final livePhotoResult = _isRufh()
+        var livePhotoResult = _isRufh()
             ? await _rufhWorker.run(
                 file: livePhotoFile,
                 originalFileName: livePhotoTitle,
@@ -389,6 +389,19 @@ class ForegroundUploadService {
                 onProgress: livePhotoProgress,
                 logContext: 'livePhotoVideo[${asset.localId}]',
               );
+
+        // A stale capability cache can 405 the first upload; retry it on the
+        // legacy path so the pair is not broken and the asset is not wasted.
+        if (livePhotoResult.isLegacyFallback) {
+          livePhotoResult = await _uploadRepository.uploadFile(
+            file: livePhotoFile,
+            originalFileName: livePhotoTitle,
+            fields: {...fields, 'visibility': AssetVisibility.hidden.toString()},
+            cancelToken: cancelToken,
+            onProgress: livePhotoProgress,
+            logContext: 'livePhotoVideo[${asset.localId}]',
+          );
+        }
 
         if (livePhotoResult.isSuccess && livePhotoResult.remoteAssetId != null) {
           livePhotoVideoId = livePhotoResult.remoteAssetId;
@@ -419,7 +432,7 @@ class ForegroundUploadService {
       final progress = onProgress != null
           ? (int bytes, int totalBytes) => onProgress(asset.localId!, originalFileName, bytes, totalBytes)
           : null;
-      final result = _isRufh()
+      var result = _isRufh()
           ? await _rufhWorker.run(
               file: file,
               originalFileName: originalFileName,
@@ -443,6 +456,19 @@ class ForegroundUploadService {
               onProgress: progress,
               logContext: 'asset[${asset.localId}]',
             );
+
+      // A stale capability cache can 405 the first upload; retry it on the
+      // legacy path so the asset is not wasted.
+      if (result.isLegacyFallback) {
+        result = await _uploadRepository.uploadFile(
+          file: file,
+          originalFileName: originalFileName,
+          fields: fields,
+          cancelToken: cancelToken,
+          onProgress: progress,
+          logContext: 'asset[${asset.localId}]',
+        );
+      }
 
       if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
@@ -500,7 +526,7 @@ class ForegroundUploadService {
       final deviceId = Store.get(StoreKey.deviceId);
 
       if (_isRufh()) {
-        return await _rufhWorker.run(
+        final result = await _rufhWorker.run(
           file: file,
           originalFileName: filename,
           deviceAssetId: deviceAssetId,
@@ -514,6 +540,11 @@ class ForegroundUploadService {
           onProgress: onProgress,
           logContext: 'shareIntent[$deviceAssetId]',
         );
+        // A stale capability cache can 405 the first upload; fall through to
+        // the legacy path below so the asset is not wasted.
+        if (!result.isLegacyFallback) {
+          return result;
+        }
       }
 
       final fields = {

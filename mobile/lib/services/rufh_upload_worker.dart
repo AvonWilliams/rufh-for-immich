@@ -123,7 +123,7 @@ class RufhUploadWorker {
               return UploadResult.success(remoteAssetId: created.assetId!);
             case RufhStatus.legacyFallback:
               await UploadCapabilityService().markLegacy();
-              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+              return UploadResult.legacyFallback();
             case RufhStatus.alreadyCompleted:
               // An asset with this checksum already exists on the server.
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
@@ -152,7 +152,7 @@ class RufhUploadWorker {
               continue;
             case RufhStatus.legacyFallback:
               await UploadCapabilityService().markLegacy();
-              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+              return UploadResult.legacyFallback();
             default:
               return UploadResult.error(
                 statusCode: head.statusCode,
@@ -239,7 +239,7 @@ class RufhUploadWorker {
               await _wait(result.retryAfterSeconds, abortTrigger);
             case RufhStatus.legacyFallback:
               await UploadCapabilityService().markLegacy();
-              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+              return UploadResult.legacyFallback();
             case RufhStatus.failure:
               // A mid-piece abort (client timeout, network drop) leaves the
               // server holding the bytes it received; HEAD and resume.
