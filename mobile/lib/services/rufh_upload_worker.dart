@@ -20,11 +20,16 @@ import 'package:logging/logging.dart';
 /// [UploadResult] the legacy call sites already consume, so the switch-over is
 /// a drop-in.
 class RufhUploadWorker {
-  RufhUploadWorker({required this._uploads, RufhClient? client}) : _client = client ?? RufhClient();
+  RufhUploadWorker({required this._uploads, RufhClient? client, this.headRetryDelay = const Duration(seconds: 5)})
+    : _client = client ?? RufhClient();
 
   final RufhUploadRepository _uploads;
   final RufhClient _client;
   final Logger _logger = Logger('RufhUploadWorker');
+
+  /// Wait between retries of a HEAD that itself failed (network still down
+  /// right after a dropped PATCH). Injectable so tests run without the delay.
+  final Duration headRetryDelay;
 
   /// Number of full restarts (fresh create) allowed before giving up, to bound
   /// the state machine against an upload that keeps disappearing.
@@ -289,14 +294,22 @@ class RufhUploadWorker {
     return const RufhResult(RufhStatus.busy);
   }
 
-  /// Reads the offset, retrying a 503 busy answer a bounded number of times.
+  /// Reads the offset, retrying both a 503 busy answer and a transient network
+  /// failure a bounded number of times. The HEAD that re-syncs after a dropped
+  /// PATCH often runs while the network is still down, so a single `failure`
+  /// must not end the upload.
   Future<RufhResult> _getOffset(String uploadId, Future<void>? abortTrigger) async {
     for (var attempt = 0; attempt < 5; attempt++) {
       final result = await _client.getOffset(uploadId: uploadId, abortTrigger: abortTrigger);
-      if (result.status != RufhStatus.busy) {
-        return result;
+      if (result.status == RufhStatus.busy) {
+        await _wait(result.retryAfterSeconds, abortTrigger);
+        continue;
       }
-      await _wait(result.retryAfterSeconds, abortTrigger);
+      if (result.status == RufhStatus.failure) {
+        await _delay(headRetryDelay, abortTrigger);
+        continue;
+      }
+      return result;
     }
     return const RufhResult(RufhStatus.busy);
   }
@@ -358,14 +371,16 @@ class RufhUploadWorker {
     );
   }
 
-  Future<void> _wait(int? retryAfterSeconds, Future<void>? abortTrigger) async {
-    final seconds = retryAfterSeconds ?? 5;
+  Future<void> _wait(int? retryAfterSeconds, Future<void>? abortTrigger) =>
+      _delay(Duration(seconds: retryAfterSeconds ?? 5), abortTrigger);
+
+  Future<void> _delay(Duration duration, Future<void>? abortTrigger) async {
     if (abortTrigger == null) {
-      await Future.delayed(Duration(seconds: seconds));
+      await Future.delayed(duration);
       return;
     }
     // Return early on abort; the next client call observes the completed
     // trigger and throws RequestAbortedException.
-    await Future.any([Future.delayed(Duration(seconds: seconds)), abortTrigger]);
+    await Future.any([Future.delayed(duration), abortTrigger]);
   }
 }

@@ -201,6 +201,80 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('resumes after a mid-piece network drop (HEAD retries)', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    // Seed a stored reservation at offset 40, same file (size/mtime/checksum).
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var heads = 0;
+    var patches = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        heads++;
+        // The HEAD that immediately follows the dropped PATCH runs while the
+        // network is still down and fails once; the retry recovers.
+        if (patches == 1 && heads == 2) {
+          throw http.ClientException('Connection reset');
+        }
+        return http.Response('', 204, headers: {'upload-offset': '40', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        patches++;
+        if (patches == 1) {
+          // First PATCH drops mid-flight.
+          throw http.ClientException('Connection reset');
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(patches, 2); // first PATCH dropped, retry completed from offset 40
+    expect(heads, 3); // initial re-sync + dropped recovery HEAD + recovered HEAD
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('discards the row and restarts when the file changed', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
