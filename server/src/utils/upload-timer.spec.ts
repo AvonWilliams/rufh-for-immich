@@ -1,0 +1,95 @@
+import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
+
+describe('armUploadRequestTimers', () => {
+  const ceilingMs = 85_000;
+  const idleMs = 30_000;
+
+  let req: PassThrough;
+  let destroy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    req = new PassThrough();
+    destroy = vi.spyOn(req, 'destroy');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('should destroy the request when the ceiling expires', () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+
+    vi.advanceTimersByTime(ceilingMs);
+
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should destroy the request when the idle timeout expires with no data', () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+
+    vi.advanceTimersByTime(idleMs);
+
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should reset the idle timer on every chunk', () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+
+    vi.advanceTimersByTime(idleMs - 1000);
+    req.write('x');
+    vi.advanceTimersByTime(idleMs - 1000);
+    expect(destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should not reset the ceiling on chunks, so a slow trickle still trips it', () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+
+    for (let i = 0; i < 4; i += 1) {
+      vi.advanceTimersByTime(20_000);
+      req.write('x');
+    }
+    expect(destroy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(5000);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should stop both timers when the body ends', async () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+    const ended = once(req, 'end');
+
+    req.end();
+    await ended;
+    destroy.mockClear(); // PassThrough auto-destroys after 'end'; only a timer destroy matters here
+    vi.advanceTimersByTime(ceilingMs + idleMs);
+
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('should stop both timers when the request closes', async () => {
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+    const closed = once(req, 'close');
+
+    req.destroy();
+    await closed;
+    destroy.mockClear();
+    vi.advanceTimersByTime(ceilingMs + idleMs);
+
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('should not arm when the request is already destroyed', () => {
+    req.destroy();
+    destroy.mockClear();
+
+    armUploadRequestTimers(req, { ceilingMs, idleMs });
+    vi.advanceTimersByTime(ceilingMs + idleMs);
+
+    expect(destroy).not.toHaveBeenCalled();
+  });
+});

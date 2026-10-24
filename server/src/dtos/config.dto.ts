@@ -180,10 +180,20 @@ const AdminConfigSchemaWithVisibility = z
             // RUFH-BUILD [S1]: the largest single PATCH the server accepts, advertised as max-append-size. 100 MiB keeps
             // us under Cloudflare's 100 MiB cap; our own client still chooses 20 MiB pieces via min(20 MiB, max-append-size).
             maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
+            // RUFH-BUILD [S2]: request timers, on by default (issue #65). The ceiling bounds the whole time a request
+            // may spend receiving its body; the idle timeout bounds the silence between two chunks. Both stop once the
+            // body has arrived. RUFH routes only.
+            requestTimeoutCeilingMs: z.int().min(1).describe('Max time a request may spend receiving its body in ms'),
+            requestIdleTimeoutMs: z.int().min(1).describe('Max time between body chunks in ms'),
           })
           .meta({ id: 'AdminConfigUploadBackupDto' })
           .optional()
-          .default({ maxAgeHours: 72, maxAppendSize: 104_857_600 }),
+          .default({
+            maxAgeHours: 72,
+            maxAppendSize: 104_857_600,
+            requestTimeoutCeilingMs: 85_000,
+            requestIdleTimeoutMs: 30_000,
+          }),
       })
       .meta({ id: 'AdminConfigBackupsDto' }),
     ffmpeg: AdminConfigFFmpegSchema,
@@ -609,6 +619,8 @@ export const defaults = Object.freeze<SystemConfig>({
     upload: {
       maxAgeHours: 72,
       maxAppendSize: 104_857_600,
+      requestTimeoutCeilingMs: 85_000,
+      requestIdleTimeoutMs: 30_000,
     },
   },
   ffmpeg: {

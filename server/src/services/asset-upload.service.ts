@@ -24,6 +24,7 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
+import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
 type CompletionData = { id: string; path: string; fileModifiedAt: Date; ownerId: string; sharedLink?: AuthSharedLink };
@@ -131,6 +132,10 @@ export class AssetUploadService extends BaseService {
       const writeStream = isDuplicate
         ? this.storageRepository.createWriteStream(path, { flush: true })
         : this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+      armUploadRequestTimers(req, {
+        ceilingMs: backup.upload.requestTimeoutCeilingMs,
+        idleMs: backup.upload.requestIdleTimeoutMs,
+      });
       this.pipe(req, writeStream, contentLength);
       if (isComplete) {
         const hash = createHash('sha1');
@@ -174,6 +179,7 @@ export class AssetUploadService extends BaseService {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
     this.logger.verboseFn(() => `Resuming upload for ${id}: ${JSON.stringify(dto)}`);
+    const { backup } = await this.getConfig({ withCache: true });
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
     this.setCompleteHeader(res, version, false);
     // RUFH-FIX [step 22]: see cancelUpload. addRequest aborts the running request for this id.
@@ -229,6 +235,10 @@ export class AssetUploadService extends BaseService {
 
       // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+      armUploadRequestTimers(req, {
+        ceilingMs: backup.upload.requestTimeoutCeilingMs,
+        idleMs: backup.upload.requestIdleTimeoutMs,
+      });
       this.pipe(req, writeStream, contentLength);
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));

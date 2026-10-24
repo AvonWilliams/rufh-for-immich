@@ -67,8 +67,8 @@ const apiUploadCompleteResponse = {
 };
 const apiRetryAfter = { description: 'Seconds until the request should be retried', schema: { type: 'string' } };
 
-// This is important to let go of the asset lock for an inactive request
-const SOCKET_TIMEOUT_MS = 30_000;
+// RUFH-BUILD [S2]: the request timers (85 s ceiling + 30 s idle) moved into the service, where the receiving phase
+// and the config live (issue #65; utils/upload-timer.ts). The former 30 s socket timeout here is removed.
 
 @ApiTags('Upload')
 @Controller('upload')
@@ -134,15 +134,6 @@ export class AssetUploadController {
     headers: { 'Retry-After': apiRetryAfter },
   })
   startUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response): Promise<void> {
-    res.setTimeout(SOCKET_TIMEOUT_MS);
-    // RUFH-FIX [step 26]: the socket timeout stops when the body has arrived (see resumeUpload)
-    req.once('end', () => res.setTimeout(0));
-    // RUFH-FIX [#43]: the socket timeout also stops when the response is flushed, so an early answer that never reads
-    // the body (a 409/503/400) does not leave the 30 s idle timeout armed on the keep-alive socket (issue #43). The
-    // socket is captured up front because `res.socket` is already detached by the time `finish` fires, so
-    // `res.setTimeout(0)` there is a no-op.
-    const socket = res.socket;
-    res.once('finish', () => socket?.setTimeout(0));
     return this.service.startUpload(auth, req, res, validateSyncOrReject(StartUploadDto, req.headers));
   }
 
@@ -186,22 +177,6 @@ export class AssetUploadController {
     headers: { 'Retry-After': apiRetryAfter },
   })
   resumeUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
-    res.setTimeout(SOCKET_TIMEOUT_MS);
-    // RUFH-FIX [step 26]: the socket timeout only guards the time in which the body arrives; it is switched off when
-    // the body has ended (issue #10). It counts silence on the socket, and after the last part the server reads the
-    // whole file again for the checksum without sending anything: when that took longer than 30 s Node closed the
-    // connection, the upload still completed, and the client got no answer. 'end' is not emitted for a body that
-    // is cut off or never read, so a stalled request is closed as before. From here on nothing on the server limits
-    // the time until the answer; a ceiling for the whole request is a separate step (build-plan document, S2).
-    // Alternatives not taken: a running SHA-1 that makes the hash short (build-plan document, S9; a later step); a
-    // longer fixed timeout (only moves the file size at which it happens); the checksum in a background job
-    // (changes what the final answer means).
-    req.once('end', () => res.setTimeout(0));
-    // RUFH-FIX [#43]: like startUpload, clear the idle timeout when the response is flushed, so an early answer that
-    // never reads the body does not leave it armed on the keep-alive socket (issue #43). The socket is captured up
-    // front because `res.socket` is already detached by the time `finish` fires.
-    const socket = res.socket;
-    res.once('finish', () => socket?.setTimeout(0));
     return this.service.resumeUpload(auth, req, res, id, validateSyncOrReject(ResumeUploadDto, req.headers));
   }
 

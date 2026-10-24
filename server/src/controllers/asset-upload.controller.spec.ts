@@ -1,11 +1,8 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { createHash, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { Readable } from 'node:stream';
 import { serializeDictionary } from 'structured-headers';
 import request from 'supertest';
-import type { Request, Response } from 'express';
 import { AssetUploadController } from 'src/controllers/asset-upload.controller.js';
 import { ErrorInterceptor } from 'src/middleware/error.interceptor.js';
 import { LoggingInterceptor } from 'src/middleware/logging.interceptor.js';
@@ -465,147 +462,6 @@ describe(AssetUploadController.name, () => {
         .set('Upload-Draft-Interop-Version', '8');
 
       expect(status).toBe(400);
-    });
-  });
-
-  // RUFH-FIX [step 26]: the 30 s socket timeout only guards the time in which the body arrives (issue #10)
-  describe('socket timeout', () => {
-    const uploadId = factory.uuid();
-    type Seen = { atStart?: number; whileReceiving?: number; afterBody?: number; afterFinish?: number };
-
-    // stands for the service: reads the body like `pipe` does and notes what the socket timeout is at each point.
-    // Nothing waits for a timer: the value is read from the socket.
-    const readBody = async (seen: Seen, req: Readable, res: Response) => {
-      const { socket } = req as Request;
-      seen.atStart = socket.timeout;
-      req.on('data', () => (seen.whileReceiving = socket.timeout));
-      await once(req, 'end');
-      seen.afterBody = socket.timeout;
-      res.send();
-    };
-
-    // stands for the service on a route with no request body: notes the socket timeout when the handler runs.
-    const noteStart = (seen: Seen, res: Response): Promise<void> => {
-      seen.atStart = res.socket?.timeout;
-      res.send();
-      return Promise.resolve();
-    };
-
-    // stands for the service on an early-return path: answers without reading the request body and notes the socket
-    // timeout after the response has been flushed. The controller clears the idle timeout on `finish`, so this must
-    // read 0, not 30 s, otherwise the armed timeout leaks onto the keep-alive socket. The socket is captured up front
-    // because `res.socket` is already gone when `finish` fires.
-    const answerEarly = (seen: Seen, res: Response): Promise<void> => {
-      const { socket } = res;
-      res.once('finish', () => {
-        seen.afterFinish = socket?.timeout;
-      });
-      res.send();
-      return Promise.resolve();
-    };
-
-    it('should stop when the body of a PATCH has arrived, and not before', async () => {
-      const seen: Seen = {};
-      service.resumeUpload.mockImplementation((_, req, res) => readBody(seen, req, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .patch(`/upload/${uploadId}`)
-        .set('Upload-Draft-Interop-Version', '8')
-        .set('Upload-Offset', '0')
-        .set('Upload-Complete', '?1')
-        .set('Content-Type', 'application/partial-upload')
-        .send(buffer);
-
-      expect(status).toBe(200);
-      expect(seen).toEqual({ atStart: 30_000, whileReceiving: 30_000, afterBody: 0 });
-    });
-
-    it('should stop for a last PATCH without data', async () => {
-      const seen: Seen = {};
-      service.resumeUpload.mockImplementation((_, req, res) => readBody(seen, req, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .patch(`/upload/${uploadId}`)
-        .set('Upload-Draft-Interop-Version', '8')
-        .set('Upload-Offset', '0')
-        .set('Upload-Complete', '?1')
-        .set('Content-Type', 'application/partial-upload')
-        .send();
-
-      expect(status).toBe(200);
-      expect(seen).toEqual({ atStart: 30_000, afterBody: 0 });
-    });
-
-    it('should stop when the body of a POST has arrived, and not before', async () => {
-      const seen: Seen = {};
-      service.startUpload.mockImplementation((_, req, res) => readBody(seen, req, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .post('/upload')
-        .set('Upload-Draft-Interop-Version', '8')
-        .set('X-Immich-Asset-Data', makeAssetData())
-        .set('Repr-Digest', checksum)
-        .set('Upload-Complete', '?1')
-        .set('Upload-Length', '1024')
-        .send(buffer);
-
-      expect(status).toBe(201);
-      expect(seen).toEqual({ atStart: 30_000, whileReceiving: 30_000, afterBody: 0 });
-    });
-
-    it('should not arm the socket timeout on DELETE (no body)', async () => {
-      const seen: Seen = {};
-      service.cancelUpload.mockImplementation((_, __, res) => noteStart(seen, res));
-
-      const { status } = await request(ctx.getHttpServer()).delete(`/upload/${uploadId}`);
-
-      expect(status).toBe(200);
-      expect(seen.atStart).toBeUndefined();
-    });
-
-    it('should not arm the socket timeout on HEAD (no body)', async () => {
-      const seen: Seen = {};
-      service.getUploadStatus.mockImplementation((_, res) => noteStart(seen, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .head(`/upload/${uploadId}`)
-        .set('Upload-Draft-Interop-Version', '8');
-
-      expect(status).toBe(200);
-      expect(seen.atStart).toBeUndefined();
-    });
-
-    it('should clear the socket timeout when a POST answers early without reading the body', async () => {
-      const seen: Seen = {};
-      service.startUpload.mockImplementation((_, __, res) => answerEarly(seen, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .post('/upload')
-        .set('Upload-Draft-Interop-Version', '8')
-        .set('X-Immich-Asset-Data', makeAssetData())
-        .set('Repr-Digest', checksum)
-        .set('Upload-Complete', '?1')
-        .set('Upload-Length', '1024')
-        .send(buffer);
-
-      expect(status).toBe(201);
-      expect(seen).toEqual({ afterFinish: 0 });
-    });
-
-    it('should clear the socket timeout when a PATCH answers early without reading the body', async () => {
-      const seen: Seen = {};
-      service.resumeUpload.mockImplementation((_, __, res) => answerEarly(seen, res));
-
-      const { status } = await request(ctx.getHttpServer())
-        .patch(`/upload/${uploadId}`)
-        .set('Upload-Draft-Interop-Version', '8')
-        .set('Upload-Offset', '0')
-        .set('Upload-Complete', '?1')
-        .set('Content-Type', 'application/partial-upload')
-        .send(buffer);
-
-      expect(status).toBe(200);
-      expect(seen).toEqual({ afterFinish: 0 });
     });
   });
 
