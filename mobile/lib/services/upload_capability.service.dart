@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:logging/logging.dart';
 
 /// Detects and caches whether the connected server supports resumable uploads
 /// (RUFH). The decision is persisted as a JSON string under
@@ -13,6 +14,7 @@ class UploadCapabilityService {
   UploadCapabilityService({this._client});
 
   final http.Client? _client;
+  final Logger _logger = Logger('UploadCapabilityService');
 
   http.Client get _httpClient => _client ?? NetworkRepository.client;
 
@@ -24,6 +26,7 @@ class UploadCapabilityService {
     final capability = endpoint.isEmpty
         ? const UploadCapability(mode: UploadCapabilityMode.legacy)
         : await _probe(endpoint);
+    _logger.info('upload.capability mode=${capability.mode.name} maxAppendSize=${capability.maxAppendSize}');
     await Store.put(StoreKey.uploadCapability, jsonEncode(capability.toJson()));
     return capability;
   }

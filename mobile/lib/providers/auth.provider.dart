@@ -18,6 +18,7 @@ import 'package:immich_mobile/services/auth.service.dart';
 import 'package:immich_mobile/services/background_upload.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:immich_mobile/services/secure_storage.service.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:immich_mobile/services/widget.service.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:logging/logging.dart';
@@ -142,6 +143,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final headerMap = _ref.read(appConfigProvider).network.customHeaders;
     final customHeaders = headerMap.isEmpty ? null : jsonEncode(headerMap);
     await _widgetService.writeCredentials(serverEndpoint, accessToken, customHeaders);
+
+    // Probe the server's resumable-upload (RUFH) capability now that the
+    // credentials are attached. Only on a cache miss (first login, or a server
+    // switch that cleared the cache); detect() never throws and legacy is the
+    // safe default, so a failed probe still lets the standard path run.
+    if (UploadCapabilityService().cached() == null) {
+      await UploadCapabilityService().detect();
+    }
 
     // Get the deviceid from the store if it exists, otherwise generate a new one
     final String deviceId = Store.tryGet(StoreKey.deviceId) ?? await FlutterUdid.consistentUdid;
