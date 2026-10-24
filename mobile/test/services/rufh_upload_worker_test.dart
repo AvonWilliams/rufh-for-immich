@@ -342,6 +342,63 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('restarts from create after a 460 checksum mismatch', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    var createCount = 0;
+    var patchCount = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        createCount++;
+        return http.Response(
+          '',
+          201,
+          headers: {'location': '$_endpoint/upload/uuid-$createCount', 'upload-offset': '0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        patchCount++;
+        if (patchCount == 1) {
+          // Server re-hashed and found a mismatch: it removed the upload.
+          return http.Response('', 460);
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(createCount, 2); // fresh create + one restart after the 460
+    expect(patchCount, 2); // 460'd PATCH + the re-created upload's PATCH
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('discards the row and restarts when the file changed', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
