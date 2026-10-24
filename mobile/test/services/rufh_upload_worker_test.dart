@@ -468,6 +468,77 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('keeps the reservation (no restart) when the offsetMismatch re-sync HEAD stays busy', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var headCount = 0;
+    var postCount = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        headCount++;
+        if (headCount == 1) {
+          return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+        }
+        // Persistent busy: the re-sync HEAD never yields a clean offset, but the
+        // upload is not gone — it must not be abandoned.
+        return http.Response('', 503, headers: {'retry-after': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response('', 409, headers: {'upload-offset': '0'});
+      }
+      if (request.method == 'POST') {
+        postCount++;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-fresh', 'upload-offset': '0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, false); // a busy server is not a silent success
+    expect(postCount, 0); // no fresh create: the reservation was not abandoned
+    expect(result.errorMessage, contains('busy'));
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // kept for a later resume
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('discards the row and restarts when the file changed', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

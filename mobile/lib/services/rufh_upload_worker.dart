@@ -196,14 +196,24 @@ class RufhUploadWorker {
               }
               if (head.status == RufhStatus.appended) {
                 offset = head.offset ?? offset;
-              } else {
-                // Vanished or unreadable: restart from create.
+              } else if (head.status == RufhStatus.notFound) {
+                // Vanished: the server no longer has this upload, restart from
+                // create. Only a 404 means vanished — see the busy/failure case.
+                await _uploads.deleteByLocalAssetId(key);
                 row = null;
                 restarts++;
                 if (restarts > _maxRestarts) {
                   return UploadResult.error(errorMessage: 'Upload kept disappearing');
                 }
                 break appendLoop;
+              } else {
+                // busy or failure: the server is busy or the network is down,
+                // not gone. Keep the reservation and fail this run so a later
+                // run HEAD-recovers instead of re-uploading from byte 0.
+                return UploadResult.error(
+                  statusCode: head.statusCode,
+                  errorMessage: head.detail ?? 'Failed to read upload status (${head.status.name})',
+                );
               }
             case RufhStatus.checksumMismatch:
               // The server already removed the upload: restart from create.
