@@ -202,6 +202,75 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('resumes (not restarts) when the file mtime has sub-second precision', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    // Give the file a non-zero sub-second mtime. FileStat exposes it at
+    // microsecond precision and Drift round-trips it losslessly, so an unchanged
+    // file must resume via HEAD — not discard and re-CREATE from byte 0.
+    await file.setLastModified(DateTime.fromMillisecondsSinceEpoch(1700000000123, isUtc: true));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-original',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified, // Drift round-trips mtime losslessly at microsecond precision
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var headCount = 0;
+    var postCount = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        headCount++;
+        return http.Response('', 204, headers: {'upload-offset': '40', 'upload-complete': '?0'});
+      }
+      if (request.method == 'POST') {
+        postCount++;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-fresh', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: await _sha1Of(file),
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(headCount, 1); // resumed via HEAD at offset 40
+    expect(postCount, 0); // the reservation was kept: no fresh create
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('resumes after a mid-piece network drop (HEAD retries)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
