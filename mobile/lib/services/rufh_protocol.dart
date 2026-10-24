@@ -1,0 +1,75 @@
+// Resumable-upload (RUFH) protocol constants and wire helpers.
+//
+// Pure Dart, no I/O and no Flutter imports. The server wire contract is
+// documented in `rufh-notes/RUFH-PROTOCOL-SPEC.md`; this module encodes the
+// client side of it. Everything downstream (create/append/status/cancel) builds
+// on these constants and the structured-dictionary serializer.
+
+const int rufhInteropVersion = 6; // pinned; v6 => upload-complete + application/partial-upload PATCH
+const int rufhDefaultPieceSize = 20 * 1024 * 1024; // 20 MiB
+const String rufhPatchContentType = 'application/partial-upload';
+
+// Header names (exact strings, lowercase, per the wire).
+const String hInteropVersion = 'upload-draft-interop-version';
+const String hUploadLength = 'upload-length';
+const String hUploadOffset = 'upload-offset';
+const String hUploadComplete = 'upload-complete';
+const String hReprDigest = 'repr-digest';
+const String hAssetData = 'x-immich-asset-data';
+const String hContentType = 'content-type';
+const String hLocation = 'location';
+const String hRetryAfter = 'retry-after';
+
+/// Largest single PATCH the client will send. Bounded by the server's advertised
+/// `max-append-size` (S1 default 100 MiB) and the Cloudflare-safe 20 MiB default.
+/// The caller clamps the final piece to the remaining byte count.
+int pieceSize(int? serverMaxAppendSize) {
+  final cap = serverMaxAppendSize;
+  if (cap != null && cap > 0 && cap < rufhDefaultPieceSize) {
+    return cap;
+  }
+  return rufhDefaultPieceSize;
+}
+
+/// `sha=:<base64 sha1>:` — RFC 9651 byte-sequence digest.
+String toReprDigest(String base64Sha1) => 'sha=:$base64Sha1:';
+
+/// The `x-immich-asset-data` RFC 9651 structured Dictionary members.
+class RufhAssetData {
+  const RufhAssetData({
+    required this.deviceAssetId,
+    required this.deviceId,
+    required this.filename,
+    required this.fileCreatedAt, // ISO 8601 UTC string
+    required this.fileModifiedAt, // ISO 8601 UTC string
+    this.isFavorite,
+    this.livePhotoVideoId,
+    this.iCloudId,
+  });
+
+  final String deviceAssetId;
+  final String deviceId;
+  final String filename;
+  final String fileCreatedAt;
+  final String fileModifiedAt;
+  final bool? isFavorite;
+  final String? livePhotoVideoId;
+  final String? iCloudId;
+
+  String toStructuredDictionary() {
+    final members = <String>[
+      _sfString('device-asset-id', deviceAssetId),
+      _sfString('device-id', deviceId),
+      _sfString('filename', filename),
+      _sfString('file-created-at', fileCreatedAt),
+      _sfString('file-modified-at', fileModifiedAt),
+      if (isFavorite != null) 'is-favorite=${isFavorite! ? "?1" : "?0"}',
+      if (livePhotoVideoId != null) _sfString('live-photo-video-id', livePhotoVideoId!),
+      if (iCloudId != null) _sfString('icloud-id', iCloudId!),
+    ];
+    return members.join(', ');
+  }
+
+  static String _sfString(String key, String value) =>
+      '$key="${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
+}
