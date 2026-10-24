@@ -101,6 +101,9 @@ class RufhClient {
         case 201:
           return RufhResult(RufhStatus.created, uploadId: uploadId, offset: offset ?? 0);
         case 409:
+          // Drain the problem+json body so the pooled connection is reused; a
+          // resume hits this path every time an unfinished upload exists.
+          await response.stream.drain();
           return RufhResult(RufhStatus.incomplete, uploadId: uploadId, offset: offset);
         case 200:
           return RufhResult(
@@ -111,16 +114,20 @@ class RufhClient {
         case 400:
           return _map400(await response.stream.bytesToString());
         case 460:
+          await response.stream.drain();
           return const RufhResult(RufhStatus.checksumMismatch, statusCode: 460);
         case 503:
+          await response.stream.drain();
           return RufhResult(
             RufhStatus.busy,
             retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
             statusCode: status,
           );
         case 405:
+          await response.stream.drain();
           return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
         default:
+          await response.stream.drain();
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {

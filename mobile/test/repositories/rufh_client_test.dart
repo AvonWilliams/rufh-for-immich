@@ -146,6 +146,39 @@ void main() {
         RufhStatus.legacyFallback,
       );
     });
+
+    test('drains the non-200 response body so the pooled connection is reused', () async {
+      const statuses = {
+        409: RufhStatus.incomplete,
+        460: RufhStatus.checksumMismatch,
+        503: RufhStatus.busy,
+        405: RufhStatus.legacyFallback,
+      };
+      for (final entry in statuses.entries) {
+        var readBytes = 0;
+        final body = Stream<List<int>>.fromIterable([utf8.encode('{"title":"x"}')]).map((chunk) {
+          readBytes += chunk.length;
+          return chunk;
+        });
+        final client = MockClient.streaming((request, requestBody) async {
+          return http.StreamedResponse(
+            body,
+            entry.key,
+            headers: {
+              'location': '$_endpoint/upload/uuid-x',
+              'upload-offset': '5',
+              'retry-after': '7',
+            },
+          );
+        });
+        final sut = RufhClient(httpClient: client);
+
+        final result = await sut.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+        expect(result.status, entry.value);
+        expect(readBytes, greaterThan(0), reason: '${entry.key} body must be drained');
+      }
+    });
   });
 
   group('getOffset', () {
