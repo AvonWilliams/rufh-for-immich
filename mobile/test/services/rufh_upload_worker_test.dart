@@ -276,7 +276,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  test('releases the reservation with DELETE on cancel', () async {
+  test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
@@ -336,8 +336,8 @@ void main() {
     );
 
     expect(result.isCancelled, true);
-    expect(deleteCount, 1); // the cancel released the server reservation
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(deleteCount, 0); // a pause must not release the server reservation
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });

@@ -53,10 +53,6 @@ class RufhUploadWorker {
     final serverEndpoint = Store.get(StoreKey.serverEndpoint);
     final piece = pieceSize(UploadCapabilityService().cached()?.maxAppendSize);
 
-    // The upload id of the reservation currently held by the server, so an
-    // explicit cancel (abort) can release it with a DELETE (A7).
-    String? currentUploadId;
-
     try {
       // ignore: avoid_slow_async_io
       final stat = await file.stat();
@@ -110,7 +106,6 @@ class RufhUploadWorker {
             case RufhStatus.created:
             case RufhStatus.incomplete:
               uploadId = created.uploadId!;
-              currentUploadId = uploadId;
               offset = created.offset ?? 0;
               await _upsert(deviceAssetId, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
               _logger.info(
@@ -135,7 +130,6 @@ class RufhUploadWorker {
           }
         } else {
           uploadId = row.uploadUrl;
-          currentUploadId = uploadId;
           final head = await _getOffset(uploadId, abortTrigger);
           _logger.info(
             'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}',
@@ -270,15 +264,11 @@ class RufhUploadWorker {
     } on http.RequestAbortedException {
       _logger.info('upload.cancel deviceAssetId=$deviceAssetId reason=aborted');
       _logger.warning('Upload $logContext was cancelled');
-      // Explicit cancel releases the server reservation (and its reserved quota)
-      // and drops the stored row (A7). Best-effort: a failing DELETE is handled
-      // inside RufhClient.cancel and the server's stale cleanup is the backstop.
-      // The abort trigger has already fired, so the DELETE must not observe it.
-      final uploadId = currentUploadId;
-      if (uploadId != null) {
-        await _uploads.deleteByLocalAssetId(deviceAssetId);
-        await _client.cancel(uploadId: uploadId, abortTrigger: null);
-      }
+      // A pause/restart (stopForegroundBackup, app backgrounding, "restarting
+      // the backup") must NOT release the server reservation: the next run
+      // resumes it via HEAD (A6). A7's DELETE is only for the item being
+      // removed or the local asset deleted — not a mere pause — so keep the
+      // stored row and let the server hold the partial upload for resume.
       return UploadResult.cancelled();
     } catch (error, stackTrace) {
       _logger.info('upload.fail deviceAssetId=$deviceAssetId error=$error');
