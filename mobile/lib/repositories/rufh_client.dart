@@ -50,9 +50,14 @@ class RufhResult {
 /// [UploadRepository]; uses the shared native client so auth cookies and custom
 /// headers attach automatically.
 class RufhClient {
-  RufhClient({this._httpClient});
+  RufhClient({this._httpClient, this.appendTimeout = const Duration(seconds: 75)});
 
   final http.Client? _httpClient;
+
+  /// Ceiling on a single PATCH request (A5). A stalled piece aborts here, the
+  /// worker HEAD-resyncs and resumes, before the server's own 85 s ceiling
+  /// gives up on the upload. Injectable so tests run without the real delay.
+  final Duration appendTimeout;
   final Logger _logger = Logger('RufhClient');
 
   http.Client get _client => _httpClient ?? NetworkRepository.client;
@@ -149,7 +154,7 @@ class RufhClient {
     );
 
     try {
-      final response = await _client.send(request);
+      final response = await _client.send(request).timeout(appendTimeout);
       final status = response.statusCode;
       final headers = response.headers;
 
@@ -190,6 +195,8 @@ class RufhClient {
       }
     } on http.RequestAbortedException {
       rethrow;
+    } on TimeoutException {
+      return RufhResult(RufhStatus.failure, detail: 'Append timed out after ${appendTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }

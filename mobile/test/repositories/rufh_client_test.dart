@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -284,6 +285,22 @@ void main() {
         ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: false)).status,
         RufhStatus.notFound,
       );
+    });
+
+    test('a stalled PATCH aborts at appendTimeout as failure (A5)', () async {
+      // The handler never answers, so `send` stays pending until the client's
+      // appendTimeout fires. Maps to `failure` so the worker HEAD-resyncs,
+      // never to a cancel.
+      final client = MockClient((request) async {
+        await Completer<void>().future;
+        return http.Response('', 204);
+      });
+      final sut = RufhClient(httpClient: client, appendTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.detail, contains('timed out'));
     });
   });
 }
