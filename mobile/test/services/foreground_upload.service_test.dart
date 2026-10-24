@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -5,11 +6,14 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
+import 'package:immich_mobile/platform/connectivity_api.g.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:mocktail/mocktail.dart';
@@ -46,6 +50,7 @@ void main() {
 
     registerFallbackValue(File('file'));
     registerFallbackValue(<String, String>{});
+    registerFallbackValue(LocalAssetStub.image1);
   });
 
   setUp(() {
@@ -259,6 +264,42 @@ void main() {
       verify(() => mockAssetService.stackEditedUpload(asset.localId!, 'remote', 'sha')).called(1);
       verifyZeroInteractions(mockStorageRepository);
       verifyZeroInteractions(mockUploadRepository);
+    });
+  });
+
+  group('uploadCandidates queue rules (A9)', () {
+    test('processes in-flight (resumable) candidates before fresh ones', () async {
+      when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
+      when(() => mockBackupRepository.getCandidates(any())).thenAnswer(
+        (_) async => [LocalAssetStub.image1, LocalAssetStub.image2],
+      );
+
+      // image2 holds an in-flight reservation, so it must go first.
+      await db.rufhUploadRepository.upsert(
+        RufhUploadEntityCompanion.insert(
+          localAssetId: LocalAssetStub.image2.id,
+          server: 'http://demo.immich.app',
+          uploadUrl: 'http://demo.immich.app/api/upload/uuid-1',
+          uploadLength: 100,
+          checksum: 'AAAA',
+          sourceModifiedAt: DateTime(2025),
+          createdAt: DateTime(2025),
+        ),
+      );
+
+      // The sequential path processes one asset at a time, in list order; the
+      // asset-not-found error short-circuits each candidate after the first
+      // entity lookup, so the lookup order is the queue order.
+      when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+      final processed = <String>[];
+      when(() => mockStorageRepository.getAssetEntityForAsset(any())).thenAnswer((invocation) {
+        processed.add((invocation.positionalArguments.first as LocalAsset).id);
+        return Future.value(null);
+      });
+
+      await sut.uploadCandidates('user-id', Completer<void>(), useSequentialUpload: true);
+
+      expect(processed, [LocalAssetStub.image2.id, LocalAssetStub.image1.id]);
     });
   });
 }

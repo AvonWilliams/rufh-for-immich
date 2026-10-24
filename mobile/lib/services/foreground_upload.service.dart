@@ -102,15 +102,25 @@ class ForegroundUploadService {
       return;
     }
 
+    // A9 queue rule: resumes go to the front. Candidates that already hold a
+    // server reservation finish first (freeing their slot) before fresh
+    // uploads start. Partition preserves the existing createdAt-desc order
+    // within each group.
+    final inFlight = await _rufhUploadRepository.getInFlightLocalAssetIds();
+    final ordered = [
+      ...candidates.where((asset) => inFlight.contains(asset.localId)),
+      ...candidates.where((asset) => !inFlight.contains(asset.localId)),
+    ];
+
     final networkCapabilities = await _connectivityApi.getCapabilities();
     final hasWifi = networkCapabilities.isUnmetered;
     _logger.info('Network capabilities: $networkCapabilities, hasWifi/isUnmetered: $hasWifi');
 
     if (useSequentialUpload) {
-      await _uploadSequentially(items: candidates, cancelToken: cancelToken, hasWifi: hasWifi, callbacks: callbacks);
+      await _uploadSequentially(items: ordered, cancelToken: cancelToken, hasWifi: hasWifi, callbacks: callbacks);
     } else {
       await _executeWithWorkerPool<LocalAsset>(
-        items: candidates,
+        items: ordered,
         cancelToken: cancelToken,
         shouldSkip: (asset) {
           final requireWifi = _shouldRequireWiFi(asset);
