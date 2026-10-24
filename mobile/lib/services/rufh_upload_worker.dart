@@ -39,6 +39,7 @@ class RufhUploadWorker {
     required File file,
     required String originalFileName,
     required String deviceAssetId,
+    String? reservationKey,
     required String deviceId,
     required DateTime fileCreatedAt,
     required DateTime fileModifiedAt,
@@ -50,6 +51,10 @@ class RufhUploadWorker {
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
   }) async {
+    // The reservation row is keyed on this, not deviceAssetId: a live photo
+    // uploads a motion video and a still that share deviceAssetId, so they need
+    // distinct keys or the still would discard the video's reservation.
+    final key = reservationKey ?? deviceAssetId;
     final serverEndpoint = Store.get(StoreKey.serverEndpoint);
     final piece = pieceSize(UploadCapabilityService().cached()?.maxAppendSize);
 
@@ -86,11 +91,11 @@ class RufhUploadWorker {
         iCloudId: iCloudId,
       );
 
-      var row = await _uploads.getByLocalAssetId(deviceAssetId);
+      var row = await _uploads.getByLocalAssetId(key);
       // Stale across a server switch, or the file changed since CREATE: discard
       // the old reservation and start fresh.
       if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, file))) {
-        await _discard(deviceAssetId, row, abortTrigger);
+        await _discard(key, row, abortTrigger);
         row = null;
       }
 
@@ -107,7 +112,7 @@ class RufhUploadWorker {
             case RufhStatus.incomplete:
               uploadId = created.uploadId!;
               offset = created.offset ?? 0;
-              await _upsert(deviceAssetId, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
+              await _upsert(key, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
               _logger.info(
                 'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize status=${created.status.name}',
               );
@@ -136,13 +141,13 @@ class RufhUploadWorker {
           );
           switch (head.status) {
             case RufhStatus.completed:
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               // The upload keeps the id of the asset; see server getUploadStatus.
               return succeed(uploadId, null);
             case RufhStatus.appended:
               offset = head.offset ?? 0;
             case RufhStatus.notFound:
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               row = null;
               continue;
             case RufhStatus.legacyFallback:
@@ -181,12 +186,12 @@ class RufhUploadWorker {
             case RufhStatus.appended:
               offset = end + 1;
             case RufhStatus.completed:
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               return succeed(uploadId, result.assetId);
             case RufhStatus.offsetMismatch:
               final head = await _getOffset(uploadId, abortTrigger);
               if (head.status == RufhStatus.completed) {
-                await _uploads.deleteByLocalAssetId(deviceAssetId);
+                await _uploads.deleteByLocalAssetId(key);
                 return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
@@ -202,7 +207,7 @@ class RufhUploadWorker {
               }
             case RufhStatus.checksumMismatch:
               // The server already removed the upload: restart from create.
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               row = null;
               restarts++;
               if (restarts > _maxRestarts) {
@@ -210,7 +215,7 @@ class RufhUploadWorker {
               }
               break appendLoop;
             case RufhStatus.notFound:
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               row = null;
               restarts++;
               if (restarts > _maxRestarts) {
@@ -218,7 +223,7 @@ class RufhUploadWorker {
               }
               break appendLoop;
             case RufhStatus.alreadyCompleted:
-              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              await _uploads.deleteByLocalAssetId(key);
               return succeed(uploadId, null);
             case RufhStatus.busy:
               await _wait(result.retryAfterSeconds, abortTrigger);
@@ -230,7 +235,7 @@ class RufhUploadWorker {
               // server holding the bytes it received; HEAD and resume.
               final head = await _getOffset(uploadId, abortTrigger);
               if (head.status == RufhStatus.completed) {
-                await _uploads.deleteByLocalAssetId(deviceAssetId);
+                await _uploads.deleteByLocalAssetId(key);
                 return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
@@ -255,7 +260,7 @@ class RufhUploadWorker {
           // Re-HEAD to learn the outcome rather than re-sending everything.
           final head = await _getOffset(uploadId, abortTrigger);
           if (head.status == RufhStatus.completed) {
-            await _uploads.deleteByLocalAssetId(deviceAssetId);
+            await _uploads.deleteByLocalAssetId(key);
             return succeed(uploadId, null);
           }
           return UploadResult.error(errorMessage: 'Upload did not complete (${head.status.name})');

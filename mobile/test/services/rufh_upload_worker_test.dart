@@ -529,6 +529,74 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('live-photo video keys its reservation on reservationKey, not deviceAssetId', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final video = File('${tempDir.path}/video.mov');
+    await video.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // The still's in-flight reservation lives under plain 'local-1'. Its size
+    // (999) differs from the video's (100) so, if the video keyed on the same
+    // deviceAssetId, it would discard and cancel the still's upload.
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'still-upload-id',
+        uploadLength: 999,
+        checksum: 'still-checksum',
+        sourceModifiedAt: DateTime.utc(2024, 1, 1),
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var deletedStill = false;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/video-upload-id', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-video'}), 200);
+      }
+      if (request.method == 'DELETE') {
+        if (request.url.path.contains('still-upload-id')) {
+          deletedStill = true;
+        }
+        return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: video,
+      originalFileName: 'motion.mov',
+      deviceAssetId: 'local-1',
+      reservationKey: 'local-1:livePhotoVideo',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'livePhotoVideo[local-1]',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-video');
+    expect(deletedStill, false); // the still's reservation was not cancelled
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // still row untouched
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1:livePhotoVideo'), isNull); // video row cleared
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('sends live-photo-video-id in the create asset data when set', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

@@ -369,6 +369,7 @@ class ForegroundUploadService {
                 file: livePhotoFile,
                 originalFileName: livePhotoTitle,
                 deviceAssetId: asset.localId!,
+                reservationKey: '${asset.localId}:livePhotoVideo',
                 deviceId: deviceId,
                 fileCreatedAt: asset.createdAt,
                 fileModifiedAt: asset.updatedAt,
