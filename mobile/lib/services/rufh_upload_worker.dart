@@ -56,6 +56,15 @@ class RufhUploadWorker {
       final fileSize = stat.size;
       final fileMtime = stat.modified;
 
+      // One `upload.done` line per completed upload; the asset id defaults to
+      // the upload id when the server keeps it (HEAD-complete path).
+      UploadResult succeed(String uploadId, String? assetId) {
+        _logger.info(
+          'upload.done deviceAssetId=$deviceAssetId uploadId=$uploadId assetId=${assetId ?? uploadId} bytes=$fileSize',
+        );
+        return UploadResult.success(remoteAssetId: assetId ?? uploadId);
+      }
+
       // repr-digest and the resume guard both use the file's SHA-1. Prefer the
       // caller's cached checksum (background hash) and only re-hash when absent.
       final base64Sha1 = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashSha1(deviceAssetId);
@@ -78,7 +87,7 @@ class RufhUploadWorker {
       // Stale across a server switch, or the file changed since CREATE: discard
       // the old reservation and start fresh.
       if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, deviceAssetId))) {
-        await _discard(row, abortTrigger);
+        await _discard(deviceAssetId, row, abortTrigger);
         row = null;
       }
 
@@ -96,7 +105,13 @@ class RufhUploadWorker {
               uploadId = created.uploadId!;
               offset = created.offset ?? 0;
               await _upsert(deviceAssetId, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
+              _logger.info(
+                'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize status=${created.status.name}',
+              );
             case RufhStatus.completed:
+              _logger.info(
+                'upload.done deviceAssetId=$deviceAssetId uploadId=${created.uploadId} assetId=${created.assetId} bytes=$fileSize',
+              );
               return UploadResult.success(remoteAssetId: created.assetId!);
             case RufhStatus.legacyFallback:
               await UploadCapabilityService().markLegacy();
@@ -113,11 +128,14 @@ class RufhUploadWorker {
         } else {
           uploadId = row.uploadUrl;
           final head = await _getOffset(uploadId, abortTrigger);
+          _logger.info(
+            'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}',
+          );
           switch (head.status) {
             case RufhStatus.completed:
               await _uploads.deleteByLocalAssetId(deviceAssetId);
               // The upload keeps the id of the asset; see server getUploadStatus.
-              return UploadResult.success(remoteAssetId: uploadId);
+              return succeed(uploadId, null);
             case RufhStatus.appended:
               offset = head.offset ?? 0;
             case RufhStatus.notFound:
@@ -152,17 +170,21 @@ class RufhUploadWorker {
             onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
           );
 
+          _logger.info(
+            'upload.append deviceAssetId=$deviceAssetId uploadId=$uploadId offset=$offset pieceBytes=${end - offset + 1} isLast=${end == fileSize - 1} status=${result.status.name}',
+          );
+
           switch (result.status) {
             case RufhStatus.appended:
               offset = end + 1;
             case RufhStatus.completed:
               await _uploads.deleteByLocalAssetId(deviceAssetId);
-              return UploadResult.success(remoteAssetId: result.assetId!);
+              return succeed(uploadId, result.assetId);
             case RufhStatus.offsetMismatch:
               final head = await _getOffset(uploadId, abortTrigger);
               if (head.status == RufhStatus.completed) {
                 await _uploads.deleteByLocalAssetId(deviceAssetId);
-                return UploadResult.success(remoteAssetId: uploadId);
+                return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
                 offset = head.offset ?? offset;
@@ -194,7 +216,7 @@ class RufhUploadWorker {
               break appendLoop;
             case RufhStatus.alreadyCompleted:
               await _uploads.deleteByLocalAssetId(deviceAssetId);
-              return UploadResult.success(remoteAssetId: uploadId);
+              return succeed(uploadId, null);
             case RufhStatus.busy:
               await _wait(result.retryAfterSeconds, abortTrigger);
             case RufhStatus.legacyFallback:
@@ -206,7 +228,7 @@ class RufhUploadWorker {
               final head = await _getOffset(uploadId, abortTrigger);
               if (head.status == RufhStatus.completed) {
                 await _uploads.deleteByLocalAssetId(deviceAssetId);
-                return UploadResult.success(remoteAssetId: uploadId);
+                return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
                 offset = head.offset ?? offset;
@@ -231,15 +253,17 @@ class RufhUploadWorker {
           final head = await _getOffset(uploadId, abortTrigger);
           if (head.status == RufhStatus.completed) {
             await _uploads.deleteByLocalAssetId(deviceAssetId);
-            return UploadResult.success(remoteAssetId: uploadId);
+            return succeed(uploadId, null);
           }
           return UploadResult.error(errorMessage: 'Upload did not complete (${head.status.name})');
         }
       }
     } on http.RequestAbortedException {
+      _logger.info('upload.cancel deviceAssetId=$deviceAssetId reason=aborted');
       _logger.warning('Upload $logContext was cancelled');
       return UploadResult.cancelled();
     } catch (error, stackTrace) {
+      _logger.info('upload.fail deviceAssetId=$deviceAssetId error=$error');
       _logger.warning('Error uploading $logContext', error, stackTrace);
       return UploadResult.error(errorMessage: error.toString());
     }
@@ -297,7 +321,8 @@ class RufhUploadWorker {
     return fresh != null && fresh == row.checksum;
   }
 
-  Future<void> _discard(RufhUploadEntityData row, Future<void>? abortTrigger) async {
+  Future<void> _discard(String deviceAssetId, RufhUploadEntityData row, Future<void>? abortTrigger) async {
+    _logger.info('upload.cancel deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=stale-or-changed');
     await _uploads.deleteByLocalAssetId(row.localAssetId);
     await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
   }
