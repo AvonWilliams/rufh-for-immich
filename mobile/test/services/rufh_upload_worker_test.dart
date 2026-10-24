@@ -345,6 +345,66 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('keeps the row when discard is interrupted so the reservation can be retried', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    // A stale reservation (checksum mismatch) forces _discard.
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-stale',
+        uploadLength: 100,
+        checksum: 'stale-checksum',
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final abort = Completer<void>();
+    final client = MockClient((request) async {
+      if (request.method == 'DELETE') {
+        // Abort mid-DELETE the way a real client would: the DELETE never
+        // completes, so the server reservation must remain tracked.
+        abort.complete();
+        throw http.RequestAbortedException();
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: abort.future,
+      logContext: 'test',
+    );
+
+    expect(result.isCancelled, true);
+    // The row must survive so a later run can re-attempt the DELETE; dropping it
+    // here would leak the server reservation with no local record to retry from.
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

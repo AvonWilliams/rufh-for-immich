@@ -364,8 +364,10 @@ class RufhUploadWorker {
 
   Future<void> _discard(String deviceAssetId, RufhUploadEntityData row, Future<void>? abortTrigger) async {
     _logger.info('upload.cancel deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=stale-or-changed');
-    await _uploads.deleteByLocalAssetId(row.localAssetId);
+    // DELETE first, then drop the row: if the DELETE is interrupted the row
+    // survives so a later run can retry it, instead of leaking the reservation.
     await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
+    await _uploads.deleteByLocalAssetId(row.localAssetId);
   }
 
   Future<void> _upsert(
