@@ -9,7 +9,11 @@ import type { Readable } from 'node:stream';
 // resume. This replaces the controller's former hard-coded 30 s socket timeout, so both limits are admin settings.
 export const armUploadRequestTimers = (
   req: Readable,
-  { ceilingMs, idleMs }: { ceilingMs: number; idleMs: number },
+  {
+    ceilingMs,
+    idleMs,
+    onExpire,
+  }: { ceilingMs: number; idleMs: number; onExpire?: (reason: 'ceiling' | 'idle') => void },
 ): void => {
   if (req.destroyed || req.readableEnded) {
     return;
@@ -21,16 +25,17 @@ export const armUploadRequestTimers = (
     clearTimeout(ceilingTimer);
     clearTimeout(idleTimer);
   };
-  const expire = (): void => {
+  const expire = (reason: 'ceiling' | 'idle'): void => {
     clear();
+    onExpire?.(reason);
     req.destroy();
   };
   const armIdle = (): void => {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(expire, idleMs);
+    idleTimer = setTimeout(() => expire('idle'), idleMs);
   };
 
-  const ceilingTimer = setTimeout(expire, ceilingMs);
+  const ceilingTimer = setTimeout(() => expire('ceiling'), ceilingMs);
   req.on('data', armIdle);
   req.once('end', clear);
   req.once('close', clear);

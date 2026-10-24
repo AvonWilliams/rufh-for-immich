@@ -52,6 +52,8 @@ describe(AssetUploadService.name, () => {
     mocks.assetUpload.create.mockResolvedValue();
     mocks.assetUpload.remove.mockResolvedValue();
     mocks.assetUpload.touch.mockResolvedValue();
+    // RUFH-BUILD [S10]: onCancel reads the row to release its declared bytes (issue #67), so `get` is a default here.
+    mocks.assetUpload.get.mockResolvedValue(newUpload());
     // RUFH-FIX [#24]: start and abort times come from the database clock (DatabaseRepository.now), one call per
     // handler. The mock returns an increasing time so an abort that arrives after a request is newer than it.
     let clock = Date.now();
@@ -1455,7 +1457,7 @@ describe(AssetUploadService.name, () => {
 
     it('should create the asset from the upload and queue metadata extraction job', async () => {
       await expect(
-        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
       ).resolves.toBe(true);
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
@@ -1474,7 +1476,7 @@ describe(AssetUploadService.name, () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
       // no `file` in the event: the quota was charged in the completion transaction, not by the event listener
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
@@ -1490,6 +1492,7 @@ describe(AssetUploadService.name, () => {
         path: `/upload/${assetId}/video.mp4`,
         fileModifiedAt,
         ownerId: authStub.user1.user.id,
+        size: 1024,
       });
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
@@ -1501,7 +1504,7 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should update file modification time', async () => {
-      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
       expect(mocks.storage.utimes).toHaveBeenCalledWith(path, expect.any(Date), fileModifiedAt);
     });
@@ -1510,7 +1513,7 @@ describe(AssetUploadService.name, () => {
       mocks.storage.utimes.mockRejectedValue(new Error('Permission denied'));
 
       await expect(
-        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
       ).resolves.toBe(true);
 
       // Should still complete asset and queue job
@@ -1524,7 +1527,7 @@ describe(AssetUploadService.name, () => {
         .mockRejectedValueOnce(new Error('Transient error'))
         .mockResolvedValue(void 0);
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(3);
     });
@@ -1533,7 +1536,7 @@ describe(AssetUploadService.name, () => {
       mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
 
       await expect(
-        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id }),
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
       ).resolves.toBe(false);
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledTimes(1);
@@ -1546,7 +1549,7 @@ describe(AssetUploadService.name, () => {
     it('should retry job queueing on transient failures', async () => {
       mocks.job.queue.mockRejectedValueOnce(new Error('Transient error')).mockResolvedValue();
 
-      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id });
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
       expect(mocks.job.queue).toHaveBeenCalledTimes(2);
     });
@@ -1912,6 +1915,78 @@ describe(AssetUploadService.name, () => {
       expect(result).toBe(JobStatus.Skipped);
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+  });
+
+  // RUFH-BUILD [S10]: telemetry for the resumable-upload lifecycle (issue #67). The partial-bytes gauge is an up/down
+  // counter seeded at bootstrap (asset-upload-bootstrap.service.spec.ts) and moved here: +on start, -on completion and
+  // -on cancel. The counters cover resumes, checksum mismatches and the bootstrap round-downs/cutoffs.
+  describe('S10 telemetry', () => {
+    const assetId = factory.uuid();
+    const path = `/upload/${assetId}/file.jpg`;
+    const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
+
+    it('should add the declared bytes to the partial-bytes gauge when an upload starts', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+
+      await sut.onStart(authStub.user1, {
+        assetData: { filename: 'test.jpg' },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 2048,
+      } as any);
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 2048);
+    });
+
+    it('should release the declared bytes from the partial-bytes gauge when an upload completes', async () => {
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', -1024);
+    });
+
+    it('should release the stored bytes from the partial-bytes gauge when an upload is cancelled', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload()); // size 100
+
+      await sut.onCancel(assetId, path, authStub.user1.user.id);
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', -100);
+    });
+
+    it('should count a resume when a PATCH writes data', async () => {
+      const res = createRes();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, assetId, {
+        uploadOffset: 0,
+        contentLength: 4,
+        uploadComplete: false,
+        uploadLength: undefined,
+        version: 8,
+      } as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.resumes', 1);
+    });
+
+    it('should count a checksum mismatch', async () => {
+      const res = createRes();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, assetId, {
+        uploadOffset: 100,
+        contentLength: 0,
+        uploadComplete: true,
+        uploadLength: undefined,
+        version: 8,
+      } as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.checksum_failures', 1);
     });
   });
 });

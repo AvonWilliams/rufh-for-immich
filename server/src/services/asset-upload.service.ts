@@ -27,7 +27,15 @@ import {
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
-type CompletionData = { id: string; path: string; fileModifiedAt: Date; ownerId: string; sharedLink?: AuthSharedLink };
+type CompletionData = {
+  id: string;
+  path: string;
+  fileModifiedAt: Date;
+  ownerId: string;
+  sharedLink?: AuthSharedLink;
+  // RUFH-BUILD [S10]: the declared length, so the partial-bytes gauge can be released on completion (issue #67).
+  size: number;
+};
 
 @Injectable()
 export class AssetUploadService extends BaseService {
@@ -135,6 +143,7 @@ export class AssetUploadService extends BaseService {
       armUploadRequestTimers(req, {
         ceilingMs: backup.upload.requestTimeoutCeilingMs,
         idleMs: backup.upload.requestIdleTimeoutMs,
+        onExpire: (reason) => this.onRequestCutoff(reason),
       });
       this.pipe(req, writeStream, contentLength);
       if (isComplete) {
@@ -167,6 +176,7 @@ export class AssetUploadService extends BaseService {
         fileModifiedAt: assetData.fileModifiedAt,
         ownerId: auth.user.id,
         sharedLink: auth.sharedLink,
+        size: uploadLength,
       };
       if (!(await this.onComplete(completionData))) {
         return this.sendAlreadyCompleted(res);
@@ -235,9 +245,12 @@ export class AssetUploadService extends BaseService {
 
       // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+      // RUFH-BUILD [S10]: count a resume — a PATCH that writes data to an existing upload (issue #67).
+      this.telemetryRepository.api.addToCounter('immich.uploads.resumes', 1);
       armUploadRequestTimers(req, {
         ceilingMs: backup.upload.requestTimeoutCeilingMs,
         idleMs: backup.upload.requestIdleTimeoutMs,
+        onExpire: (reason) => this.onRequestCutoff(reason),
       });
       this.pipe(req, writeStream, contentLength);
       try {
@@ -265,7 +278,9 @@ export class AssetUploadService extends BaseService {
         return await this.sendChecksumMismatch(res, id, path, auth.user.id);
       }
 
-      if (!(await this.onComplete({ id, path, fileModifiedAt, ownerId: auth.user.id, sharedLink: auth.sharedLink }))) {
+      if (
+        !(await this.onComplete({ id, path, fileModifiedAt, ownerId: auth.user.id, sharedLink: auth.sharedLink, size }))
+      ) {
         return this.sendAlreadyCompleted(res);
       }
       res.status(200).send({ id });
@@ -394,7 +409,7 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does
         // not end in onCancel, which would delete the file of a finished asset. When an asset with the checksum
         // exists, onComplete has removed the upload already.
-        await this.onComplete({ id, path, fileModifiedAt, ownerId });
+        await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
         return JobStatus.Success;
       }
       await this.onCancel(id, path, ownerId);
@@ -429,7 +444,7 @@ export class AssetUploadService extends BaseService {
       if (!isWhole) {
         return JobStatus.Skipped;
       }
-      await this.onComplete({ id, path, fileModifiedAt, ownerId });
+      await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
       return JobStatus.Success;
     });
   }
@@ -484,6 +499,8 @@ export class AssetUploadService extends BaseService {
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
         });
+        // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
+        this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
         if (!isAssetUploadChecksumConstraint(error)) {
@@ -505,7 +522,7 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
   // checksum exists; the upload is removed then and the caller answers "already completed".
-  async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink }: CompletionData): Promise<boolean> {
+  async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink, size }: CompletionData): Promise<boolean> {
     this.logger.log('Completing upload for asset', id);
     const type = mimeTypes.assetType(path);
     let isDuplicate = false;
@@ -536,6 +553,10 @@ export class AssetUploadService extends BaseService {
       return false;
     }
 
+    // RUFH-BUILD [S10]: release the declared bytes now that the row is gone (issue #67). Placed after the false
+    // returns above so a duplicate or already-completed path does not double-decrement.
+    this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
+
     // RUFH-FIX [#59]: queue the metadata job first, right after the asset is committed. A hard crash in the steps
     // below (setting the file times, announcing the asset) must not lose it: the asset would otherwise be left with
     // no metadata job queued. The job reads the file, so it does not depend on the file times or the event.
@@ -555,8 +576,20 @@ export class AssetUploadService extends BaseService {
   // charged at the start, so the quota is not touched.
   async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
     this.logger.log('Cancelling upload for asset', assetId);
+    // RUFH-BUILD [S10]: release the declared bytes from the partial-bytes gauge before the row is removed (issue #67).
+    // The row still exists here — every caller holds the upload lock — so its size is read once and subtracted.
+    const upload = await this.assetUploadRepository.get(assetId, ownerId);
+    if (upload) {
+      this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -upload.size);
+    }
     await withRetry(() => this.storageRepository.unlink(path));
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
+  }
+
+  // RUFH-BUILD [S10]: count and log a request cut off by the S2 ceiling or idle timer (issue #67).
+  private onRequestCutoff(reason: 'ceiling' | 'idle'): void {
+    this.telemetryRepository.api.addToCounter(`immich.uploads.cutoffs.${reason}`, 1);
+    this.logger.warn(`Upload request cut off: ${reason} timeout`);
   }
 
   // RUFH-FIX [#24]: startTime and abortTime both come from the database clock (passed in by the handler), so the
@@ -682,6 +715,8 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendChecksumMismatch(res: Response, assetId: string, path: string, ownerId: string) {
+    // RUFH-BUILD [S10]: count the 460 checksum-mismatch removal (issue #67).
+    this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
     this.logger.warn(`Removing upload asset ${assetId} due to checksum mismatch`);
     res.status(460).send('File on server does not match provided checksum');
     return this.onCancel(assetId, path, ownerId);

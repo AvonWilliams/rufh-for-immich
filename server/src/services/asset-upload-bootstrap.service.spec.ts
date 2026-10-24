@@ -30,6 +30,7 @@ describe(AssetUploadBootstrapService.name, () => {
       mocks.database as any,
       mocks.job as any,
       mocks.storage as any,
+      mocks.telemetry as any,
     );
   });
 
@@ -111,6 +112,37 @@ describe(AssetUploadBootstrapService.name, () => {
 
       expect(mocks.storage.truncate).not.toHaveBeenCalled();
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
+    });
+
+    it('should seed the partial-bytes gauge from the stored upload lengths', async () => {
+      const first = row();
+      const second = row();
+      const firstPath = `/upload/${first.id}/file.jpg`;
+      const secondPath = `/upload/${second.id}/file.jpg`;
+      streamRows(mocks, [first, second]);
+      mocks.assetUpload.get
+        .mockResolvedValueOnce(record(firstPath, 2 * MIB) as any)
+        .mockResolvedValueOnce(record(secondPath, 3 * MIB) as any);
+      mocks.storage.stat.mockResolvedValue({ size: 1 * MIB } as any);
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
+    });
+
+    it('should count and log a round-down', async () => {
+      const upload = row();
+      const path = `/upload/${upload.id}/file.jpg`;
+      streamRows(mocks, [upload]);
+      mocks.assetUpload.get.mockResolvedValue(record(path, 3 * MIB) as any);
+      mocks.storage.stat.mockResolvedValue({ size: 2 * MIB + 500 } as any);
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.rounddowns', 1);
+      expect(mocks.logger.log).toHaveBeenCalledWith(
+        `Rounding down partial upload ${upload.id} from ${2 * MIB + 500} to ${2 * MIB} bytes`,
+      );
     });
   });
 });

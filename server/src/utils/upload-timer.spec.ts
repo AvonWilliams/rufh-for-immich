@@ -92,4 +92,23 @@ describe('armUploadRequestTimers', () => {
 
     expect(destroy).not.toHaveBeenCalled();
   });
+
+  it('should call onExpire with "ceiling" when the ceiling expires', () => {
+    const onExpire = vi.fn();
+    // idle must outlast the ceiling, otherwise the idle timer fires first and reports 'idle'
+    armUploadRequestTimers(req, { ceilingMs, idleMs: ceilingMs + 1000, onExpire });
+
+    vi.advanceTimersByTime(ceilingMs);
+
+    expect(onExpire).toHaveBeenCalledWith('ceiling');
+  });
+
+  it('should call onExpire with "idle" when the idle timeout expires', () => {
+    const onExpire = vi.fn();
+    armUploadRequestTimers(req, { ceilingMs, idleMs, onExpire });
+
+    vi.advanceTimersByTime(idleMs);
+
+    expect(onExpire).toHaveBeenCalledWith('idle');
+  });
 });

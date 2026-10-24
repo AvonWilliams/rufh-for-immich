@@ -7,6 +7,7 @@ import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 
 // RUFH-BUILD [S7]: server-startup round-down of unfinished uploads (issue #66). A crash mid-PATCH leaves a torn tail
 // that the client's HEAD offset can never match, and a crash during the final re-hash leaves a complete file that
@@ -25,6 +26,7 @@ export class AssetUploadBootstrapService {
     private databaseRepository: DatabaseRepository,
     private jobRepository: JobRepository,
     private storageRepository: StorageRepository,
+    private telemetryRepository: TelemetryRepository,
   ) {
     this.logger.setContext(AssetUploadBootstrapService.name);
   }
@@ -32,6 +34,10 @@ export class AssetUploadBootstrapService {
   @OnEvent({ name: 'AppBootstrap', priority: BootstrapEventPriority.UploadService, workers: [ImmichWorker.Api] })
   async roundDownPartialUploads(): Promise<void> {
     const jobs: JobItem[] = [];
+    // RUFH-BUILD [S10]: seed the partial-bytes gauge from the rows found here. The gauge is a running up/down counter
+    // that starts at zero after a restart; adding the current sum makes it correct immediately, before any upload
+    // starts or completes.
+    let partialBytes = 0;
     const uploads = this.assetUploadRepository.streamAll();
     for await (const upload of uploads) {
       await this.databaseRepository.withUuidLock(upload.id, async () => {
@@ -41,6 +47,7 @@ export class AssetUploadBootstrapService {
         if (!record) {
           return;
         }
+        partialBytes += record.size;
         let size: number;
         try {
           const stat = await this.storageRepository.stat(record.path);
@@ -58,11 +65,16 @@ export class AssetUploadBootstrapService {
           return;
         }
         const boundary = Math.floor(size / UPLOAD_PIECE_SIZE) * UPLOAD_PIECE_SIZE;
-        if (boundary !== size) {
-          await this.storageRepository.truncate(record.path, boundary);
+        if (boundary === size) {
+          return;
         }
+        // RUFH-BUILD [S10]: count and log every round-down so a torn tail is not silent (issue #67).
+        this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
+        this.logger.log(`Rounding down partial upload ${upload.id} from ${size} to ${boundary} bytes`);
+        await this.storageRepository.truncate(record.path, boundary);
       });
     }
+    this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
     await this.jobRepository.queueAll(jobs);
   }
 }
