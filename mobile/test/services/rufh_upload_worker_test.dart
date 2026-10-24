@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,22 +15,17 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
-import 'package:immich_mobile/platform/native_sync_api.g.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 
 const _endpoint = 'http://demo.immich.app/api';
 const _sha1 = 'qZk+NkcGgWq6PiVxeFDCbJzQ2J0=';
 
-class _FakeNativeSyncApi extends NativeSyncApi {
-  _FakeNativeSyncApi(this.hash);
-
-  final String? hash;
-
-  @override
-  Future<List<HashResult>> hashAssets(List<String> assetIds, {bool allowNetworkAccess = false}) async {
-    return assetIds.map((id) => HashResult(assetId: id, hash: hash)).toList();
-  }
+/// SHA-1 (base64) of a file's bytes, mirroring the worker's digest so a seeded
+/// reservation matches the on-disk file.
+Future<String> _sha1Of(File file) async {
+  final digest = await sha1.bind(file.openRead()).first;
+  return base64Encode(digest.bytes);
 }
 
 void main() {
@@ -114,7 +110,7 @@ void main() {
         server: _endpoint,
         uploadUrl: 'uuid-1',
         uploadLength: 100,
-        checksum: _sha1,
+        checksum: await _sha1Of(file),
         sourceModifiedAt: stat.modified,
         createdAt: DateTime.now(),
       ),
@@ -135,7 +131,6 @@ void main() {
     final worker = RufhUploadWorker(
       uploads: db.rufhUploadRepository,
       client: RufhClient(httpClient: client),
-      nativeSyncApi: _FakeNativeSyncApi(_sha1),
     );
 
     final result = await worker.run(
@@ -198,7 +193,6 @@ void main() {
     final worker = RufhUploadWorker(
       uploads: db.rufhUploadRepository,
       client: RufhClient(httpClient: client),
-      nativeSyncApi: _FakeNativeSyncApi(_sha1),
     );
 
     final result = await worker.run(

@@ -1,13 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
-import 'package:immich_mobile/platform/native_sync_api.g.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
@@ -19,13 +20,10 @@ import 'package:logging/logging.dart';
 /// [UploadResult] the legacy call sites already consume, so the switch-over is
 /// a drop-in.
 class RufhUploadWorker {
-  RufhUploadWorker({required this._uploads, RufhClient? client, NativeSyncApi? nativeSyncApi})
-    : _client = client ?? RufhClient(),
-      _nativeSyncApi = nativeSyncApi ?? NativeSyncApi();
+  RufhUploadWorker({required this._uploads, RufhClient? client}) : _client = client ?? RufhClient();
 
   final RufhUploadRepository _uploads;
   final RufhClient _client;
-  final NativeSyncApi _nativeSyncApi;
   final Logger _logger = Logger('RufhUploadWorker');
 
   /// Number of full restarts (fresh create) allowed before giving up, to bound
@@ -67,7 +65,7 @@ class RufhUploadWorker {
 
       // repr-digest and the resume guard both use the file's SHA-1. Prefer the
       // caller's cached checksum (background hash) and only re-hash when absent.
-      final base64Sha1 = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashSha1(deviceAssetId);
+      final base64Sha1 = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashFileSha1(file);
       if (base64Sha1 == null) {
         return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
       }
@@ -86,7 +84,7 @@ class RufhUploadWorker {
       var row = await _uploads.getByLocalAssetId(deviceAssetId);
       // Stale across a server switch, or the file changed since CREATE: discard
       // the old reservation and start fresh.
-      if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, deviceAssetId))) {
+      if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, file))) {
         await _discard(deviceAssetId, row, abortTrigger);
         row = null;
       }
@@ -303,21 +301,31 @@ class RufhUploadWorker {
     return const RufhResult(RufhStatus.busy);
   }
 
-  Future<String?> _hashSha1(String deviceAssetId) async {
-    final results = await _nativeSyncApi.hashAssets([deviceAssetId]);
-    return results.isEmpty ? null : results.first.hash;
+  /// SHA-1 (base64) of the file's bytes, matching the server's
+  /// `MessageDigest("SHA-1")` + `Base64.NO_WRAP` encoding, so the same
+  /// `sha=:<b64>:` repr-digest round-trips. Hashes the file directly (pure Dart)
+  /// rather than the native `hashAssets`, which hashes by local asset id and so
+  /// cannot hash a motion-video or share-intent file (their ids do not name the
+  /// file being uploaded).
+  Future<String?> _hashFileSha1(File file) async {
+    try {
+      final digest = await sha1.bind(file.openRead()).first;
+      return base64Encode(digest.bytes);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// True when the file still matches the stored reservation. Size and mtime
   /// are cheap filters; the SHA-1 is the authority.
-  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, DateTime fileMtime, String deviceAssetId) async {
+  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, DateTime fileMtime, File file) async {
     if (fileSize != row.uploadLength) {
       return false;
     }
     if (fileMtime != row.sourceModifiedAt) {
       return false;
     }
-    final fresh = await _hashSha1(deviceAssetId);
+    final fresh = await _hashFileSha1(file);
     return fresh != null && fresh == row.checksum;
   }
 
