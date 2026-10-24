@@ -348,17 +348,36 @@ class ForegroundUploadService {
         final livePhotoTitle = p.setExtension(originalFileName, p.extension(livePhotoFile.path));
 
         final onProgress = callbacks.onProgress;
-        final livePhotoResult = await _uploadRepository.uploadFile(
-          file: livePhotoFile,
-          originalFileName: livePhotoTitle,
-          // Visibility hidden on upload to prevent the server from running regular jobs on the live photo asset
-          fields: {...fields, 'visibility': AssetVisibility.hidden.toString()},
-          cancelToken: cancelToken,
-          onProgress: onProgress != null
-              ? (bytes, totalBytes) => onProgress(asset.localId!, livePhotoTitle, bytes, totalBytes)
-              : null,
-          logContext: 'livePhotoVideo[${asset.localId}]',
-        );
+        final livePhotoProgress = onProgress != null
+            ? (int bytes, int totalBytes) => onProgress(asset.localId!, livePhotoTitle, bytes, totalBytes)
+            : null;
+        // The motion video has no `visibility` member on the RUFH wire: the
+        // server hides it when the still photo links (see server `complete`),
+        // so the end state matches the legacy `visibility: hidden` upload.
+        final livePhotoResult = _isRufh()
+            ? await _rufhWorker.run(
+                file: livePhotoFile,
+                originalFileName: livePhotoTitle,
+                deviceAssetId: asset.localId!,
+                deviceId: deviceId,
+                fileCreatedAt: asset.createdAt,
+                fileModifiedAt: asset.updatedAt,
+                isFavorite: asset.isFavorite,
+                livePhotoVideoId: null,
+                iCloudId: null,
+                abortTrigger: cancelToken?.future,
+                onProgress: livePhotoProgress,
+                logContext: 'livePhotoVideo[${asset.localId}]',
+              )
+            : await _uploadRepository.uploadFile(
+                file: livePhotoFile,
+                originalFileName: livePhotoTitle,
+                // Visibility hidden on upload to prevent the server from running regular jobs on the live photo asset
+                fields: {...fields, 'visibility': AssetVisibility.hidden.toString()},
+                cancelToken: cancelToken,
+                onProgress: livePhotoProgress,
+                logContext: 'livePhotoVideo[${asset.localId}]',
+              );
 
         if (livePhotoResult.isSuccess && livePhotoResult.remoteAssetId != null) {
           livePhotoVideoId = livePhotoResult.remoteAssetId;
