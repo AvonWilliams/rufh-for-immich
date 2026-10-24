@@ -1,0 +1,193 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart' as drift;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/services/store.service.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
+import 'package:immich_mobile/repositories/rufh_client.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
+
+const _endpoint = 'http://demo.immich.app/api';
+
+const _assetData = RufhAssetData(
+  deviceAssetId: 'abc123',
+  deviceId: 'phone1',
+  filename: 'photo.jpg',
+  fileCreatedAt: '2024-01-01T00:00:00Z',
+  fileModifiedAt: '2024-01-01T00:00:00Z',
+);
+
+void main() {
+  late Drift db;
+
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    db = Drift(drift.DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    await StoreService.init(storeRepository: StoreRepository(db), listenUpdates: false);
+  });
+
+  tearDownAll(() async {
+    await Store.clear();
+    await db.close();
+  });
+
+  setUp(() async {
+    await Store.clear();
+    await Store.put(StoreKey.serverEndpoint, _endpoint);
+  });
+
+  MockClient clientReturning(int status, {Map<String, String> headers = const {}, String body = ''}) {
+    return MockClient((request) async {
+      return http.Response(body, status, headers: headers);
+    });
+  }
+
+  group('create', () {
+    test('sends the required headers and maps 201 to created', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.create(
+        totalBytes: 100,
+        base64Sha1: 'qZk+NkcGgWq6PiVxeFDCbJzQ2J0=',
+        assetData: _assetData,
+      );
+
+      expect(result.status, RufhStatus.created);
+      expect(result.uploadId, 'uuid-1');
+      expect(result.offset, 0);
+
+      expect(captured.method, 'POST');
+      expect(captured.url.toString(), '$_endpoint/upload');
+      expect(captured.headers['upload-length'], '100');
+      expect(captured.headers['upload-draft-interop-version'], '6');
+      expect(captured.headers['upload-complete'], '?0');
+      expect(captured.headers['repr-digest'], 'sha=:qZk+NkcGgWq6PiVxeFDCbJzQ2J0=:');
+      expect(captured.headers['x-immich-asset-data'], contains('device-asset-id="abc123"'));
+    });
+
+    test('maps 409 to incomplete with offset', () async {
+      final client = clientReturning(409, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '4096'});
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.incomplete);
+      expect(result.uploadId, 'uuid-2');
+      expect(result.offset, 4096);
+    });
+
+    test('maps 200 to completed with the asset id', () async {
+      final client = clientReturning(200, body: jsonEncode({'id': 'asset-1'}));
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.completed);
+      expect(result.assetId, 'asset-1');
+    });
+
+    test('maps 400 problem types', () async {
+      final completed = RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+        ),
+      );
+      expect(
+        (await completed.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData)).status,
+        RufhStatus.alreadyCompleted,
+      );
+
+      final inconsistent = RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length'}),
+        ),
+      );
+      expect(
+        (await inconsistent.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData)).status,
+        RufhStatus.inconsistentLength,
+      );
+    });
+
+    test('maps 460, 503 and 405', () async {
+      expect(
+        (await RufhClient(
+          httpClient: clientReturning(460),
+        ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData)).status,
+        RufhStatus.checksumMismatch,
+      );
+
+      final busy = await RufhClient(
+        httpClient: clientReturning(503, headers: {'retry-after': '7'}),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(busy.status, RufhStatus.busy);
+      expect(busy.retryAfterSeconds, 7);
+
+      expect(
+        (await RufhClient(
+          httpClient: clientReturning(405),
+        ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData)).status,
+        RufhStatus.legacyFallback,
+      );
+    });
+  });
+
+  group('getOffset', () {
+    test('maps 204 non-complete to appended with offset', () async {
+      final client = clientReturning(204, headers: {'upload-offset': '2048', 'upload-complete': '?0'});
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.status, RufhStatus.appended);
+      expect(result.offset, 2048);
+    });
+
+    test('maps 204 with upload-complete ?1 to completed', () async {
+      final client = clientReturning(204, headers: {'upload-offset': '100', 'upload-complete': '?1'});
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.status, RufhStatus.completed);
+      expect(result.offset, 100);
+    });
+
+    test('maps 404 and 400', () async {
+      expect(
+        (await RufhClient(httpClient: clientReturning(404)).getOffset(uploadId: 'uuid-1')).status,
+        RufhStatus.notFound,
+      );
+      expect(
+        (await RufhClient(httpClient: clientReturning(400)).getOffset(uploadId: 'uuid-1')).status,
+        RufhStatus.alreadyCompleted,
+      );
+    });
+  });
+
+  group('cancel', () {
+    test('204 completes without throwing', () async {
+      final client = clientReturning(204);
+      await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
+    });
+
+    test('network error is swallowed (best-effort)', () async {
+      final client = MockClient((_) async => throw http.ClientException('down'));
+      await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
+    });
+  });
+}

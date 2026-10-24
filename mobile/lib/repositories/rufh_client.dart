@@ -1,0 +1,207 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
+import 'package:logging/logging.dart';
+
+/// Outcome of a resumable-upload HTTP call. One status per server answer plus
+/// `failure` for anything else or a network error.
+enum RufhStatus {
+  created, // 201, upload created, offset 0
+  incomplete, // 409, an upload already exists -> resume at offset
+  appended, // 204, PATCH not final
+  completed, // 200 {id} / HEAD upload-complete ?1
+  offsetMismatch, // 409, PATCH at wrong offset -> expected offset
+  checksumMismatch, // 460, upload removed -> restart
+  notFound, // 404
+  alreadyCompleted, // 400 completed-upload
+  inconsistentLength, // 400 inconsistent-upload-length
+  busy, // 503, Retry-After
+  legacyFallback, // 405
+  failure, // anything else / network error
+}
+
+class RufhResult {
+  const RufhResult(
+    this.status, {
+    this.uploadId,
+    this.offset,
+    this.assetId,
+    this.retryAfterSeconds,
+    this.statusCode,
+    this.detail,
+  });
+
+  final RufhStatus status;
+  final String? uploadId; // last path segment of Location
+  final int? offset; // Upload-Offset
+  final String? assetId; // {id} from 200
+  final int? retryAfterSeconds; // from Retry-After on 503
+  final int? statusCode;
+  final String? detail; // problem type / message for logging
+}
+
+/// Raw-HTTP client for the resumable-upload (RUFH) endpoints. A sibling of
+/// [UploadRepository]; uses the shared native client so auth cookies and custom
+/// headers attach automatically.
+class RufhClient {
+  RufhClient({this._httpClient});
+
+  final http.Client? _httpClient;
+  final Logger _logger = Logger('RufhClient');
+
+  http.Client get _client => _httpClient ?? NetworkRepository.client;
+
+  String get _endpoint => Store.get(StoreKey.serverEndpoint);
+
+  /// Starts a resumable upload with an empty body. The first bytes go via
+  /// [append]; the server's 201 `Upload-Offset` is hard-coded to 0.
+  Future<RufhResult> create({
+    required int totalBytes,
+    required String base64Sha1,
+    required RufhAssetData assetData,
+    Future<void>? abortTrigger,
+  }) async {
+    final request = http.AbortableRequest('POST', Uri.parse('$_endpoint/upload'), abortTrigger: abortTrigger)
+      ..headers[hUploadLength] = '$totalBytes'
+      ..headers[hInteropVersion] = '$rufhInteropVersion'
+      ..headers[hUploadComplete] = '?0'
+      ..headers[hReprDigest] = toReprDigest(base64Sha1)
+      ..headers[hAssetData] = assetData.toStructuredDictionary();
+
+    try {
+      final response = await _client.send(request);
+      final status = response.statusCode;
+      final headers = response.headers;
+      final location = headers[hLocation];
+      final uploadId = location == null ? null : Uri.parse(location).pathSegments.last;
+      final offset = _parseInt(headers[hUploadOffset]);
+
+      switch (status) {
+        case 201:
+          return RufhResult(RufhStatus.created, uploadId: uploadId, offset: offset ?? 0);
+        case 409:
+          return RufhResult(RufhStatus.incomplete, uploadId: uploadId, offset: offset);
+        case 200:
+          return RufhResult(
+            RufhStatus.completed,
+            assetId: _parseAssetId(await response.stream.bytesToString()),
+            uploadId: uploadId,
+          );
+        case 400:
+          return _map400(await response.stream.bytesToString());
+        case 460:
+          return const RufhResult(RufhStatus.checksumMismatch, statusCode: 460);
+        case 503:
+          return RufhResult(
+            RufhStatus.busy,
+            retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
+            statusCode: status,
+          );
+        case 405:
+          return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
+        default:
+          return RufhResult(RufhStatus.failure, statusCode: status);
+      }
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException catch (error) {
+      return RufhResult(RufhStatus.failure, detail: error.toString());
+    }
+  }
+
+  /// Reads the server's committed offset and completeness. A completed upload
+  /// answers 204 with `upload-complete: ?1` and the full offset.
+  Future<RufhResult> getOffset({required String uploadId, Future<void>? abortTrigger}) async {
+    final request = http.AbortableRequest('HEAD', Uri.parse('$_endpoint/upload/$uploadId'), abortTrigger: abortTrigger)
+      ..headers[hInteropVersion] = '$rufhInteropVersion';
+
+    try {
+      final response = await _client.send(request);
+      await response.stream.drain();
+      final status = response.statusCode;
+      final headers = response.headers;
+
+      switch (status) {
+        case 204:
+          final offset = _parseInt(headers[hUploadOffset]);
+          final complete = headers[hUploadComplete] == '?1';
+          return RufhResult(complete ? RufhStatus.completed : RufhStatus.appended, uploadId: uploadId, offset: offset);
+        case 404:
+          return const RufhResult(RufhStatus.notFound, statusCode: 404);
+        case 400:
+          return const RufhResult(RufhStatus.alreadyCompleted, statusCode: 400);
+        case 503:
+          return RufhResult(
+            RufhStatus.busy,
+            retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
+            statusCode: status,
+          );
+        default:
+          return RufhResult(RufhStatus.failure, statusCode: status);
+      }
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException catch (error) {
+      return RufhResult(RufhStatus.failure, detail: error.toString());
+    }
+  }
+
+  /// Releases the server's reservation. Best-effort: a missing upload (404) or
+  /// an already-completed one (400) is the desired end state, and the server
+  /// cleans up stale uploads via `max-age` on its own.
+  Future<void> cancel({required String uploadId, Future<void>? abortTrigger}) async {
+    final request = http.AbortableRequest(
+      'DELETE',
+      Uri.parse('$_endpoint/upload/$uploadId'),
+      abortTrigger: abortTrigger,
+    );
+    try {
+      final response = await _client.send(request);
+      await response.stream.drain();
+    } on http.RequestAbortedException {
+      rethrow;
+    } on http.ClientException catch (error) {
+      _logger.warning('Failed to cancel upload $uploadId', error);
+    }
+  }
+
+  RufhResult _map400(String body) {
+    final type = _problemType(body);
+    if (type == 'completed-upload') {
+      return const RufhResult(RufhStatus.alreadyCompleted, statusCode: 400);
+    }
+    if (type == 'inconsistent-upload-length') {
+      return const RufhResult(RufhStatus.inconsistentLength, statusCode: 400);
+    }
+    return const RufhResult(RufhStatus.failure, statusCode: 400);
+  }
+
+  static String? _parseAssetId(String body) {
+    try {
+      return (jsonDecode(body) as Map<String, dynamic>)['id'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _problemType(String body) {
+    try {
+      final type = (jsonDecode(body) as Map<String, dynamic>)['type'] as String?;
+      final hash = type?.indexOf('#');
+      return hash == null ? type : type!.substring(hash + 1);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int? _parseInt(String? value) => value == null ? null : int.tryParse(value);
+
+  static int? _parseRetryAfter(String? value) {
+    final seconds = _parseInt(value);
+    return seconds == null || seconds < 0 ? null : seconds;
+  }
+}
