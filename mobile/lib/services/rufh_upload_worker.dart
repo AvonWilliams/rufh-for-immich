@@ -1,0 +1,338 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:http/http.dart' as http;
+import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
+import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/platform/native_sync_api.g.dart';
+import 'package:immich_mobile/repositories/rufh_client.dart';
+import 'package:immich_mobile/repositories/upload.repository.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
+import 'package:logging/logging.dart';
+
+/// Resumable-upload worker for one file. Runs the create -> append loop ->
+/// HEAD-re-sync -> 460-restart state machine and returns the same
+/// [UploadResult] the legacy call sites already consume, so the switch-over is
+/// a drop-in.
+class RufhUploadWorker {
+  RufhUploadWorker({required this._uploads, RufhClient? client, NativeSyncApi? nativeSyncApi})
+    : _client = client ?? RufhClient(),
+      _nativeSyncApi = nativeSyncApi ?? NativeSyncApi();
+
+  final RufhUploadRepository _uploads;
+  final RufhClient _client;
+  final NativeSyncApi _nativeSyncApi;
+  final Logger _logger = Logger('RufhUploadWorker');
+
+  /// Number of full restarts (fresh create) allowed before giving up, to bound
+  /// the state machine against an upload that keeps disappearing.
+  static const int _maxRestarts = 3;
+
+  Future<UploadResult> run({
+    required File file,
+    required String originalFileName,
+    required String deviceAssetId,
+    required String deviceId,
+    required DateTime fileCreatedAt,
+    required DateTime fileModifiedAt,
+    required bool? isFavorite,
+    required String? livePhotoVideoId,
+    required String? iCloudId,
+    String? checksum,
+    required Future<void>? abortTrigger,
+    void Function(int bytes, int totalBytes)? onProgress,
+    required String logContext,
+  }) async {
+    final serverEndpoint = Store.get(StoreKey.serverEndpoint);
+    final piece = pieceSize(UploadCapabilityService().cached()?.maxAppendSize);
+
+    try {
+      // ignore: avoid_slow_async_io
+      final stat = await file.stat();
+      final fileSize = stat.size;
+      final fileMtime = stat.modified;
+
+      // repr-digest and the resume guard both use the file's SHA-1. Prefer the
+      // caller's cached checksum (background hash) and only re-hash when absent.
+      final base64Sha1 = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashSha1(deviceAssetId);
+      if (base64Sha1 == null) {
+        return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
+      }
+
+      final assetData = RufhAssetData(
+        deviceAssetId: deviceAssetId,
+        deviceId: deviceId,
+        filename: originalFileName,
+        fileCreatedAt: fileCreatedAt.toUtc().toIso8601String(),
+        fileModifiedAt: fileModifiedAt.toUtc().toIso8601String(),
+        isFavorite: isFavorite,
+        livePhotoVideoId: livePhotoVideoId,
+        iCloudId: iCloudId,
+      );
+
+      var row = await _uploads.getByLocalAssetId(deviceAssetId);
+      // Stale across a server switch, or the file changed since CREATE: discard
+      // the old reservation and start fresh.
+      if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, deviceAssetId))) {
+        await _discard(row, abortTrigger);
+        row = null;
+      }
+
+      var restarts = 0;
+      while (true) {
+        // Resolve the upload id and current offset: fresh create, or HEAD to
+        // re-sync an existing reservation.
+        String uploadId;
+        int offset;
+        if (row == null) {
+          final created = await _create(assetData, fileSize, base64Sha1, abortTrigger);
+          switch (created.status) {
+            case RufhStatus.created:
+            case RufhStatus.incomplete:
+              uploadId = created.uploadId!;
+              offset = created.offset ?? 0;
+              await _upsert(deviceAssetId, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
+            case RufhStatus.completed:
+              return UploadResult.success(remoteAssetId: created.assetId!);
+            case RufhStatus.legacyFallback:
+              await UploadCapabilityService().markLegacy();
+              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+            case RufhStatus.alreadyCompleted:
+              // An asset with this checksum already exists on the server.
+              return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
+            default:
+              return UploadResult.error(
+                statusCode: created.statusCode,
+                errorMessage: created.detail ?? 'Failed to create upload (${created.status.name})',
+              );
+          }
+        } else {
+          uploadId = row.uploadUrl;
+          final head = await _getOffset(uploadId, abortTrigger);
+          switch (head.status) {
+            case RufhStatus.completed:
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              // The upload keeps the id of the asset; see server getUploadStatus.
+              return UploadResult.success(remoteAssetId: uploadId);
+            case RufhStatus.appended:
+              offset = head.offset ?? 0;
+            case RufhStatus.notFound:
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              row = null;
+              continue;
+            case RufhStatus.legacyFallback:
+              await UploadCapabilityService().markLegacy();
+              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+            default:
+              return UploadResult.error(
+                statusCode: head.statusCode,
+                errorMessage: head.detail ?? 'Failed to read upload status (${head.status.name})',
+              );
+          }
+        }
+
+        onProgress?.call(offset, fileSize);
+
+        // Append loop.
+        appendLoop:
+        while (offset < fileSize) {
+          final end = offset + piece - 1 < fileSize ? offset + piece - 1 : fileSize - 1;
+          final result = await _client.append(
+            uploadId: uploadId,
+            offset: offset,
+            file: file,
+            start: offset,
+            end: end,
+            isLast: end == fileSize - 1,
+            abortTrigger: abortTrigger,
+            onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
+          );
+
+          switch (result.status) {
+            case RufhStatus.appended:
+              offset = end + 1;
+            case RufhStatus.completed:
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              return UploadResult.success(remoteAssetId: result.assetId!);
+            case RufhStatus.offsetMismatch:
+              final head = await _getOffset(uploadId, abortTrigger);
+              if (head.status == RufhStatus.completed) {
+                await _uploads.deleteByLocalAssetId(deviceAssetId);
+                return UploadResult.success(remoteAssetId: uploadId);
+              }
+              if (head.status == RufhStatus.appended) {
+                offset = head.offset ?? offset;
+              } else {
+                // Vanished or unreadable: restart from create.
+                row = null;
+                restarts++;
+                if (restarts > _maxRestarts) {
+                  return UploadResult.error(errorMessage: 'Upload kept disappearing');
+                }
+                break appendLoop;
+              }
+            case RufhStatus.checksumMismatch:
+              // The server already removed the upload: restart from create.
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              row = null;
+              restarts++;
+              if (restarts > _maxRestarts) {
+                return UploadResult.error(statusCode: 460, errorMessage: 'Checksum mismatch');
+              }
+              break appendLoop;
+            case RufhStatus.notFound:
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              row = null;
+              restarts++;
+              if (restarts > _maxRestarts) {
+                return UploadResult.error(statusCode: 404, errorMessage: 'Upload not found');
+              }
+              break appendLoop;
+            case RufhStatus.alreadyCompleted:
+              await _uploads.deleteByLocalAssetId(deviceAssetId);
+              return UploadResult.success(remoteAssetId: uploadId);
+            case RufhStatus.busy:
+              await _wait(result.retryAfterSeconds, abortTrigger);
+            case RufhStatus.legacyFallback:
+              await UploadCapabilityService().markLegacy();
+              return UploadResult.error(statusCode: 405, errorMessage: 'Server does not support resumable upload');
+            case RufhStatus.failure:
+              // A mid-piece abort (client timeout, network drop) leaves the
+              // server holding the bytes it received; HEAD and resume.
+              final head = await _getOffset(uploadId, abortTrigger);
+              if (head.status == RufhStatus.completed) {
+                await _uploads.deleteByLocalAssetId(deviceAssetId);
+                return UploadResult.success(remoteAssetId: uploadId);
+              }
+              if (head.status == RufhStatus.appended) {
+                offset = head.offset ?? offset;
+                break;
+              }
+              return UploadResult.error(
+                statusCode: result.statusCode,
+                errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
+              );
+            default:
+              return UploadResult.error(
+                statusCode: result.statusCode,
+                errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
+              );
+          }
+        }
+
+        if (offset >= fileSize && row != null) {
+          // The final piece was sent but its 200 answer was lost; the loop
+          // only exits here via a HEAD re-sync that did not report completed.
+          // Re-HEAD to learn the outcome rather than re-sending everything.
+          final head = await _getOffset(uploadId, abortTrigger);
+          if (head.status == RufhStatus.completed) {
+            await _uploads.deleteByLocalAssetId(deviceAssetId);
+            return UploadResult.success(remoteAssetId: uploadId);
+          }
+          return UploadResult.error(errorMessage: 'Upload did not complete (${head.status.name})');
+        }
+      }
+    } on http.RequestAbortedException {
+      _logger.warning('Upload $logContext was cancelled');
+      return UploadResult.cancelled();
+    } catch (error, stackTrace) {
+      _logger.warning('Error uploading $logContext', error, stackTrace);
+      return UploadResult.error(errorMessage: error.toString());
+    }
+  }
+
+  /// Creates the upload, retrying a 503 busy answer a bounded number of times.
+  Future<RufhResult> _create(
+    RufhAssetData assetData,
+    int fileSize,
+    String base64Sha1,
+    Future<void>? abortTrigger,
+  ) async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final result = await _client.create(
+        totalBytes: fileSize,
+        base64Sha1: base64Sha1,
+        assetData: assetData,
+        abortTrigger: abortTrigger,
+      );
+      if (result.status != RufhStatus.busy) {
+        return result;
+      }
+      await _wait(result.retryAfterSeconds, abortTrigger);
+    }
+    return const RufhResult(RufhStatus.busy);
+  }
+
+  /// Reads the offset, retrying a 503 busy answer a bounded number of times.
+  Future<RufhResult> _getOffset(String uploadId, Future<void>? abortTrigger) async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final result = await _client.getOffset(uploadId: uploadId, abortTrigger: abortTrigger);
+      if (result.status != RufhStatus.busy) {
+        return result;
+      }
+      await _wait(result.retryAfterSeconds, abortTrigger);
+    }
+    return const RufhResult(RufhStatus.busy);
+  }
+
+  Future<String?> _hashSha1(String deviceAssetId) async {
+    final results = await _nativeSyncApi.hashAssets([deviceAssetId]);
+    return results.isEmpty ? null : results.first.hash;
+  }
+
+  /// True when the file still matches the stored reservation. Size and mtime
+  /// are cheap filters; the SHA-1 is the authority.
+  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, DateTime fileMtime, String deviceAssetId) async {
+    if (fileSize != row.uploadLength) {
+      return false;
+    }
+    if (fileMtime != row.sourceModifiedAt) {
+      return false;
+    }
+    final fresh = await _hashSha1(deviceAssetId);
+    return fresh != null && fresh == row.checksum;
+  }
+
+  Future<void> _discard(RufhUploadEntityData row, Future<void>? abortTrigger) async {
+    await _uploads.deleteByLocalAssetId(row.localAssetId);
+    await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
+  }
+
+  Future<void> _upsert(
+    String localAssetId,
+    String serverEndpoint,
+    String uploadId,
+    int uploadLength,
+    String checksum,
+    DateTime sourceModifiedAt,
+    String? livePhotoPairId,
+  ) async {
+    await _uploads.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: localAssetId,
+        server: serverEndpoint,
+        uploadUrl: uploadId,
+        uploadLength: uploadLength,
+        checksum: checksum,
+        sourceModifiedAt: sourceModifiedAt,
+        livePhotoPairId: Value(livePhotoPairId),
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> _wait(int? retryAfterSeconds, Future<void>? abortTrigger) async {
+    final seconds = retryAfterSeconds ?? 5;
+    if (abortTrigger == null) {
+      await Future.delayed(Duration(seconds: seconds));
+      return;
+    }
+    // Return early on abort; the next client call observes the completed
+    // trigger and throws RequestAbortedException.
+    await Future.any([Future.delayed(Duration(seconds: seconds)), abortTrigger]);
+  }
+}
