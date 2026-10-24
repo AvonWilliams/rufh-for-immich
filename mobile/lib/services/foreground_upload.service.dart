@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/models/upload_capability.model.dart';
 import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/network_capability_extensions.dart';
@@ -22,6 +24,8 @@ import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
+import 'package:immich_mobile/services/rufh_upload_worker.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
 import 'package:path/path.dart' as p;
@@ -46,6 +50,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(connectivityApiProvider),
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
+    ref.watch(driftProvider).rufhUploadRepository,
   );
 });
 
@@ -62,6 +67,7 @@ class ForegroundUploadService {
     this._connectivityApi,
     this._assetMediaRepository,
     this._assetService,
+    this._rufhUploadRepository,
   );
 
   final UploadRepository _uploadRepository;
@@ -70,6 +76,8 @@ class ForegroundUploadService {
   final ConnectivityApi _connectivityApi;
   final AssetMediaRepository _assetMediaRepository;
   final AssetService _assetService;
+  final RufhUploadRepository _rufhUploadRepository;
+  late final RufhUploadWorker _rufhWorker = RufhUploadWorker(uploads: _rufhUploadRepository);
   final Logger _logger = Logger('ForegroundUploadService');
 
   bool shouldAbortUpload = false;
@@ -378,16 +386,33 @@ class ForegroundUploadService {
       }
 
       final onProgress = callbacks.onProgress;
-      final result = await _uploadRepository.uploadFile(
-        file: file,
-        originalFileName: originalFileName,
-        fields: fields,
-        cancelToken: cancelToken,
-        onProgress: onProgress != null
-            ? (bytes, totalBytes) => onProgress(asset.localId!, originalFileName, bytes, totalBytes)
-            : null,
-        logContext: 'asset[${asset.localId}]',
-      );
+      final progress = onProgress != null
+          ? (int bytes, int totalBytes) => onProgress(asset.localId!, originalFileName, bytes, totalBytes)
+          : null;
+      final result = _isRufh()
+          ? await _rufhWorker.run(
+              file: file,
+              originalFileName: originalFileName,
+              deviceAssetId: asset.localId!,
+              deviceId: deviceId,
+              fileCreatedAt: asset.createdAt,
+              fileModifiedAt: asset.updatedAt,
+              isFavorite: asset.isFavorite,
+              livePhotoVideoId: livePhotoVideoId,
+              iCloudId: asset.cloudId,
+              checksum: asset.checksum,
+              abortTrigger: cancelToken?.future,
+              onProgress: progress,
+              logContext: 'asset[${asset.localId}]',
+            )
+          : await _uploadRepository.uploadFile(
+              file: file,
+              originalFileName: originalFileName,
+              fields: fields,
+              cancelToken: cancelToken,
+              onProgress: progress,
+              logContext: 'asset[${asset.localId}]',
+            );
 
       if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
@@ -465,6 +490,8 @@ class ForegroundUploadService {
       return UploadResult.error(errorMessage: e.toString());
     }
   }
+
+  bool _isRufh() => UploadCapabilityService().cached()?.mode == UploadCapabilityMode.rufh;
 
   bool _shouldRequireWiFi(LocalAsset asset) {
     final backup = SettingsRepository.instance.appConfig.backup;
