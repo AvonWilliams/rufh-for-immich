@@ -164,7 +164,7 @@ class Drift extends $Drift {
   }
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 37;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -386,6 +386,14 @@ class Drift extends $Drift {
               },
               from35To36: (m, v36) async {
                 await m.createTable(v36.rufhUploadEntity);
+              },
+              from36To37: (m, v37) async {
+                // Drop the local_asset_entity foreign key on local_asset_id:
+                // share-intent uploads key the row on a path hash with no
+                // local_asset_entity row (issue #2). SQLite cannot drop a FK
+                // via ALTER TABLE, so recreate the table.
+                await m.drop(v37.rufhUploadEntity);
+                await m.createTable(v37.rufhUploadEntity);
               },
             ),
           );

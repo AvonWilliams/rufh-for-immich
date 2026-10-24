@@ -49,8 +49,9 @@ void main() {
     await db.delete(db.localAssetEntity).go();
   });
 
-  Future<void> seedLocalAsset(String id) =>
-      db.into(db.localAssetEntity).insert(LocalAssetEntityCompanion.insert(name: 'photo.jpg', type: AssetType.image, id: id));
+  Future<void> seedLocalAsset(String id) => db
+      .into(db.localAssetEntity)
+      .insert(LocalAssetEntityCompanion.insert(name: 'photo.jpg', type: AssetType.image, id: id));
 
   test('uploads a single-piece file and clears the row on completion', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
@@ -91,6 +92,50 @@ void main() {
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-1');
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('uploads a share-intent file that has no local asset row', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(70, (i) => i));
+    // No seedLocalAsset: share-intent files key the row on a path hash with no
+    // local_asset_entity row (issue #2).
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-share', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-share'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'share-test.png',
+      deviceAssetId: '1531070539', // p.hash(file.path), no local_asset_entity row
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'shareIntent[1531070539]',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-share');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('1531070539'), isNull);
 
     await tempDir.delete(recursive: true);
   });

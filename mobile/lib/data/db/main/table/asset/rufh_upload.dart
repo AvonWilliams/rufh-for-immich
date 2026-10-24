@@ -1,5 +1,4 @@
 import 'package:drift/drift.dart';
-import 'package:immich_mobile/data/db/main/table/local/asset.dart';
 import 'package:immich_mobile/data/db/util/datetime_clamp_type.dart';
 import 'package:immich_mobile/data/db/util/defaults_mixin.dart';
 
@@ -8,7 +7,10 @@ import 'package:immich_mobile/data/db/util/defaults_mixin.dart';
 class RufhUploadEntity extends Table with DriftDefaultsMixin {
   const RufhUploadEntity();
 
-  TextColumn get localAssetId => text().references(LocalAssetEntity, #id, onDelete: KeyAction.cascade)();
+  // The key is the client-side device asset id. Share-intent files use a
+  // synthetic id (path hash) with no local_asset_entity row, so this is NOT a
+  // foreign key (see issue #2).
+  TextColumn get localAssetId => text()();
 
   TextColumn get server => text()();
 
