@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -270,6 +271,72 @@ void main() {
     expect(result.remoteAssetId, 'asset-1');
     expect(patches, 2); // first PATCH dropped, retry completed from offset 40
     expect(heads, 3); // initial re-sync + dropped recovery HEAD + recovered HEAD
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('releases the reservation with DELETE on cancel', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final cancel = Completer<void>();
+    var deleteCount = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        // Abort mid-piece: complete the trigger, then surface the abort the way
+        // a real client would (MockClient does not observe abortTrigger itself).
+        cancel.complete();
+        throw http.RequestAbortedException();
+      }
+      if (request.method == 'DELETE') {
+        deleteCount++;
+        return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: cancel.future,
+      logContext: 'test',
+    );
+
+    expect(result.isCancelled, true);
+    expect(deleteCount, 1); // the cancel released the server reservation
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
