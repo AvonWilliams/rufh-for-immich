@@ -89,6 +89,10 @@ class ApiService {
 
     // Save in local database for next startup
     await Store.put(StoreKey.serverEndpoint, endpoint);
+
+    // A different server may support a different upload protocol, so drop any
+    // cached upload capability to force a fresh probe.
+    await Store.delete(StoreKey.uploadCapability);
     return endpoint;
   }
 

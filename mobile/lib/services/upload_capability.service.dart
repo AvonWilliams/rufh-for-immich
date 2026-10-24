@@ -1,0 +1,88 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/models/upload_capability.model.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+
+/// Detects and caches whether the connected server supports resumable uploads
+/// (RUFH). The decision is persisted as a JSON string under
+/// [StoreKey.uploadCapability].
+class UploadCapabilityService {
+  UploadCapabilityService({http.Client? client}) : _client = client;
+
+  final http.Client? _client;
+
+  http.Client get _httpClient => _client ?? NetworkRepository.client;
+
+  /// Probes the server's `/upload` endpoint and persists the detected
+  /// capability. Never throws: any probe failure is treated as
+  /// [UploadCapabilityMode.legacy].
+  Future<UploadCapability> detect() async {
+    final endpoint = Store.get(StoreKey.serverEndpoint, '');
+    final capability = endpoint.isEmpty
+        ? const UploadCapability(mode: UploadCapabilityMode.legacy)
+        : await _probe(endpoint);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(capability.toJson()));
+    return capability;
+  }
+
+  /// Returns the cached capability, or `null` when absent or unparseable.
+  UploadCapability? cached() {
+    final raw = Store.tryGet(StoreKey.uploadCapability);
+    if (raw == null) {
+      return null;
+    }
+    try {
+      return UploadCapability.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Stores the legacy capability. Runtime-fallback hook for later steps
+  /// (e.g. a 405 or stripped headers on the upload route).
+  Future<void> markLegacy() async {
+    await Store.put(
+      StoreKey.uploadCapability,
+      jsonEncode(
+        const UploadCapability(mode: UploadCapabilityMode.legacy).toJson(),
+      ),
+    );
+  }
+
+  Future<UploadCapability> _probe(String endpoint) async {
+    try {
+      final request = http.Request('OPTIONS', Uri.parse('$endpoint/upload'));
+      final response = await _httpClient.send(request);
+      final uploadLimit = response.headers['upload-limit'];
+      if (response.statusCode == 204 && uploadLimit != null) {
+        return UploadCapability(
+          mode: UploadCapabilityMode.rufh,
+          maxAppendSize: _parseMaxAppendSize(uploadLimit),
+        );
+      }
+    } catch (_) {
+      // Probe failure (network error, unexpected response) -> legacy.
+    }
+    return const UploadCapability(mode: UploadCapabilityMode.legacy);
+  }
+
+  /// Parses the `max-append-size` directive out of an `Upload-Limit` header
+  /// value such as `min-size=1, max-age=3600, max-append-size=1048576`.
+  int? _parseMaxAppendSize(String headerValue) {
+    for (final part in headerValue.split(',')) {
+      final segment = part.trim();
+      final separator = segment.indexOf('=');
+      if (separator == -1) {
+        continue;
+      }
+      final key = segment.substring(0, separator).trim();
+      if (key == 'max-append-size') {
+        return int.tryParse(segment.substring(separator + 1).trim());
+      }
+    }
+    return null;
+  }
+}
