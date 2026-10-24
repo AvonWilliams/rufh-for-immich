@@ -459,4 +459,95 @@ void main() {
 
     await tempDir.delete(recursive: true);
   });
+
+  test('sends live-photo-video-id in the create asset data when set', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    String? assetDataHeader;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        assetDataHeader = request.headers['x-immich-asset-data'];
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-live', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-live'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'still.heic',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: 'video-123',
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'livePhotoStill[local-1]',
+    );
+
+    expect(result.isSuccess, true);
+    expect(assetDataHeader, isNotNull);
+    expect(assetDataHeader, contains('live-photo-video-id="video-123"'));
+    expect(assetDataHeader, contains('filename="still.heic"'));
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('omits live-photo-video-id from create asset data when absent', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    String? assetDataHeader;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        assetDataHeader = request.headers['x-immich-asset-data'];
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-plain', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-plain'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'asset[local-1]',
+    );
+
+    expect(result.isSuccess, true);
+    expect(assetDataHeader, isNotNull);
+    expect(assetDataHeader, isNot(contains('live-photo-video-id')));
+
+    await tempDir.delete(recursive: true);
+  });
 }
