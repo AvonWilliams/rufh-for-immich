@@ -90,13 +90,41 @@ void main() {
     test('escapes backslash and double-quote inside a string member', () {
       const data = RufhAssetData(
         deviceAssetId: 'a',
-        deviceId: 'd',
-        filename: 'say "hi" \\ now',
+        deviceId: 'say "hi" \\ now',
+        filename: 'f',
         fileCreatedAt: '2024-01-01T00:00:00Z',
         fileModifiedAt: '2024-01-01T00:00:00Z',
       );
 
-      expect(data.toStructuredDictionary(), contains(r'filename="say \"hi\" \\ now"'));
+      expect(data.toStructuredDictionary(), contains(r'device-id="say \"hi\" \\ now"'));
+    });
+
+    test('percent-encodes a non-ASCII filename so the dictionary stays ASCII', () {
+      const data = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'photo_été.jpg',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+      );
+
+      final dict = data.toStructuredDictionary();
+      expect(dict, contains('filename="photo_%C3%A9t%C3%A9.jpg"'));
+      // Every byte of the emitted dictionary must be ASCII: an sf-string member
+      // rejects non-ASCII, so a raw "é" would make the server answer 400.
+      expect(dict.codeUnits.every((unit) => unit < 0x80), isTrue);
+    });
+
+    test('percent-encodes a literal percent so it round-trips unambiguously', () {
+      const data = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: '100%.jpg',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+      );
+
+      expect(data.toStructuredDictionary(), contains('filename="100%25.jpg"'));
     });
   });
 }

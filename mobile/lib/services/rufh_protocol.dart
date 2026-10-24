@@ -60,7 +60,7 @@ class RufhAssetData {
     final members = <String>[
       _sfString('device-asset-id', deviceAssetId),
       _sfString('device-id', deviceId),
-      _sfString('filename', filename),
+      _sfString('filename', Uri.encodeComponent(filename)),
       _sfString('file-created-at', fileCreatedAt),
       _sfString('file-modified-at', fileModifiedAt),
       if (isFavorite != null) 'is-favorite=${isFavorite! ? "?1" : "?0"}',
