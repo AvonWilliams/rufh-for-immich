@@ -70,7 +70,9 @@ export class AssetUploadService extends BaseService {
   async startUpload(auth: AuthDto, req: Readable, res: Response, dto: StartUploadDto): Promise<void> {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
-    this.logger.verboseFn(() => `Starting upload: ${JSON.stringify(dto)}`);
+    // RUFH-LOG: info-level lifecycle log (was verbose) so an upload is followable
+    // app -> server by grepping the device-asset-id from the asset-data below.
+    this.logger.log(`Starting upload userId=${auth.user.id} ${JSON.stringify(dto)}`);
     const { uploadComplete, assetData, uploadLength, contentLength, version } = dto;
     const isComplete = uploadComplete !== false;
     const isResumable = version && uploadComplete !== undefined;
@@ -188,7 +190,7 @@ export class AssetUploadService extends BaseService {
   async resumeUpload(auth: AuthDto, req: Readable, res: Response, id: string, dto: ResumeUploadDto): Promise<void> {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
-    this.logger.verboseFn(() => `Resuming upload for ${id}: ${JSON.stringify(dto)}`);
+    this.logger.log(`Resuming upload userId=${auth.user.id} ${JSON.stringify(dto)}`, id);
     const { backup } = await this.getConfig({ withCache: true });
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
     this.setCompleteHeader(res, version, false);
@@ -527,7 +529,7 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
   // checksum exists; the upload is removed then and the caller answers "already completed".
   async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink, size }: CompletionData): Promise<boolean> {
-    this.logger.log('Completing upload for asset', id);
+    this.logger.log(`Completing upload for asset userId=${ownerId} size=${size}`, id);
     const type = mimeTypes.assetType(path);
     let isDuplicate = false;
     const asset = await withRetry(async () => {
@@ -579,7 +581,7 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. The quota
   // reserved at the start is released by `remove`.
   async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
-    this.logger.log('Cancelling upload for asset', assetId);
+    this.logger.log(`Cancelling upload for asset userId=${ownerId}`, assetId);
     // RUFH-BUILD [S10]: release the declared bytes from the partial-bytes gauge before the row is removed (issue #67).
     // The row still exists here — every caller holds the upload lock — so its size is read once and subtracted.
     const upload = await this.assetUploadRepository.get(assetId, ownerId);
