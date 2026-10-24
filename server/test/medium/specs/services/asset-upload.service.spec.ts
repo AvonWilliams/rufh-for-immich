@@ -27,6 +27,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -58,7 +59,15 @@ const setup = (database = defaultDatabase) => {
       SystemMetadataRepository,
       UserRepository,
     ],
-    mock: [CryptoRepository, EventRepository, JobRepository, LoggingRepository, StorageRepository, WebsocketRepository],
+    mock: [
+      CryptoRepository,
+      EventRepository,
+      JobRepository,
+      LoggingRepository,
+      StorageRepository,
+      TelemetryRepository,
+      WebsocketRepository,
+    ],
   });
   const { sut: legacy, ctx: legacyCtx } = newMediumService(AssetMediaService, {
     database,
@@ -185,7 +194,7 @@ afterAll(() => {
 // RUFH-FIX [step 17]: an unfinished resumable upload is a row in `asset_upload`, not an asset. These tests prove
 // against a real Postgres that the legacy upload path does not see it, and what happens when both paths meet.
 describe(AssetUploadService.name, () => {
-  it('should start an upload without creating an asset or charging the quota', async () => {
+  it('should start an upload without creating an asset, reserving the quota', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
     const auth = factory.auth({ user: { id: user.id } });
@@ -195,7 +204,7 @@ describe(AssetUploadService.name, () => {
 
     await expect(getUploads(test, user.id)).resolves.toEqual([{ id, path: expect.stringContaining(`${id}.jpg`) }]);
     await expect(getAssets(test, user.id)).resolves.toEqual([]);
-    await expect(getQuota(test, user.id)).resolves.toBe(0);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
   it('should not report an unfinished upload as a duplicate to the legacy upload checks', async () => {
@@ -445,7 +454,7 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(0);
   });
 
-  it('should check the quota at the start and charge it at completion', async () => {
+  it('should reserve the quota at the start and keep it at completion', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser({ quotaSizeInBytes: 1000 });
     const auth = factory.auth({ user: { id: user.id, quotaSizeInBytes: 1000, quotaUsageInBytes: 0 } });
@@ -454,12 +463,14 @@ describe(AssetUploadService.name, () => {
     // larger than the quota: refused before anything is stored
     await expect(startUpload(test, auth, randomBytes(20), 1001)).rejects.toBeInstanceOf(BadRequestException);
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
-
-    // an unfinished upload reserves nothing, so a second start that fits on its own is accepted as well
-    const id = await startUpload(test, auth, checksum);
-    await startUpload(test, auth, randomBytes(20));
     await expect(getQuota(test, user.id)).resolves.toBe(0);
 
+    // a start reserves its declared size, so a second start that would exceed the quota is refused
+    const id = await startUpload(test, auth, checksum);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+    await expect(startUpload(test, auth, randomBytes(20))).rejects.toBeInstanceOf(BadRequestException);
+
+    // completion keeps the reservation (it is the charge), it is not charged a second time
     await finishUpload(test, auth, id, checksum);
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });

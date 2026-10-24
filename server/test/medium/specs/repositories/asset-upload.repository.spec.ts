@@ -66,12 +66,12 @@ beforeAll(async () => {
 // These tests prove against a real Postgres that nothing shows up in `asset` (or in the quota) before that moment.
 describe(AssetUploadRepository.name, () => {
   describe('create', () => {
-    it('should store the upload without creating an asset or charging quota', async () => {
+    it('should store the upload without creating an asset and reserve the quota', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
 
-      await sut.create(upload);
+      await expect(sut.create(upload)).resolves.toBe('created');
 
       await expect(sut.get(upload.id, user.id)).resolves.toEqual({
         path: upload.path,
@@ -82,7 +82,7 @@ describe(AssetUploadRepository.name, () => {
       });
       await expect(sut.getByChecksum(user.id, upload.checksum)).resolves.toEqual({ id: upload.id, path: upload.path });
       await expect(countAssets(ctx, user.id)).resolves.toBe(0);
-      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
 
       const assetRepository = ctx.get(AssetRepository);
       await expect(assetRepository.getUploadAssetIdByChecksum(user.id, upload.checksum)).resolves.toBeUndefined();
@@ -111,12 +111,34 @@ describe(AssetUploadRepository.name, () => {
         constraint_name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT,
       });
       // the same file from another user is a different upload
-      await expect(sut.create({ ...newUpload(other.id), checksum: upload.checksum })).resolves.toBeUndefined();
+      await expect(sut.create({ ...newUpload(other.id), checksum: upload.checksum })).resolves.toBe('created');
+    });
+
+    it('should refuse to create the upload and reserve nothing when over quota', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser({ quotaSizeInBytes: 1000 });
+      const upload = newUpload(user.id); // size 1234 > 1000
+
+      await expect(sut.create(upload)).resolves.toBe('quota-exceeded');
+
+      await expect(sut.get(upload.id, user.id)).resolves.toBeUndefined();
+      await expect(countAssets(ctx, user.id)).resolves.toBe(0);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+    });
+
+    it('should reserve the size against the quota even when the quota is unlimited', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser(); // quotaSizeInBytes null = unlimited
+      const upload = newUpload(user.id);
+
+      await expect(sut.create(upload)).resolves.toBe('created');
+
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
     });
   });
 
   describe('complete', () => {
-    it('should turn the upload into an asset and charge the quota', async () => {
+    it('should turn the upload into an asset and keep the reserved quota', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = { ...newUpload(user.id), isFavorite: true, iCloudId: 'icloud-1' };
@@ -203,7 +225,8 @@ describe(AssetUploadRepository.name, () => {
 
       await expect(sut.get(upload.id, user.id)).resolves.toBeDefined();
       await expect(countAssets(ctx, user.id)).resolves.toBe(1);
-      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+      // the upload is kept, so its reservation is still held (the service releases it via remove when it cancels)
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
     });
 
     it('should add the asset to the album of a shared link', async () => {
@@ -287,9 +310,9 @@ describe(AssetUploadRepository.name, () => {
 
     // RUFH-FIX [#55]: the generated `.sql` snapshot for `complete` only shows the `delete` because the SQL generator
     // runs with a dummy id that matches no row, so the transaction short-circuits after the delete. This test pins
-    // the real SQL of the full transaction, so the asset INSERT, the exif INSERT and the quota UPDATE cannot be lost
-    // without a failure here.
-    it('should run the full completion transaction: delete the upload, insert the asset, insert exif and charge quota', async () => {
+    // the real SQL of the full transaction, so the asset INSERT and the exif INSERT cannot be lost without a failure
+    // here. (The quota is reserved at create, not charged here, so there is no quota UPDATE to pin.)
+    it('should run the full completion transaction: delete the upload, insert the asset and insert exif', async () => {
       const queries: string[] = [];
       const capturing = await getKyselyDB(undefined, (event) => {
         if (event.level === 'query') {
@@ -309,7 +332,6 @@ describe(AssetUploadRepository.name, () => {
           expect.stringMatching(/^delete from "asset_upload"/),
           expect.stringMatching(/^insert into "asset" /),
           expect.stringMatching(/^insert into "asset_exif"/),
-          expect.stringMatching(/^update "user"/),
         ]),
       );
       // the transaction opened and committed rather than returning after the no-op delete
@@ -347,11 +369,12 @@ describe(AssetUploadRepository.name, () => {
   });
 
   describe('remove', () => {
-    it('should delete the upload and leave the quota and the assets alone', async () => {
+    it('should delete the upload and release the reserved quota, leaving the assets alone', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
       await sut.create(upload);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
 
       await sut.remove(upload.id, user.id);
 
@@ -364,6 +387,17 @@ describe(AssetUploadRepository.name, () => {
         .where('assetId', '=', upload.id)
         .execute();
       expect(audits).toEqual([]);
+    });
+
+    it('should not change the quota when removing a nonexistent upload', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await sut.remove(randomUUID(), user.id);
+
+      await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
     });
   });
 

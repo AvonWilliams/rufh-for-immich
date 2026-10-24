@@ -463,10 +463,6 @@ export class AssetUploadService extends BaseService {
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
-    // RUFH-FIX [step 17]: check only; nothing is charged until the upload completes (see
-    // AssetUploadRepository.complete for the alternative).
-    this.validateQuota(auth, uploadLength);
-
     // RUFH-FIX [step 17]: the two tables are not linked by a constraint, so ask first whether the file is already an
     // asset. `path` is not used in that case. An asset that appears later is caught when the upload completes.
     const existingAssetId = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
@@ -486,7 +482,7 @@ export class AssetUploadService extends BaseService {
     // lookup, a TOCTOU), retry the create instead of answering a spurious 500.
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        await this.assetUploadRepository.create({
+        const result = await this.assetUploadRepository.create({
           id: assetId,
           ownerId: auth.user.id,
           checksum,
@@ -499,10 +495,18 @@ export class AssetUploadService extends BaseService {
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
         });
+        // RUFH-BUILD [quota-reserve-at-start]: create reserves the declared size atomically against the quota (issue
+        // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.
+        if (result === 'quota-exceeded') {
+          throw new BadRequestException('Quota has been exceeded!');
+        }
         // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
         this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
+        if (error instanceof BadRequestException) {
+          throw error;
+        }
         if (!isAssetUploadChecksumConstraint(error)) {
           this.logger.error(`Error creating upload record: ${error.message}`);
           throw new InternalServerErrorException('Error creating asset');
@@ -572,8 +576,8 @@ export class AssetUploadService extends BaseService {
     return true;
   }
 
-  // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. Nothing was
-  // charged at the start, so the quota is not touched.
+  // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. The quota
+  // reserved at the start is released by `remove`.
   async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
     this.logger.log('Cancelling upload for asset', assetId);
     // RUFH-BUILD [S10]: release the declared bytes from the partial-bytes gauge before the row is removed (issue #67).
@@ -720,17 +724,6 @@ export class AssetUploadService extends BaseService {
     this.logger.warn(`Removing upload asset ${assetId} due to checksum mismatch`);
     res.status(460).send('File on server does not match provided checksum');
     return this.onCancel(assetId, path, ownerId);
-  }
-
-  private validateQuota(auth: AuthDto, size: number): void {
-    const { quotaSizeInBytes: quotaLimit, quotaUsageInBytes: currentUsage } = auth.user;
-    if (quotaLimit === null) {
-      return;
-    }
-
-    if (quotaLimit < currentUsage + size) {
-      throw new BadRequestException('Quota has been exceeded!');
-    }
   }
 
   private async getCurrentOffset(path: string): Promise<number> {

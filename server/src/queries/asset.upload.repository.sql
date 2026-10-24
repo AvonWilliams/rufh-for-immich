@@ -47,10 +47,14 @@ returning
 commit
 
 -- AssetUploadRepository.remove
+begin
 delete from "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
+returning
+  "size"
+commit
 
 -- AssetUploadRepository.touch
 update "asset_upload"

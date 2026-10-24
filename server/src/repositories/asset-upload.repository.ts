@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { type Insertable, type Kysely, sql } from 'kysely';
+import { type Insertable, type Kysely, type SqlBool, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
@@ -8,13 +8,31 @@ import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
 
 // RUFH-FIX [step 15]: reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
 // has arrived. `complete` is the only place that turns an upload into an asset: it does so in one transaction, so
-// the asset, its size, its links and the quota charge appear together or not at all.
+// the asset, its size and its links appear together or not at all.
 @Injectable()
 export class AssetUploadRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
-  async create(upload: Insertable<AssetUploadTable> & { id: string }): Promise<void> {
-    await this.db.insertInto('asset_upload').values(upload).execute();
+  // RUFH-BUILD [quota-reserve-at-start]: reserve the full declared size against the quota atomically with the insert
+  // (issue #25 closes the old check-at-start/charge-at-completion TOCTOU). The conditional UPDATE increments the
+  // usage only when there is room, using the database's own `quotaSizeInBytes` column (authoritative, not a stale
+  // token claim). `quotaSizeInBytes IS NULL` means unlimited and still increments the usage for tracking, as the old
+  // charge did. A failing UPDATE (0 rows) means over quota: no row is written and nothing is charged. An abandoned
+  // upload then holds its reservation until `remove` releases it or `complete` turns it into the charge (issue #37).
+  async create(upload: Insertable<AssetUploadTable> & { id: string }): Promise<'created' | 'quota-exceeded'> {
+    return this.db.transaction().execute(async (tx) => {
+      const charged = await tx
+        .updateTable('user')
+        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
+        .where('id', '=', upload.ownerId)
+        .where(sql<SqlBool>`("quotaSizeInBytes" IS NULL OR "quotaUsageInBytes" + ${upload.size} <= "quotaSizeInBytes")`)
+        .executeTakeFirst();
+      if (Number(charged.numUpdatedRows) === 0) {
+        return 'quota-exceeded';
+      }
+      await tx.insertInto('asset_upload').values(upload).execute();
+      return 'created';
+    });
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
@@ -128,15 +146,8 @@ export class AssetUploadRepository {
           .execute();
       }
 
-      // RUFH-FIX [step 17]: the quota is charged here, when the upload completes, as the legacy upload does (check
-      // before, charge after). Alternative (build-plan document and the original PR): charge the full declared size
-      // when the upload starts and refund it on cancel; an abandoned upload then holds the quota for up to
-      // maxAgeHours and can make a standard client's upload fail (issue #37).
-      await tx
-        .updateTable('user')
-        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
-        .where('id', '=', upload.ownerId)
-        .execute();
+      // RUFH-BUILD [quota-reserve-at-start]: the quota was already reserved when the upload started (see create), so
+      // nothing is charged here — charging again would double-count. The reservation made at start is the charge.
 
       return asset;
     });
@@ -144,7 +155,24 @@ export class AssetUploadRepository {
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async remove(id: string, ownerId: string): Promise<void> {
-    await this.db.deleteFrom('asset_upload').where('id', '=', id).where('ownerId', '=', ownerId).execute();
+    await this.db.transaction().execute(async (tx) => {
+      // RUFH-BUILD [quota-reserve-at-start]: release the reservation made at create, atomically with the delete. A
+      // no-op delete (no such row) must not touch the quota.
+      const deleted = await tx
+        .deleteFrom('asset_upload')
+        .where('id', '=', id)
+        .where('ownerId', '=', ownerId)
+        .returning('size')
+        .executeTakeFirst();
+      if (!deleted) {
+        return;
+      }
+      await tx
+        .updateTable('user')
+        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" - ${deleted.size}` })
+        .where('id', '=', ownerId)
+        .execute();
+    });
   }
 
   // RUFH-FIX [step 21]: records that data arrived for the upload; `updatedAt` is its time of last activity

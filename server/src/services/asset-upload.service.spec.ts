@@ -49,7 +49,8 @@ describe(AssetUploadService.name, () => {
   beforeEach(() => {
     ({ sut, mocks } = newTestService(AssetUploadService));
     mocks.assetUpload.complete.mockResolvedValue({ id: factory.uuid() } as any);
-    mocks.assetUpload.create.mockResolvedValue();
+    // RUFH-BUILD [quota-reserve-at-start]: create reserves the quota and returns 'created' | 'quota-exceeded'.
+    mocks.assetUpload.create.mockResolvedValue('created');
     mocks.assetUpload.remove.mockResolvedValue();
     mocks.assetUpload.touch.mockResolvedValue();
     // RUFH-BUILD [S10]: onCancel reads the row to release its declared bytes (issue #67), so `get` is a default here.
@@ -578,7 +579,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
-      // nothing was charged at the start, so there is nothing to give back
+      // the reservation made at start is released by remove, not by user.updateUsage
       expect(mocks.user.updateUsage).not.toHaveBeenCalled();
     });
 
@@ -642,11 +643,12 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
-    it('should not change the quota on cancel', async () => {
+    it('should release the quota reservation through remove, not updateUsage, on cancel', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
 
       await sut.cancelUpload(authStub.user1, id, createRes());
 
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.user.updateUsage).not.toHaveBeenCalled();
     });
 
@@ -1301,49 +1303,27 @@ describe(AssetUploadService.name, () => {
       await expect(sut.onStart(authStub.user1, unsupportedDto)).rejects.toThrow('unsupported file type');
     });
 
-    it('should validate quota before creating the upload', async () => {
-      const authWithQuota = {
-        ...authStub.user1,
-        user: {
-          ...authStub.user1.user,
-          quotaSizeInBytes: 2000,
-          quotaUsageInBytes: 1500,
-        },
-      };
+    it('should reject with a BadRequest when the quota is exceeded at creation', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
 
-      await expect(sut.onStart(authWithQuota, mockDto)).rejects.toThrow(BadRequestException);
-      await expect(sut.onStart(authWithQuota, mockDto)).rejects.toThrow('Quota has been exceeded');
-      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      await expect(sut.onStart(authStub.user1, mockDto)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow('Quota has been exceeded');
+      expect(mocks.assetUpload.create).toHaveBeenCalled();
     });
 
     it('should allow upload when quota is null (unlimited)', async () => {
-      const authWithUnlimitedQuota = {
-        ...authStub.user1,
-        user: {
-          ...authStub.user1.user,
-          quotaSizeInBytes: null,
-          quotaUsageInBytes: 1000,
-        },
-      };
-
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockResolvedValue('created');
 
-      await expect(sut.onStart(authWithUnlimitedQuota, mockDto)).resolves.toBeDefined();
+      await expect(sut.onStart(authStub.user1, mockDto)).resolves.toBeDefined();
     });
 
     it('should allow upload when within quota', async () => {
-      const authWithQuota = {
-        ...authStub.user1,
-        user: {
-          ...authStub.user1.user,
-          quotaSizeInBytes: 5000,
-          quotaUsageInBytes: 1000,
-        },
-      };
-
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      mocks.assetUpload.create.mockResolvedValue('created');
 
-      const result = await sut.onStart(authWithQuota, mockDto);
+      const result = await sut.onStart(authStub.user1, mockDto);
 
       expect(result.isDuplicate).toBe(false);
     });
@@ -1378,7 +1358,7 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.randomUUID.mockReturnValue(assetId);
       mocks.assetUpload.create
         .mockRejectedValueOnce(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT))
-        .mockResolvedValue(void 0);
+        .mockResolvedValue('created');
       mocks.assetUpload.getByChecksum.mockResolvedValue(void 0);
 
       const result = await sut.onStart(authStub.user1, mockDto);
