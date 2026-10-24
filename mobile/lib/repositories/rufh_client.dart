@@ -50,7 +50,11 @@ class RufhResult {
 /// [UploadRepository]; uses the shared native client so auth cookies and custom
 /// headers attach automatically.
 class RufhClient {
-  RufhClient({this._httpClient, this.appendTimeout = const Duration(seconds: 75)});
+  RufhClient({
+    this._httpClient,
+    this.appendTimeout = const Duration(seconds: 75),
+    this.headTimeout = const Duration(seconds: 60),
+  });
 
   final http.Client? _httpClient;
 
@@ -58,6 +62,12 @@ class RufhClient {
   /// worker HEAD-resyncs and resumes, before the server's own 85 s ceiling
   /// gives up on the upload. Injectable so tests run without the real delay.
   final Duration appendTimeout;
+
+  /// Ceiling on a single HEAD status query (A6). Long, because a HEAD can
+  /// legitimately block for the whole finalisation (20 s+ on a large re-hash).
+  /// A timeout maps to `failure`, which the worker retries ("retry, never
+  /// failed").
+  final Duration headTimeout;
   final Logger _logger = Logger('RufhClient');
 
   http.Client get _client => _httpClient ?? NetworkRepository.client;
@@ -209,7 +219,7 @@ class RufhClient {
       ..headers[hInteropVersion] = '$rufhInteropVersion';
 
     try {
-      final response = await _client.send(request);
+      final response = await _client.send(request).timeout(headTimeout);
       await response.stream.drain();
       final status = response.statusCode;
       final headers = response.headers;
@@ -234,6 +244,8 @@ class RufhClient {
       }
     } on http.RequestAbortedException {
       rethrow;
+    } on TimeoutException {
+      return RufhResult(RufhStatus.failure, detail: 'HEAD timed out after ${headTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }

@@ -179,6 +179,21 @@ void main() {
         RufhStatus.alreadyCompleted,
       );
     });
+
+    test('a stalled HEAD aborts at headTimeout as failure (A6)', () async {
+      // Never answers, so `send` stays pending until headTimeout fires. Maps to
+      // `failure`, which the worker retries rather than failing the upload.
+      final client = MockClient((request) async {
+        await Completer<void>().future;
+        return http.Response('', 204);
+      });
+      final sut = RufhClient(httpClient: client, headTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.detail, contains('timed out'));
+    });
   });
 
   group('cancel', () {
