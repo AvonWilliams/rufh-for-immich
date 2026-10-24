@@ -19540,7 +19540,8 @@
           "upload": {
             "$ref": "#/components/schemas/AdminConfigUploadBackupDto",
             "default": {
-              "maxAgeHours": 72
+              "maxAgeHours": 72,
+              "maxAppendSize": 104857600
             }
           }
         },
@@ -20777,10 +20778,17 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "maxAppendSize": {
+            "description": "Max append size in bytes",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "required": [
-          "maxAgeHours"
+          "maxAgeHours",
+          "maxAppendSize"
         ],
         "type": "object"
       },

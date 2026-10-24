@@ -731,6 +731,19 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  describe('getUploadOptions', () => {
+    it('should advertise the max append size in Upload-Limit', async () => {
+      const res = createRes();
+
+      await sut.getUploadOptions(res);
+
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Upload-Limit',
+        'min-size=1, max-age=259200, max-append-size=104857600',
+      );
+    });
+  });
+
   // RUFH-FIX [step 22]: only a caller who has the upload may abort the request that is writing to it
   describe('abort of a running request', () => {
     const id = factory.uuid();

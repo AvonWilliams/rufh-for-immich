@@ -65,6 +65,8 @@ export type AdminConfigDatabaseBackupDto = {
 export type AdminConfigUploadBackupDto = {
     /** Max age in hours */
     maxAgeHours: number;
+    /** Max append size in bytes */
+    maxAppendSize: number;
 };
 export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */

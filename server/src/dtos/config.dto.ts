@@ -177,10 +177,13 @@ const AdminConfigSchemaWithVisibility = z
         upload: z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
+            // RUFH-BUILD [S1]: the largest single PATCH the server accepts, advertised as max-append-size. 100 MiB keeps
+            // us under Cloudflare's 100 MiB cap; our own client still chooses 20 MiB pieces via min(20 MiB, max-append-size).
+            maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
           })
           .meta({ id: 'AdminConfigUploadBackupDto' })
           .optional()
-          .default({ maxAgeHours: 72 }),
+          .default({ maxAgeHours: 72, maxAppendSize: 104_857_600 }),
       })
       .meta({ id: 'AdminConfigBackupsDto' }),
     ffmpeg: AdminConfigFFmpegSchema,
@@ -605,6 +608,7 @@ export const defaults = Object.freeze<SystemConfig>({
     },
     upload: {
       maxAgeHours: 72,
+      maxAppendSize: 104_857_600,
     },
   },
   ffmpeg: {

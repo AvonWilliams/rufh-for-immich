@@ -677,6 +677,7 @@ export class AssetUploadService extends BaseService {
   }
 
   private getUploadLimits({ upload }: SystemConfig['backup']) {
-    return `min-size=1, max-age=${upload.maxAgeHours * 3600}`;
+    // RUFH-BUILD [S1]: max-append-size tells a resumable client the largest PATCH the server accepts (issue #64).
+    return `min-size=1, max-age=${upload.maxAgeHours * 3600}, max-append-size=${upload.maxAppendSize}`;
   }
 }
