@@ -905,6 +905,7 @@ export enum JobName {
   AssetGenerateThumbnails = 'AssetGenerateThumbnails',
   PartialAssetCleanup = 'PartialAssetCleanup',
   PartialAssetCleanupQueueAll = 'PartialAssetCleanupQueueAll',
+  PartialAssetFinalise = 'PartialAssetFinalise',
 
   AuditTableCleanup = 'AuditTableCleanup',
 

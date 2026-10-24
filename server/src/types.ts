@@ -418,6 +418,7 @@ export type JobItem =
   // RUFH-FIX [#54]: the cleanup job now carries the owner, so the stale-upload query is scoped to the owner
   | { name: JobName.PartialAssetCleanup; data: IEntityJob & { ownerId: string } }
   | { name: JobName.PartialAssetCleanupQueueAll; data?: IBaseJob }
+  | { name: JobName.PartialAssetFinalise; data: IEntityJob & { ownerId: string } }
 
   // Library Management
   | { name: JobName.LibrarySyncFiles; data: ILibraryFileJob }

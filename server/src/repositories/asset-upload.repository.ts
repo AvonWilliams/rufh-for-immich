@@ -170,4 +170,11 @@ export class AssetUploadRepository {
       .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
       .stream();
   }
+
+  // RUFH-BUILD [S7]: iterate every unfinished upload at startup. The round-down (issue #66) uses it to recover a
+  // torn tail from a crash mid-PATCH and to queue the finalise job for a file that is already whole.
+  @GenerateSql({ params: [], stream: true })
+  streamAll() {
+    return this.db.selectFrom('asset_upload').select(['id', 'ownerId']).stream();
+  }
 }

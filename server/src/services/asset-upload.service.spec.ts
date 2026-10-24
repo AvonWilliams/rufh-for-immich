@@ -1818,4 +1818,100 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
     });
   });
+
+  // RUFH-BUILD [S7]: finaliseUpload finishes a whole file left over by a crash during the final re-hash. Unlike
+  // removeStaleUpload it has no staleness filter and never deletes a file that is not whole (the startup round-down
+  // already handled the torn tail); a not-whole file is skipped, left for the client to finish.
+  describe('finaliseUpload', () => {
+    const assetId = factory.uuid();
+
+    it('should skip if upload not found', async () => {
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.stat).not.toHaveBeenCalled();
+    });
+
+    it('should complete upload if the file is whole', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+      );
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+    });
+
+    it('should skip, not cancel, when the file size does not match', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should skip, not cancel, when the checksum does not match', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('different'));
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should cancel upload if the file does not exist', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      const error = new Error('File not found') as NodeJS.ErrnoException;
+      error.code = 'ENOENT';
+      mocks.storage.stat.mockRejectedValue(error);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
+    });
+
+    it('should skip when stat fails with a transient error', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      const error = new Error('Permission denied') as NodeJS.ErrnoException;
+      error.code = 'EACCES';
+      mocks.storage.stat.mockRejectedValue(error);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+
+    it('should skip when hashing fails with a transient error', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      const error = new Error('Input/output error') as NodeJS.ErrnoException;
+      error.code = 'EIO';
+      mocks.crypto.hashFile.mockRejectedValue(error);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Skipped);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+  });
 });

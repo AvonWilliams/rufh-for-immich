@@ -105,6 +105,11 @@ export class StorageRepository {
     return fs.utimes(filepath, atime, mtime);
   }
 
+  // RUFH-BUILD [S7]: shorten a partial upload file to a piece boundary after a crash (issue #66).
+  truncate(filepath: string, size: number) {
+    return fs.truncate(filepath, size);
+  }
+
   createZipStream(): ImmichZipStream {
     const archive = new ZipArchive({ store: true });
 

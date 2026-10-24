@@ -402,6 +402,38 @@ export class AssetUploadService extends BaseService {
     });
   }
 
+  // RUFH-BUILD [S7]: finishes a whole file left over by a crash during the final re-hash (issue #66). The startup
+  // round-down (AssetUploadBootstrapService) queues this only for a file whose size already equals its stored
+  // Upload-Length. It reuses the whole-file check and completion path of removeStaleUpload above, but without the
+  // staleness filter: the file is known whole and must complete now, not after maxAgeHours.
+  @OnJob({ name: JobName.PartialAssetFinalise, queue: QueueName.BackgroundTask })
+  finaliseUpload({ id, ownerId }: JobOf<JobName.PartialAssetFinalise>): Promise<JobStatus> {
+    return this.databaseRepository.withUuidLock(id, async () => {
+      const upload = await this.assetUploadRepository.get(id, ownerId);
+      if (!upload) {
+        return JobStatus.Skipped;
+      }
+      const { checksum, fileModifiedAt, path, size } = upload;
+      let isWhole: boolean;
+      try {
+        const stat = await this.storageRepository.stat(path);
+        isWhole = size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path));
+      } catch (error: any) {
+        if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          await this.onCancel(id, path, ownerId);
+          return JobStatus.Success;
+        }
+        this.logger.debugFn(() => `Failed to finalise upload file ${path}: ${error.message}`);
+        return JobStatus.Skipped;
+      }
+      if (!isWhole) {
+        return JobStatus.Skipped;
+      }
+      await this.onComplete({ id, path, fileModifiedAt, ownerId });
+      return JobStatus.Success;
+    });
+  }
+
   async onStart(
     auth: AuthDto,
     { assetData, checksum, uploadLength }: StartUploadDto,

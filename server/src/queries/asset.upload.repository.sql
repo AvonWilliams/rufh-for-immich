@@ -68,3 +68,10 @@ from
   "asset_upload"
 where
   "updatedAt" < now() - make_interval(hours => $1)
+
+-- AssetUploadRepository.streamAll
+select
+  "id",
+  "ownerId"
+from
+  "asset_upload"
