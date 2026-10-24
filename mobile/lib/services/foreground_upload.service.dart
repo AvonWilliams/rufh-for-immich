@@ -486,11 +486,29 @@ class ForegroundUploadService {
       final fileCreatedAt = stats.changed;
       final fileModifiedAt = stats.modified;
       final filename = p.basename(file.path);
+      final deviceId = Store.get(StoreKey.deviceId);
+
+      if (_isRufh()) {
+        return await _rufhWorker.run(
+          file: file,
+          originalFileName: filename,
+          deviceAssetId: deviceAssetId,
+          deviceId: deviceId,
+          fileCreatedAt: fileCreatedAt,
+          fileModifiedAt: fileModifiedAt,
+          isFavorite: false,
+          livePhotoVideoId: null,
+          iCloudId: null,
+          abortTrigger: cancelToken?.future,
+          onProgress: onProgress,
+          logContext: 'shareIntent[$deviceAssetId]',
+        );
+      }
 
       final fields = {
         // deviceAssetId/deviceId required by server v2.7.5 and below (drop in v4.0 per #27818).
         'deviceAssetId': deviceAssetId,
-        'deviceId': Store.get(StoreKey.deviceId),
+        'deviceId': deviceId,
         'fileCreatedAt': fileCreatedAt.toUtc().toIso8601String(),
         'fileModifiedAt': fileModifiedAt.toUtc().toIso8601String(),
         'isFavorite': 'false',
