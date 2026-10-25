@@ -849,6 +849,72 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('re-HEADs instead of re-creating when a fresh create reports the whole file', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // The server holds an unfinished upload of this checksum whose file is
+    // already whole, and the app has no row for it (issue #17). Safety net:
+    // without the fix the worker re-POSTs forever; from the 10th POST the
+    // server answers "already completed", which ends the run.
+    var posts = 0;
+    var heads = 0;
+    var patches = 0;
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'POST':
+          posts++;
+          if (posts >= 10) {
+            return http.Response(
+              jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+              400,
+              headers: {'content-type': 'application/problem+json'},
+            );
+          }
+          return http.Response('', 409, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '100'});
+        case 'HEAD':
+          heads++;
+          return http.Response('', 204, headers: {'upload-offset': '100', 'upload-complete': '?0'});
+        case 'PATCH':
+          patches++;
+          return http.Response('', 500);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(posts, 1);
+    expect(heads, 1);
+    expect(patches, 0);
+    expect(result.isSuccess, false);
+    // The reservation survives so a later run can learn the outcome via HEAD.
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('discards the row and restarts when the file changed', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

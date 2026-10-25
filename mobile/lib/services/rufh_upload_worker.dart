@@ -119,6 +119,10 @@ class RufhUploadWorker {
               uploadId = created.uploadId!;
               offset = created.offset ?? 0;
               await _upsert(key, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
+              // The reservation is stored now; without this the check after
+              // the append loop never runs for a fresh create, and a create
+              // that reports the whole file re-POSTs forever (issue #17).
+              row = await _uploads.getByLocalAssetId(key);
               _logger.info(
                 'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize status=${created.status.name}',
               );
