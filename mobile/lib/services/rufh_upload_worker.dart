@@ -35,6 +35,12 @@ class RufhUploadWorker {
   /// the state machine against an upload that keeps disappearing.
   static const int _maxRestarts = 3;
 
+  /// PATCH failures whose re-sync HEAD shows no progress past the furthest
+  /// offset reached before the run gives up, so a server or proxy that keeps
+  /// rejecting the PATCH while answering HEAD cannot wedge a worker slot
+  /// (issue #15).
+  static const int _maxStalledAppends = 5;
+
   Future<UploadResult> run({
     required File file,
     required String originalFileName,
@@ -164,6 +170,8 @@ class RufhUploadWorker {
         onProgress?.call(offset, fileSize);
 
         // Append loop.
+        var stalledAppends = 0;
+        var furthest = offset;
         appendLoop:
         while (offset < fileSize) {
           final end = offset + piece - 1 < fileSize ? offset + piece - 1 : fileSize - 1;
@@ -185,6 +193,10 @@ class RufhUploadWorker {
           switch (result.status) {
             case RufhStatus.appended:
               offset = end + 1;
+              if (offset > furthest) {
+                furthest = offset;
+                stalledAppends = 0;
+              }
             case RufhStatus.completed:
               await _uploads.deleteByLocalAssetId(key);
               return succeed(uploadId, result.assetId);
@@ -249,8 +261,21 @@ class RufhUploadWorker {
                 return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
-                offset = head.offset ?? offset;
-                break;
+                final resumed = head.offset ?? offset;
+                // Progress only counts past the furthest offset, so an offset
+                // that swings back and forth cannot reset the count forever.
+                if (resumed > furthest) {
+                  furthest = resumed;
+                  stalledAppends = 0;
+                } else {
+                  stalledAppends++;
+                }
+                if (stalledAppends < _maxStalledAppends) {
+                  offset = resumed;
+                  break;
+                }
+                // No progress: keep the reservation and fail this run so a
+                // later run HEAD-resumes instead of re-sending from byte 0.
               }
               return UploadResult.error(
                 statusCode: result.statusCode,

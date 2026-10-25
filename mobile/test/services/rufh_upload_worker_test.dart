@@ -599,6 +599,176 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('gives up after repeated PATCH failures without progress and keeps the reservation', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // Safety net: without a bound the worker loops PATCH/HEAD forever (issue
+    // #15); after 50 PATCHes the HEAD answers 404, which ends the loop, so the
+    // test fails on the PATCH count instead of hanging.
+    var patches = 0;
+    var heads = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        patches++;
+        return http.Response('', 413);
+      }
+      if (request.method == 'HEAD') {
+        heads++;
+        if (patches >= 50) {
+          return http.Response('', 404);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, false);
+    expect(result.statusCode, 413);
+    expect(patches, 5);
+    expect(heads, 5);
+    // The reservation survives so a later run resumes via HEAD.
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('gives up when the HEAD offset swings back and forth without passing its furthest point', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // Safety net as above: HEAD answers 404 after 50 PATCHes.
+    var patches = 0;
+    var heads = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        patches++;
+        return http.Response('', 500);
+      }
+      if (request.method == 'HEAD') {
+        heads++;
+        if (patches >= 50) {
+          return http.Response('', 404);
+        }
+        final offset = heads.isOdd ? '50' : '0';
+        return http.Response('', 204, headers: {'upload-offset': offset, 'upload-complete': '?0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, false);
+    expect(result.statusCode, 500);
+    // One PATCH reaches offset 50; five more fail without passing it.
+    expect(patches, 6);
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('keeps retrying PATCH failures while the HEAD offset advances', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // Each dropped PATCH still delivered 10 more bytes; the eighth completes.
+    var patches = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        patches++;
+        if (patches < 8) {
+          throw http.ClientException('Connection reset');
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '${patches * 10}', 'upload-complete': '?0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(patches, 8);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('discards the row and restarts when the file changed', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
