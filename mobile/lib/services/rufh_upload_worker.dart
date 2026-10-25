@@ -100,7 +100,7 @@ class RufhUploadWorker {
       var row = await _uploads.getByLocalAssetId(key);
       // Stale across a server switch, or the file changed since CREATE: discard
       // the old reservation and start fresh.
-      if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, fileMtime, file))) {
+      if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, file))) {
         await _discard(key, row, abortTrigger);
         row = null;
       }
@@ -374,13 +374,12 @@ class RufhUploadWorker {
     }
   }
 
-  /// True when the file still matches the stored reservation. Size and mtime
-  /// are cheap filters; the SHA-1 is the authority.
-  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, DateTime fileMtime, File file) async {
+  /// True when the file still matches the stored reservation. Size is a cheap
+  /// filter; the SHA-1 is the authority. The mtime is not compared: on iOS the
+  /// file is a temporary export that is deleted after each asset and
+  /// re-exported with a new mtime on the next run (issue #16).
+  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, File file) async {
     if (fileSize != row.uploadLength) {
-      return false;
-    }
-    if (fileMtime != row.sourceModifiedAt) {
       return false;
     }
     final fresh = await _hashFileSha1(file);

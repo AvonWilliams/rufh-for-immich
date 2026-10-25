@@ -271,6 +271,86 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('resumes when the file was re-exported with the same bytes and a new mtime', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    final bytes = List<int>.generate(100, (i) => i);
+    await file.writeAsBytes(bytes);
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    // Seed a stored reservation at offset 40 for the first export.
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    // iOS deletes the photo_manager export after every asset and re-exports it
+    // on the next run: same bytes, new mtime (issue #16).
+    await file.delete();
+    await file.writeAsBytes(bytes);
+    await file.setLastModified(stat.modified.add(const Duration(minutes: 5)));
+
+    var heads = 0;
+    var patches = 0;
+    var creates = 0;
+    var deletes = 0;
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'HEAD':
+          heads++;
+          return http.Response('', 204, headers: {'upload-offset': '40', 'upload-complete': '?0'});
+        case 'PATCH':
+          patches++;
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        case 'POST':
+          creates++;
+          return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+        case 'DELETE':
+          deletes++;
+          return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(deletes, 0);
+    expect(creates, 0);
+    expect(heads, 1);
+    expect(patches, 1); // a single PATCH from offset 40 to 99
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('resumes after a mid-piece network drop (HEAD retries)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
