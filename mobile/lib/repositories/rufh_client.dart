@@ -123,9 +123,12 @@ class RufhClient {
             retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
             statusCode: status,
           );
+        case 404:
         case 405:
+          // A create cannot hit an existing upload, so 404 here means the
+          // server has no upload route (stock server, issue #18), like 405.
           await response.stream.drain();
-          return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
+          return RufhResult(RufhStatus.legacyFallback, statusCode: status);
         default:
           await response.stream.drain();
           return RufhResult(RufhStatus.failure, statusCode: status);

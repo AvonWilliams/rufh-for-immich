@@ -13,11 +13,13 @@ import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/models/upload_capability.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
 
 const _endpoint = 'http://demo.immich.app/api';
 const _sha1 = 'qZk+NkcGgWq6PiVxeFDCbJzQ2J0=';
@@ -1171,6 +1173,51 @@ void main() {
     expect(result.isLegacyFallback, true);
     expect(result.isSuccess, false);
     expect(result.isCancelled, false);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('returns a legacy fallback (not an error) when a stock server 404s the create', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // A cached RUFH capability: the 404 must not switch this server to legacy
+    // for good, because a RUFH server in maintenance mode also 404s (#18).
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('{"message":"Cannot POST /api/upload","statusCode":404}', 404);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isLegacyFallback, true);
+    expect(result.isSuccess, false);
+    expect(result.isCancelled, false);
+    expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.rufh);
 
     await tempDir.delete(recursive: true);
   });

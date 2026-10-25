@@ -132,7 +132,12 @@ class RufhUploadWorker {
               );
               return UploadResult.success(remoteAssetId: created.assetId!);
             case RufhStatus.legacyFallback:
-              await UploadCapabilityService().markLegacy();
+              // A 404 falls back for this item only: a RUFH server in
+              // maintenance mode also 404s, so it must not switch the server
+              // to legacy for good (issue #18).
+              if (created.statusCode != 404) {
+                await UploadCapabilityService().markLegacy();
+              }
               return UploadResult.legacyFallback();
             case RufhStatus.alreadyCompleted:
               // An asset with this checksum already exists on the server.

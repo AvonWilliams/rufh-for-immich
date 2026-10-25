@@ -147,6 +147,15 @@ void main() {
       );
     });
 
+    test('maps a stock server 404 to legacyFallback', () async {
+      // A server without the upload route answers 404 (issue #18).
+      final result = await RufhClient(
+        httpClient: clientReturning(404, body: '{"message":"Cannot POST /api/upload","statusCode":404}'),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(result.status, RufhStatus.legacyFallback);
+      expect(result.statusCode, 404);
+    });
+
     test('drains the non-200 response body so the pooled connection is reused', () async {
       const statuses = {
         409: RufhStatus.incomplete,
