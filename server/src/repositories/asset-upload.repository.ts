@@ -158,6 +158,7 @@ export class AssetUploadRepository {
     await this.db.transaction().execute(async (tx) => {
       // RUFH-BUILD [quota-reserve-at-start]: release the reservation made at create, atomically with the delete. A
       // no-op delete (no such row) must not touch the quota.
+      // RUFH-FIX step 58: never below zero; a sync that raced the create may not hold this reservation (issue #73).
       const deleted = await tx
         .deleteFrom('asset_upload')
         .where('id', '=', id)
@@ -169,7 +170,7 @@ export class AssetUploadRepository {
       }
       await tx
         .updateTable('user')
-        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" - ${deleted.size}` })
+        .set({ quotaUsageInBytes: sql`greatest("quotaUsageInBytes" - ${deleted.size}, 0)` })
         .where('id', '=', ownerId)
         .execute();
     });

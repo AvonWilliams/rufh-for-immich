@@ -11,6 +11,7 @@ import {
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -398,6 +399,48 @@ describe(AssetUploadRepository.name, () => {
       await sut.remove(randomUUID(), user.id);
 
       await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
+    });
+
+    it('should not drive the usage below zero', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      await ctx.database.updateTable('user').set({ quotaUsageInBytes: 0 }).where('id', '=', user.id).execute();
+
+      await sut.remove(upload.id, user.id);
+
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
+    });
+  });
+
+  // RUFH-FIX step 58: the quota sync must count open reservations, or it erases them and a later remove drives the
+  // usage negative (issue #73).
+  describe('quota sync', () => {
+    it('should keep the reservation of an unfinished upload through a quota sync', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser({ quotaSizeInBytes: 2000 });
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+      await ctx.newExif({ assetId: asset.id, fileSizeInByte: 300 });
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      await ctx.get(UserRepository).syncUsage(user.id);
+
+      await expect(getQuota(ctx, user.id)).resolves.toBe(300 + upload.size);
+      await expect(sut.create(newUpload(user.id))).resolves.toBe('quota-exceeded');
+    });
+
+    it('should return to the asset sum when an upload is removed after a quota sync', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      await ctx.get(UserRepository).syncUsage();
+
+      await sut.remove(upload.id, user.id);
+
+      await expect(getQuota(ctx, user.id)).resolves.toBe(0);
     });
   });
 
