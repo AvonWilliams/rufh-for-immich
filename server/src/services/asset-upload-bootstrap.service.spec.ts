@@ -114,6 +114,69 @@ describe(AssetUploadBootstrapService.name, () => {
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
 
+    it('should log and skip a row whose upload lock cannot be taken', async () => {
+      const first = row();
+      const second = row();
+      const secondPath = `/upload/${second.id}/file.jpg`;
+      streamRows(mocks, [first, second]);
+      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.get.mockResolvedValue(record(secondPath, 3 * MIB) as any);
+      mocks.storage.stat.mockResolvedValue({ size: 2 * MIB + 500 } as any);
+
+      await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
+
+      expect(mocks.storage.truncate).toHaveBeenCalledTimes(1);
+      expect(mocks.storage.truncate).toHaveBeenCalledWith(secondPath, 2 * MIB);
+      expect(mocks.logger.error).toHaveBeenCalledWith(`Failed to round down partial upload ${first.id}: lock timeout`);
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
+    });
+
+    it('should log and skip a row whose file cannot be read', async () => {
+      const first = row();
+      const second = row();
+      const firstPath = `/upload/${first.id}/file.jpg`;
+      const secondPath = `/upload/${second.id}/file.jpg`;
+      streamRows(mocks, [first, second]);
+      mocks.assetUpload.get
+        .mockResolvedValueOnce(record(firstPath, 2 * MIB) as any)
+        .mockResolvedValueOnce(record(secondPath, 2 * MIB) as any);
+      const error = new Error('Permission denied') as NodeJS.ErrnoException;
+      error.code = 'EACCES';
+      mocks.storage.stat.mockRejectedValueOnce(error).mockResolvedValueOnce({ size: 2 * MIB } as any);
+
+      await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
+
+      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        `Failed to round down partial upload ${first.id}: Permission denied`,
+      );
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        { name: JobName.PartialAssetFinalise, data: { id: second.id, ownerId: second.ownerId } },
+      ]);
+    });
+
+    it('should log and skip a row whose file cannot be truncated', async () => {
+      const first = row();
+      const second = row();
+      const firstPath = `/upload/${first.id}/file.jpg`;
+      const secondPath = `/upload/${second.id}/file.jpg`;
+      streamRows(mocks, [first, second]);
+      mocks.assetUpload.get
+        .mockResolvedValueOnce(record(firstPath, 3 * MIB) as any)
+        .mockResolvedValueOnce(record(secondPath, 3 * MIB) as any);
+      mocks.storage.stat.mockResolvedValue({ size: 2 * MIB + 500 } as any);
+      mocks.storage.truncate.mockRejectedValueOnce(new Error('Read-only file system'));
+
+      await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
+
+      expect(mocks.storage.truncate).toHaveBeenCalledTimes(2);
+      expect(mocks.storage.truncate).toHaveBeenLastCalledWith(secondPath, 2 * MIB);
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        `Failed to round down partial upload ${first.id}: Read-only file system`,
+      );
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
+    });
+
     it('should seed the partial-bytes gauge from the stored upload lengths', async () => {
       const first = row();
       const second = row();

@@ -40,39 +40,45 @@ export class AssetUploadBootstrapService {
     let partialBytes = 0;
     const uploads = this.assetUploadRepository.streamAll();
     for await (const upload of uploads) {
-      await this.databaseRepository.withUuidLock(upload.id, async () => {
-        // Re-read inside the lock: the row could have completed between the listing and this iteration. The same
-        // advisory lock is taken by every mutation, so what is read here is final.
-        const record = await this.assetUploadRepository.get(upload.id, upload.ownerId);
-        if (!record) {
-          return;
-        }
-        partialBytes += record.size;
-        let size: number;
-        try {
-          const stat = await this.storageRepository.stat(record.path);
-          size = stat.size;
-        } catch (error) {
-          // A missing file cannot be resumed; leave the row for the nightly cleanup to remove.
-          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      // RUFH-FIX step 57: one row that cannot be locked, stat'ed or truncated must not abort AppBootstrap, which would
+      // exit the whole process and crash-loop on restart (issue #72). Log it, skip it, and leave it for the cleanup.
+      try {
+        await this.databaseRepository.withUuidLock(upload.id, async () => {
+          // Re-read inside the lock: the row could have completed between the listing and this iteration. The same
+          // advisory lock is taken by every mutation, so what is read here is final.
+          const record = await this.assetUploadRepository.get(upload.id, upload.ownerId);
+          if (!record) {
             return;
           }
-          throw error;
-        }
-        if (size === record.size) {
-          // Already whole: finish it in the background so a large re-hash does not block startup.
-          jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
-          return;
-        }
-        const boundary = Math.floor(size / UPLOAD_PIECE_SIZE) * UPLOAD_PIECE_SIZE;
-        if (boundary === size) {
-          return;
-        }
-        // RUFH-BUILD [S10]: count and log every round-down so a torn tail is not silent (issue #67).
-        this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
-        this.logger.log(`Rounding down partial upload ${upload.id} from ${size} to ${boundary} bytes`);
-        await this.storageRepository.truncate(record.path, boundary);
-      });
+          partialBytes += record.size;
+          let size: number;
+          try {
+            const stat = await this.storageRepository.stat(record.path);
+            size = stat.size;
+          } catch (error) {
+            // A missing file cannot be resumed; leave the row for the nightly cleanup to remove.
+            if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+              return;
+            }
+            throw error;
+          }
+          if (size === record.size) {
+            // Already whole: finish it in the background so a large re-hash does not block startup.
+            jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
+            return;
+          }
+          const boundary = Math.floor(size / UPLOAD_PIECE_SIZE) * UPLOAD_PIECE_SIZE;
+          if (boundary === size) {
+            return;
+          }
+          // RUFH-BUILD [S10]: count and log every round-down so a torn tail is not silent (issue #67).
+          this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
+          this.logger.log(`Rounding down partial upload ${upload.id} from ${size} to ${boundary} bytes`);
+          await this.storageRepository.truncate(record.path, boundary);
+        });
+      } catch (error: any) {
+        this.logger.error(`Failed to round down partial upload ${upload.id}: ${error.message}`);
+      }
     }
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
     await this.jobRepository.queueAll(jobs);
