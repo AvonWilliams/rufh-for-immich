@@ -35,10 +35,10 @@ class RufhUploadWorker {
   /// the state machine against an upload that keeps disappearing.
   static const int _maxRestarts = 3;
 
-  /// PATCH failures whose re-sync HEAD shows no progress past the furthest
-  /// offset reached before the run gives up, so a server or proxy that keeps
-  /// rejecting the PATCH while answering HEAD cannot wedge a worker slot
-  /// (issue #15).
+  /// PATCH failures or 409s whose re-sync HEAD shows no progress past the
+  /// furthest offset reached before the run gives up, so a server or proxy
+  /// that keeps rejecting the PATCH while answering HEAD cannot wedge a worker
+  /// slot (issues #15, #19).
   static const int _maxStalledAppends = 5;
 
   Future<UploadResult> run({
@@ -216,7 +216,20 @@ class RufhUploadWorker {
                 return succeed(uploadId, null);
               }
               if (head.status == RufhStatus.appended) {
-                offset = head.offset ?? offset;
+                // Same no-progress budget as the failure branch: a 409 whose
+                // HEAD never moves past the furthest offset must not loop
+                // forever (issue #19).
+                final resumed = head.offset ?? offset;
+                if (resumed > furthest) {
+                  furthest = resumed;
+                  stalledAppends = 0;
+                } else {
+                  stalledAppends++;
+                }
+                if (stalledAppends >= _maxStalledAppends) {
+                  return UploadResult.error(statusCode: 409, errorMessage: 'Upload offset kept being rejected');
+                }
+                offset = resumed;
               } else if (head.status == RufhStatus.notFound) {
                 // Vanished: the server no longer has this upload, restart from
                 // create. Only a 404 means vanished — see the busy/failure case.
