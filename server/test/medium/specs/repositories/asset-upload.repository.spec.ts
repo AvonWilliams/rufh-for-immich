@@ -281,8 +281,31 @@ describe(AssetUploadRepository.name, () => {
 
       const asset = await sut.complete(upload.id, AssetType.Image, user.id);
 
-      expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id });
+      expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id, livePhotoVideoHidden: true });
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Hidden });
+    });
+
+    // RUFH-FIX step 60: like asset.util onBeforeLink, only a video on the timeline is hidden (issue #75)
+    it('should link but not hide a live photo video that is not on the timeline', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset: video } = await ctx.newAsset({
+        ownerId: user.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Archive,
+      });
+      const upload = { ...newUpload(user.id), livePhotoVideoId: video.id };
+      await sut.create(upload);
+
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+
+      expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id, livePhotoVideoHidden: false });
+      const { visibility } = await ctx.database
+        .selectFrom('asset')
+        .select('visibility')
+        .where('id', '=', video.id)
+        .executeTakeFirstOrThrow();
+      expect(visibility).toBe(AssetVisibility.Archive);
     });
 
     it('should ignore a live photo video that belongs to someone else or is not a video', async () => {

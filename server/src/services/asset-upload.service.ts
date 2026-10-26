@@ -581,7 +581,12 @@ export class AssetUploadService extends BaseService {
 
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
-      await this.eventRepository.emit('AssetCreate', { asset });
+      const { livePhotoVideoHidden, ...created } = asset;
+      await this.eventRepository.emit('AssetCreate', { asset: created });
+      // RUFH-FIX step 60: announce the hide of the live photo video like asset.util `onBeforeLink` (issue #75)
+      if (livePhotoVideoHidden && created.livePhotoVideoId) {
+        await this.eventRepository.emit('AssetHide', { assetId: created.livePhotoVideoId, userId: ownerId });
+      }
     } catch (error: any) {
       this.logger.error(`onComplete error for ${path}: ${error.message}`);
     }

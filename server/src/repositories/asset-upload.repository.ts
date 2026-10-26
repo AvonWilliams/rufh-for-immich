@@ -92,16 +92,25 @@ export class AssetUploadRepository {
       // itself for the photo, plus keeping a dangling reference here — deferred as a future-client concern. The legacy
       // upload has the same rule: asset.util `onBeforeLink` throws when the video is missing, so a future resumable
       // client must upload the motion video before the still photo.
+      // RUFH-FIX step 60: like asset.util `onBeforeLink`, the owner's video is linked whatever its visibility but hidden
+      // only when it is on the timeline; the caller announces that hide with AssetHide after the commit (issue #75).
       const motionAsset = upload.livePhotoVideoId
         ? await tx
-            .updateTable('asset')
-            .set({ visibility: AssetVisibility.Hidden })
+            .selectFrom('asset')
+            .select(['id', 'visibility'])
             .where('id', '=', upload.livePhotoVideoId)
             .where('type', '=', sql.lit(AssetType.Video))
             .where('ownerId', '=', upload.ownerId)
-            .returning('id')
             .executeTakeFirst()
         : undefined;
+      const livePhotoVideoHidden = motionAsset?.visibility === AssetVisibility.Timeline;
+      if (livePhotoVideoHidden) {
+        await tx
+          .updateTable('asset')
+          .set({ visibility: AssetVisibility.Hidden })
+          .where('id', '=', motionAsset.id)
+          .execute();
+      }
 
       const asset = await tx
         .insertInto('asset')
@@ -149,7 +158,7 @@ export class AssetUploadRepository {
       // RUFH-BUILD [quota-reserve-at-start]: the quota was already reserved when the upload started (see create), so
       // nothing is charged here — charging again would double-count. The reservation made at start is the charge.
 
-      return asset;
+      return { ...asset, livePhotoVideoHidden };
     });
   }
 

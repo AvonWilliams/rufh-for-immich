@@ -1479,6 +1479,35 @@ describe(AssetUploadService.name, () => {
       expect(order).toEqual([...order].sort((a, b) => a - b));
     });
 
+    // RUFH-FIX step 60: the hide of the live photo video is announced like asset.util onBeforeLink does (issue #75)
+    it('should announce the live photo video that the completion hid', async () => {
+      const videoId = factory.uuid();
+      mocks.assetUpload.complete.mockResolvedValue({
+        id: assetId,
+        livePhotoVideoId: videoId,
+        livePhotoVideoHidden: true,
+      } as any);
+
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', {
+        asset: { id: assetId, livePhotoVideoId: videoId },
+      });
+      expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', { assetId: videoId, userId: authStub.user1.user.id });
+    });
+
+    it('should not announce a live photo video that the completion did not hide', async () => {
+      mocks.assetUpload.complete.mockResolvedValue({
+        id: assetId,
+        livePhotoVideoId: factory.uuid(),
+        livePhotoVideoHidden: false,
+      } as any);
+
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
+
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AssetHide', expect.anything());
+    });
+
     it('should determine asset type from filename extension', async () => {
       await sut.onComplete({
         id: assetId,
