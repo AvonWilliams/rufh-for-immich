@@ -1,0 +1,55 @@
+name: RUFH CI
+
+# Upstream's test.yml only runs on main, release/* and pull requests, and its token step needs org secrets, so it
+# never runs on this fork's working branch (issue #76). This runs the same server checks through upstream's own mise
+# tasks on every push to rebase/main and by hand.
+on:
+  push:
+    branches: ['rebase/main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-unit-tests:
+    name: Test & Lint Server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@06a9ef925332c91be647d6256642b86b398592c8 # use-mise-action-v3.2.1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-unit
+        run: mise run //server:ci-unit
+
+  server-medium-tests:
+    name: Medium Tests (Server)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: 'recursive'
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@06a9ef925332c91be647d6256642b86b398592c8 # use-mise-action-v3.2.1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-medium
+        run: mise run ci-medium
