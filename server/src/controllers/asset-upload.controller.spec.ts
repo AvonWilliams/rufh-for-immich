@@ -255,6 +255,53 @@ describe(AssetUploadController.name, () => {
       expect(dto.assetData.filename).toBe('photo_été.jpg');
     });
 
+    // RUFH-FIX step 64: like the legacy upload, the asset data may carry a visibility (issue #78)
+    it('should pass the visibility from the asset data', async () => {
+      await request(ctx.getHttpServer())
+        .post('/upload')
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', makeAssetData({ visibility: 'hidden' }))
+        .set('Repr-Digest', checksum)
+        .set('Upload-Complete', '?1')
+        .set('Upload-Length', '1024')
+        .send(buffer);
+
+      expect(service.startUpload).toHaveBeenCalledTimes(1);
+      expect(service.startUpload.mock.calls[0][3].assetData.visibility).toBe('hidden');
+    });
+
+    it('should leave the visibility undefined when the asset data has none', async () => {
+      await request(ctx.getHttpServer())
+        .post('/upload')
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', makeAssetData())
+        .set('Repr-Digest', checksum)
+        .set('Upload-Complete', '?1')
+        .set('Upload-Length', '1024')
+        .send(buffer);
+
+      expect(service.startUpload).toHaveBeenCalledTimes(1);
+      expect(service.startUpload.mock.calls[0][3].assetData.visibility).toBeUndefined();
+    });
+
+    it('should reject a visibility that is not an option', async () => {
+      const { status, body } = await request(ctx.getHttpServer())
+        .post('/upload')
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', makeAssetData({ visibility: 'not-an-option' }))
+        .set('Repr-Digest', checksum)
+        .set('Upload-Complete', '?1')
+        .set('Upload-Length', '1024')
+        .send(buffer);
+
+      expect(status).toBe(400);
+      expectValidationIssue(
+        body,
+        ['x-immich-asset-data', 'visibility'],
+        expect.stringContaining('Invalid option: expected one of'),
+      );
+    });
+
     it('should accept Upload-Incomplete header for version 3', async () => {
       const { body, status } = await request(ctx.getHttpServer())
         .post('/upload')

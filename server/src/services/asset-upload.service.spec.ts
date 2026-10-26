@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
-import { AssetType, JobName, JobStatus } from 'src/enum.js';
+import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
@@ -345,6 +345,17 @@ describe(AssetUploadService.name, () => {
       );
       expect(mocks.asset.create).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX step 64: the visibility is kept on the upload record until completion creates the asset (issue #78)
+    it('should store the visibility of the asset data on the upload record', async () => {
+      const dto = { ...startDto, assetData: { ...startDto.assetData, visibility: AssetVisibility.Hidden } };
+
+      await sut.startUpload(authStub.user1, newRequest(data), createRes(), dto);
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(
+        expect.objectContaining({ id: assetId, visibility: AssetVisibility.Hidden }),
+      );
     });
 
     // the integrity check reports a file in the upload folder that no record names, so the record must come first

@@ -91,7 +91,8 @@ export class AssetUploadController {
 - filename (string, required): Original filename
 - is-favorite (boolean, optional): Favorite status
 - live-photo-video-id (string, optional): Live photo ID for assets from iOS devices
-- icloud-id (string, optional): iCloud identifier for assets from iOS devices`,
+- icloud-id (string, optional): iCloud identifier for assets from iOS devices
+- visibility (string, optional): Asset visibility (archive, timeline, hidden or locked), timeline if absent`,
     required: true,
     example:
       'device-asset-id="abc123", device-id="phone1", filename="photo.jpg", file-created-at="2024-01-01T00:00:00Z", file-modified-at="2024-01-01T00:00:00Z"',

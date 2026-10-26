@@ -11,6 +11,8 @@ import {
   UpdateDateColumn,
 } from '@immich/sql-tools';
 import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
+import { AssetVisibility } from 'src/enum.js';
+import { asset_visibility_enum } from 'src/schema/enums.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 
@@ -66,6 +68,11 @@ export class AssetUploadTable {
 
   @Column({ nullable: true })
   iCloudId!: string | null;
+
+  // RUFH-FIX step 64: the visibility the asset is created with, as sent by the client (issue #78). Same type and
+  // default as `asset.visibility`, so a client that sends none gets the timeline, as before.
+  @Column({ enum: asset_visibility_enum, default: AssetVisibility.Timeline })
+  visibility!: Generated<AssetVisibility>;
 
   @CreateDateColumn()
   createdAt!: Generated<Timestamp>;

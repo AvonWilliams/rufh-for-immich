@@ -182,6 +182,42 @@ describe(AssetUploadRepository.name, () => {
       expect(metadata).toEqual([{ key: AssetMetadataKey.MobileApp, value: { iCloudId: 'icloud-1' } }]);
     });
 
+    // RUFH-FIX step 64: like the legacy upload, the asset is created with the visibility the client sent (issue #78)
+    it('should create the asset with the visibility stored on the upload', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = { ...newUpload(user.id), visibility: AssetVisibility.Hidden };
+      await sut.create(upload);
+
+      const asset = await sut.complete(upload.id, AssetType.Video, user.id);
+
+      expect(asset).toMatchObject({ id: upload.id, visibility: AssetVisibility.Hidden });
+      const stored = await ctx.database
+        .selectFrom('asset')
+        .select('visibility')
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(stored).toEqual({ visibility: AssetVisibility.Hidden });
+    });
+
+    it('should create the asset on the timeline when the upload has no visibility', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      const row = await ctx.database
+        .selectFrom('asset_upload')
+        .select('visibility')
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({ visibility: AssetVisibility.Timeline });
+
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+
+      expect(asset).toMatchObject({ id: upload.id, visibility: AssetVisibility.Timeline });
+    });
+
     it('should not create a metadata row when there is no iCloud id', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();

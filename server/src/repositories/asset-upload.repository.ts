@@ -128,6 +128,8 @@ export class AssetUploadRepository {
           type,
           isFavorite: upload.isFavorite,
           livePhotoVideoId: motionAsset?.id ?? null,
+          // RUFH-FIX step 64: like the legacy upload, created with the visibility the client sent (issue #78)
+          visibility: upload.visibility,
         })
         .returningAll()
         .executeTakeFirstOrThrow();

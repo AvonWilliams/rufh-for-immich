@@ -112,7 +112,7 @@ const newRequest = (data?: Buffer) => {
 };
 
 // POST /upload with the first 100 bytes of a 600 byte file; returns the upload id from the Location header
-const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size = SIZE) => {
+const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size = SIZE, assetData = {}) => {
   const res = createRes();
   await sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
     assetData: {
@@ -121,6 +121,7 @@ const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, si
       deviceId: 'device-1',
       fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
       fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+      ...assetData,
     },
     checksum,
     uploadLength: size,
@@ -281,6 +282,23 @@ describe(AssetUploadService.name, () => {
     await test.sut.cancelUpload(auth, id, cancel);
     expect(cancel.send).toHaveBeenCalledWith(completedUploadProblem);
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
+  });
+
+  // RUFH-FIX step 64: like the legacy upload with `visibility: hidden`, a live-photo motion video is never on the
+  // timeline (issue #78)
+  it('should create the asset with the visibility sent at the start', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum, SIZE, { visibility: AssetVisibility.Hidden });
+
+    const res = await finishUpload(test, auth, id, checksum);
+
+    expect(res.send).toHaveBeenCalledWith({ id });
+    await expect(getAssets(test, user.id)).resolves.toEqual([
+      { id, status: AssetStatus.Active, visibility: AssetVisibility.Hidden },
+    ]);
   });
 
   // RUFH-FIX [step 28]: a completion that has started runs to the end; a HEAD, a DELETE or a new PATCH for the upload

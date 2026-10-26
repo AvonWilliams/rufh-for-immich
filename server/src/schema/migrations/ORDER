@@ -103,3 +103,4 @@
 1792517020180-AddUpdateIdIndexes
 1792568637987-AddAssetOwnerIdUpdateIdIndex
 1792998482788-AddAssetUploadTable
+1793045122648-AddAssetUploadVisibility

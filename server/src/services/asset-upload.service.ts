@@ -496,6 +496,7 @@ export class AssetUploadService extends BaseService {
           isFavorite: assetData.isFavorite,
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
+          visibility: assetData.visibility,
         });
         // RUFH-BUILD [quota-reserve-at-start]: create reserves the declared size atomically against the quota (issue
         // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.

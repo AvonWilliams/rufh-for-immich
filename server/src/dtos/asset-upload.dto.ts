@@ -1,7 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { parseDictionary } from 'structured-headers';
 import z from 'zod';
-import { ImmichHeader } from 'src/enum.js';
+import { AssetVisibilitySchema, ImmichHeader } from 'src/enum.js';
 import { isoDatetimeToDate } from 'src/validation.js';
 
 export enum Header {
@@ -24,6 +24,9 @@ const UploadAssetDataSchema = z.object({
   isFavorite: z.boolean().optional(),
   livePhotoVideoId: z.string().min(1).optional(),
   iCloudId: z.string().min(1).optional(),
+  // RUFH-FIX step 64: same values as the legacy upload's `visibility` field, so a live-photo motion video can be
+  // created hidden instead of showing on the timeline until its still completes (issue #78)
+  visibility: AssetVisibilitySchema.optional(),
 });
 
 export class UploadAssetDataDto extends createZodDto(UploadAssetDataSchema) {}
@@ -59,6 +62,7 @@ const assetData = structuredDictionary.transform((dict, ctx) => {
     isFavorite: dict.get('is-favorite')?.[0],
     livePhotoVideoId: dict.get('live-photo-video-id')?.[0],
     iCloudId: dict.get('icloud-id')?.[0],
+    visibility: dict.get('visibility')?.[0],
   });
   if (!result.success) {
     for (const issue of result.error.issues) {
