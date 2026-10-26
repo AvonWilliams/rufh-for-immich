@@ -353,6 +353,75 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('completes a whole but unfinalised upload with an empty completing PATCH', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    // The server holds all 100 bytes but never finalised the upload (issue #20).
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final patches = <http.BaseRequest>[];
+    final client = MockClient.streaming((request, body) async {
+      final bytes = await body.toBytes();
+      if (request.method == 'HEAD') {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          204,
+          headers: {'upload-offset': '100', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        patches.add(request);
+        expect(bytes, isEmpty);
+        return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode({'id': 'asset-1'}))), 200);
+      }
+      return http.StreamedResponse(const Stream.empty(), 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(patches, hasLength(1));
+    expect(patches.single.headers['upload-offset'], '100');
+    expect(patches.single.headers['upload-complete'], '?1');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('resumes after a mid-piece network drop (HEAD retries)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
@@ -963,7 +1032,7 @@ void main() {
 
     expect(posts, 1);
     expect(heads, 1);
-    expect(patches, 0);
+    expect(patches, 1); // the empty completing PATCH (issue #20), answered 500 here
     expect(result.isSuccess, false);
     // The reservation survives so a later run can learn the outcome via HEAD.
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);

@@ -320,6 +320,24 @@ class RufhUploadWorker {
             await _uploads.deleteByLocalAssetId(key);
             return succeed(uploadId, null);
           }
+          if (head.status == RufhStatus.appended && head.offset == fileSize) {
+            // The server holds every byte but never finalised the upload (a
+            // failed completion or a crash during the final re-hash). An empty
+            // PATCH with Upload-Complete: ?1 finishes it (issue #20).
+            final done = await _client.append(
+              uploadId: uploadId,
+              offset: fileSize,
+              file: file,
+              start: fileSize,
+              end: fileSize - 1,
+              isLast: true,
+              abortTrigger: abortTrigger,
+            );
+            if (done.status == RufhStatus.completed) {
+              await _uploads.deleteByLocalAssetId(key);
+              return succeed(uploadId, done.assetId);
+            }
+          }
           return UploadResult.error(errorMessage: 'Upload did not complete (${head.status.name})');
         }
       }
