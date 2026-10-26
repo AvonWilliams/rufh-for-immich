@@ -19542,8 +19542,8 @@
             "default": {
               "maxAgeHours": 72,
               "maxAppendSize": 104857600,
-              "requestTimeoutCeilingMs": 85000,
-              "requestIdleTimeoutMs": 30000
+              "requestIdleTimeoutMs": 30000,
+              "requestTimeoutCeilingMs": 85000
             }
           }
         },
@@ -20787,14 +20787,14 @@
             "minimum": 1,
             "type": "integer"
           },
-          "requestTimeoutCeilingMs": {
-            "description": "Max time a request may spend receiving its body in ms",
+          "requestIdleTimeoutMs": {
+            "description": "Max time between body chunks in ms",
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
           },
-          "requestIdleTimeoutMs": {
-            "description": "Max time between body chunks in ms",
+          "requestTimeoutCeilingMs": {
+            "description": "Max time a request may spend receiving its body in ms",
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
@@ -20803,8 +20803,8 @@
         "required": [
           "maxAgeHours",
           "maxAppendSize",
-          "requestTimeoutCeilingMs",
-          "requestIdleTimeoutMs"
+          "requestIdleTimeoutMs",
+          "requestTimeoutCeilingMs"
         ],
         "type": "object"
       },
@@ -23882,6 +23882,7 @@
           "AssetGenerateThumbnails",
           "PartialAssetCleanup",
           "PartialAssetCleanupQueueAll",
+          "PartialAssetFinalise",
           "AuditTableCleanup",
           "AuthChallengeCleanup",
           "DatabaseBackup",

@@ -67,10 +67,10 @@ export type AdminConfigUploadBackupDto = {
     maxAgeHours: number;
     /** Max append size in bytes */
     maxAppendSize: number;
-    /** Max time a request may spend receiving its body in ms */
-    requestTimeoutCeilingMs: number;
     /** Max time between body chunks in ms */
     requestIdleTimeoutMs: number;
+    /** Max time a request may spend receiving its body in ms */
+    requestTimeoutCeilingMs: number;
 };
 export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */
@@ -8792,6 +8792,7 @@ export enum JobName {
     AssetGenerateThumbnails = "AssetGenerateThumbnails",
     PartialAssetCleanup = "PartialAssetCleanup",
     PartialAssetCleanupQueueAll = "PartialAssetCleanupQueueAll",
+    PartialAssetFinalise = "PartialAssetFinalise",
     AuditTableCleanup = "AuditTableCleanup",
     AuthChallengeCleanup = "AuthChallengeCleanup",
     DatabaseBackup = "DatabaseBackup",

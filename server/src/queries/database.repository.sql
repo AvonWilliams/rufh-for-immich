@@ -14,4 +14,5 @@ WHERE
 SHOW server_version
 
 -- DatabaseRepository.now
-SELECT now() AS "now"
+SELECT
+  now() AS "now"
