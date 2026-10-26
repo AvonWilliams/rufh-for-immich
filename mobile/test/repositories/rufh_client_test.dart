@@ -156,6 +156,71 @@ void main() {
       expect(result.statusCode, 404);
     });
 
+    test('findExistingAsset returns the id of a duplicate from the bulk upload check', () async {
+      late http.Request sent;
+      final client = MockClient((request) async {
+        if (request.method == 'GET') {
+          return http.Response(jsonEncode({'id': 'asset-9', 'libraryId': null}), 200);
+        }
+        sent = request;
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {'id': 'rufh', 'action': 'reject', 'reason': 'duplicate', 'assetId': 'asset-9', 'isTrashed': false},
+            ],
+          }),
+          200,
+        );
+      });
+
+      final id = await RufhClient(httpClient: client).findExistingAsset('AAAA');
+
+      expect(id, 'asset-9');
+      expect(sent.method, 'POST');
+      expect(sent.url.path, endsWith('/assets/bulk-upload-check'));
+      expect(jsonDecode(sent.body), {
+        'assets': [
+          {'id': 'rufh', 'checksum': 'AAAA'},
+        ],
+      });
+    });
+
+    test('findExistingAsset ignores a duplicate from an external library', () async {
+      // The server's duplicate decision only counts uploaded assets (libraryId
+      // null); the bulk check may return a library asset with the same checksum.
+      final client = MockClient((request) async {
+        if (request.method == 'GET') {
+          expect(request.url.path, endsWith('/assets/asset-9'));
+          return http.Response(jsonEncode({'id': 'asset-9', 'libraryId': 'library-1'}), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {'id': 'rufh', 'action': 'reject', 'reason': 'duplicate', 'assetId': 'asset-9', 'isTrashed': false},
+            ],
+          }),
+          200,
+        );
+      });
+
+      expect(await RufhClient(httpClient: client).findExistingAsset('AAAA'), isNull);
+    });
+
+    test('findExistingAsset returns null when the server accepts or fails', () async {
+      final accept = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'results': [
+              {'id': 'rufh', 'action': 'accept'},
+            ],
+          }),
+          200,
+        ),
+      );
+      expect(await RufhClient(httpClient: accept).findExistingAsset('AAAA'), isNull);
+      expect(await RufhClient(httpClient: clientReturning(500)).findExistingAsset('AAAA'), isNull);
+    });
+
     test('drains the non-200 response body so the pooled connection is reused', () async {
       const statuses = {
         409: RufhStatus.incomplete,

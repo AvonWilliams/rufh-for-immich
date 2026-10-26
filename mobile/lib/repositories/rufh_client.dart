@@ -140,6 +140,49 @@ class RufhClient {
     }
   }
 
+  /// Finds the id of the user's existing asset with this checksum through the
+  /// standard bulk-upload check, so a resumable create that the server answers
+  /// "already uploaded" gets the same result as the legacy upload's duplicate
+  /// (issue #22). Returns null when none is found or the request fails.
+  Future<String?> findExistingAsset(String base64Sha1, {Future<void>? abortTrigger}) async {
+    final request =
+        http.AbortableRequest('POST', Uri.parse('$_endpoint/assets/bulk-upload-check'), abortTrigger: abortTrigger)
+          ..headers['content-type'] = 'application/json'
+          ..body = jsonEncode({
+            'assets': [
+              {'id': 'rufh', 'checksum': base64Sha1},
+            ],
+          });
+    try {
+      final response = await http.Response.fromStream(await _client.send(request).timeout(headTimeout));
+      if (response.statusCode != 200) {
+        return null;
+      }
+      final results = (jsonDecode(response.body) as Map<String, dynamic>)['results'] as List<dynamic>;
+      final result = results.first as Map<String, dynamic>;
+      final assetId = result['assetId'] as String?;
+      if (result['action'] != 'reject' || result['reason'] != 'duplicate' || assetId == null) {
+        return null;
+      }
+      // The server's duplicate decision only counts uploaded assets; the bulk
+      // check may answer with an external-library asset of the same checksum.
+      final asset = await http.Response.fromStream(
+        await _client
+            .send(http.AbortableRequest('GET', Uri.parse('$_endpoint/assets/$assetId'), abortTrigger: abortTrigger))
+            .timeout(headTimeout),
+      );
+      if (asset.statusCode != 200 || (jsonDecode(asset.body) as Map<String, dynamic>)['libraryId'] != null) {
+        return null;
+      }
+      return assetId;
+    } on http.RequestAbortedException {
+      rethrow;
+    } catch (error) {
+      _logger.warning('upload.duplicate lookup failed: $error');
+      return null;
+    }
+  }
+
   /// Appends one piece at [offset] into the upload. Reads only the piece's
   /// bytes (`File.openRead(start, end + 1)`), so peak memory is one piece.
   Future<RufhResult> append({

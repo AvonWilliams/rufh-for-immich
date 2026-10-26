@@ -141,6 +141,13 @@ class RufhUploadWorker {
               return UploadResult.legacyFallback();
             case RufhStatus.alreadyCompleted:
               // An asset with this checksum already exists on the server.
+              // Answer like the legacy upload's duplicate: success with the
+              // existing asset's id (issue #22).
+              final existingId = await _client.findExistingAsset(base64Sha1, abortTrigger: abortTrigger);
+              if (existingId != null) {
+                _logger.info('upload.duplicate deviceAssetId=$deviceAssetId assetId=$existingId');
+                return UploadResult.success(remoteAssetId: existingId);
+              }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
             default:
               return UploadResult.error(

@@ -1260,6 +1260,64 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('returns the existing asset id when the server already has the file', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+        return http.Response(
+          jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+          400,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/assets/asset-9')) {
+        return http.Response(jsonEncode({'id': 'asset-9', 'libraryId': null}), 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/assets/bulk-upload-check')) {
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {'id': 'rufh', 'action': 'reject', 'reason': 'duplicate', 'assetId': 'asset-9', 'isTrashed': false},
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    // Same answer as the legacy upload's duplicate (issue #22).
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-9');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('returns a legacy fallback (not an error) when the server 405s the create', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
