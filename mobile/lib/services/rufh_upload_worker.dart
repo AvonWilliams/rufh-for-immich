@@ -52,6 +52,7 @@ class RufhUploadWorker {
     required bool? isFavorite,
     required String? livePhotoVideoId,
     required String? iCloudId,
+    String? visibility,
     String? checksum,
     required Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
@@ -95,6 +96,7 @@ class RufhUploadWorker {
         isFavorite: isFavorite,
         livePhotoVideoId: livePhotoVideoId,
         iCloudId: iCloudId,
+        visibility: visibility,
       );
 
       var row = await _uploads.getByLocalAssetId(key);

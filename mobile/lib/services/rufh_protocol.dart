@@ -45,6 +45,7 @@ class RufhAssetData {
     this.isFavorite,
     this.livePhotoVideoId,
     this.iCloudId,
+    this.visibility,
   });
 
   final String deviceAssetId;
@@ -56,6 +57,11 @@ class RufhAssetData {
   final String? livePhotoVideoId;
   final String? iCloudId;
 
+  /// Asset visibility at creation, e.g. `hidden` for a live photo's motion
+  /// video, as the legacy upload sends it. Omitted when null. A server that
+  /// does not know the member ignores it (issue #25).
+  final String? visibility;
+
   String toStructuredDictionary() {
     final members = <String>[
       _sfString('device-asset-id', deviceAssetId),
@@ -66,6 +72,7 @@ class RufhAssetData {
       if (isFavorite != null) 'is-favorite=${isFavorite! ? "?1" : "?0"}',
       if (livePhotoVideoId != null) _sfString('live-photo-video-id', livePhotoVideoId!),
       if (iCloudId != null) _sfString('icloud-id', iCloudId!),
+      if (visibility != null) _sfString('visibility', visibility!),
     ];
     return members.join(', ');
   }

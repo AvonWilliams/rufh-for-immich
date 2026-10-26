@@ -87,6 +87,27 @@ void main() {
       expect(data.toStructuredDictionary(), contains('icloud-id="cloud-id"'));
     });
 
+    test('emits visibility as an sf-string only when set (issue #25)', () {
+      const hidden = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+        visibility: 'hidden',
+      );
+      const unset = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+      );
+
+      expect(hidden.toStructuredDictionary(), endsWith(', visibility="hidden"'));
+      expect(unset.toStructuredDictionary(), isNot(contains('visibility')));
+    });
+
     test('escapes backslash and double-quote inside a string member', () {
       const data = RufhAssetData(
         deviceAssetId: 'a',

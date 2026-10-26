@@ -1,21 +1,27 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/models/upload_capability.model.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
 import 'package:immich_mobile/platform/connectivity_api.g.dart';
+import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
+import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../api.mocks.dart';
@@ -153,6 +159,103 @@ void main() {
 
       expect(captured, hasLength(1));
       expect(captured[0].containsKey('visibility'), isFalse);
+    });
+
+    group('on the resumable path', () {
+      late Directory tempDir;
+      late List<String> assetDataHeaders;
+      late ForegroundUploadService rufhSut;
+
+      setUp(() async {
+        tempDir = await Directory.systemTemp.createTemp('foreground_rufh_test');
+        await db.delete(db.rufhUploadEntity).go();
+        await Store.put(
+          StoreKey.uploadCapability,
+          jsonEncode(const UploadCapability(mode: UploadCapabilityMode.rufh).toJson()),
+        );
+        assetDataHeaders = [];
+        var uploads = 0;
+        final server = MockClient((request) async {
+          if (request.method == 'POST') {
+            assetDataHeaders.add(request.headers['x-immich-asset-data']!);
+            uploads++;
+            return http.Response(
+              '',
+              201,
+              headers: {'location': 'http://demo.immich.app/api/upload/uuid-$uploads', 'upload-offset': '0'},
+            );
+          }
+          if (request.method == 'PATCH') {
+            return http.Response(jsonEncode({'id': request.url.pathSegments.last}), 200);
+          }
+          return http.Response('', 404);
+        });
+        rufhSut = ForegroundUploadService(
+          mockUploadRepository,
+          mockStorageRepository,
+          mockBackupRepository,
+          mockConnectivityApi,
+          mockAssetMediaRepository,
+          mockAssetService,
+          db.rufhUploadRepository,
+          rufhWorker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(httpClient: server),
+          ),
+        );
+      });
+
+      tearDown(() async {
+        await Store.delete(StoreKey.uploadCapability);
+        await tempDir.delete(recursive: true);
+      });
+
+      Future<File> writeFile(String name) async {
+        final file = File('${tempDir.path}/$name');
+        await file.writeAsBytes(List<int>.generate(64, (i) => name.length + i));
+        return file;
+      }
+
+      test('creates the motion video hidden and the still without visibility', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final stillFile = await writeFile('still.heic');
+        final videoFile = await writeFile('motion.mov');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(true);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => stillFile);
+        when(() => mockStorageRepository.getMotionFileForAsset(asset)).thenAnswer((_) async => videoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'live.heic');
+
+        await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        // Video first, created hidden as the legacy upload does (issue #25);
+        // the still links it and stays on the timeline.
+        expect(assetDataHeaders, hasLength(2));
+        expect(assetDataHeaders[0], contains('visibility="hidden"'));
+        expect(assetDataHeaders[1], isNot(contains('visibility')));
+        expect(assetDataHeaders[1], contains('live-photo-video-id="uuid-1"'));
+        verifyZeroInteractions(mockUploadRepository);
+      });
+
+      test('sends no visibility for a regular photo', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('photo.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'photo.jpg');
+
+        await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(assetDataHeaders, hasLength(1));
+        expect(assetDataHeaders[0], isNot(contains('visibility')));
+      });
     });
 
     test('corrects the extension when iOS returns a rendered file for a .dng asset', () async {

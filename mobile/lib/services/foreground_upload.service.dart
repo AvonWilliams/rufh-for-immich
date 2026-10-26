@@ -67,8 +67,9 @@ class ForegroundUploadService {
     this._connectivityApi,
     this._assetMediaRepository,
     this._assetService,
-    this._rufhUploadRepository,
-  );
+    this._rufhUploadRepository, {
+    RufhUploadWorker? rufhWorker,
+  }) : _rufhWorker = rufhWorker ?? RufhUploadWorker(uploads: _rufhUploadRepository);
 
   final UploadRepository _uploadRepository;
   final StorageRepository _storageRepository;
@@ -77,7 +78,7 @@ class ForegroundUploadService {
   final AssetMediaRepository _assetMediaRepository;
   final AssetService _assetService;
   final RufhUploadRepository _rufhUploadRepository;
-  late final RufhUploadWorker _rufhWorker = RufhUploadWorker(uploads: _rufhUploadRepository);
+  final RufhUploadWorker _rufhWorker;
   final Logger _logger = Logger('ForegroundUploadService');
 
   bool shouldAbortUpload = false;
@@ -361,9 +362,9 @@ class ForegroundUploadService {
         final livePhotoProgress = onProgress != null
             ? (int bytes, int totalBytes) => onProgress(asset.localId!, livePhotoTitle, bytes, totalBytes)
             : null;
-        // The motion video has no `visibility` member on the RUFH wire: the
-        // server hides it when the still photo links (see server `complete`),
-        // so the end state matches the legacy `visibility: hidden` upload.
+        // The motion video is created hidden, as the legacy upload does. A
+        // server without the `visibility` member ignores it and hides the video
+        // only when the still photo links (server `complete`).
         var livePhotoResult = _isRufh()
             ? await _rufhWorker.run(
                 file: livePhotoFile,
@@ -376,6 +377,7 @@ class ForegroundUploadService {
                 isFavorite: asset.isFavorite,
                 livePhotoVideoId: null,
                 iCloudId: null,
+                visibility: AssetVisibility.hidden.toString(),
                 abortTrigger: cancelToken?.future,
                 onProgress: livePhotoProgress,
                 logContext: 'livePhotoVideo[${asset.localId}]',
