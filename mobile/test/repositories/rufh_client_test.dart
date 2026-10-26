@@ -221,6 +221,26 @@ void main() {
       expect(await RufhClient(httpClient: clientReturning(500)).findExistingAsset('AAAA'), isNull);
     });
 
+    test('a stalled create aborts at createTimeout as failure (issue #27)', () async {
+      Future<void>? capturedTrigger;
+      final client = MockClient.streaming((request, bodyStream) async {
+        capturedTrigger = (request as http.Abortable).abortTrigger;
+        await bodyStream.drain();
+        // Never answers: only the client timeout can end the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: client, createTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.detail, contains('timed out'));
+      // The timeout arms the request's abort so the socket is actually closed.
+      expect(capturedTrigger, isNotNull);
+      await capturedTrigger;
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
     test('drains the non-200 response body so the pooled connection is reused', () async {
       const statuses = {
         409: RufhStatus.incomplete,
@@ -340,6 +360,22 @@ void main() {
       final client = MockClient((_) async => throw http.ClientException('down'));
       await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
     });
+
+    test('a stalled cancel gives up at headTimeout without throwing (issue #27)', () async {
+      Future<void>? capturedTrigger;
+      final client = MockClient.streaming((request, bodyStream) async {
+        capturedTrigger = (request as http.Abortable).abortTrigger;
+        await bodyStream.drain();
+        // Never answers: only the client timeout can end the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: client, headTimeout: const Duration(milliseconds: 10));
+
+      await expectLater(sut.cancel(uploadId: 'uuid-1'), completes);
+      expect(capturedTrigger, isNotNull);
+      await capturedTrigger;
+    }, timeout: const Timeout(Duration(seconds: 5)));
   });
 
   group('append', () {

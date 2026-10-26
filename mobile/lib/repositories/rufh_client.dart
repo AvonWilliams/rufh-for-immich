@@ -54,6 +54,7 @@ class RufhClient {
     this._httpClient,
     this.appendTimeout = const Duration(seconds: 75),
     this.headTimeout = const Duration(seconds: 60),
+    this.createTimeout = const Duration(seconds: 60),
   });
 
   final http.Client? _httpClient;
@@ -68,6 +69,12 @@ class RufhClient {
   /// A timeout maps to `failure`, which the worker retries ("retry, never
   /// failed").
   final Duration headTimeout;
+
+  /// Ceiling on a single create (issue #27). A create sends no bytes and is
+  /// short on the server; only a stalled proxy or database makes it long. A
+  /// timeout maps to `failure`; if the server did create the upload, the next
+  /// run's create answers 409 with its address and resumes it.
+  final Duration createTimeout;
   final Logger _logger = Logger('RufhClient');
 
   http.Client get _client => _httpClient ?? NetworkRepository.client;
@@ -82,7 +89,8 @@ class RufhClient {
     required RufhAssetData assetData,
     Future<void>? abortTrigger,
   }) async {
-    final request = http.AbortableRequest('POST', Uri.parse('$_endpoint/upload'), abortTrigger: abortTrigger)
+    final timeout = _AbortOrTimeout(abortTrigger, createTimeout);
+    final request = http.AbortableRequest('POST', Uri.parse('$_endpoint/upload'), abortTrigger: timeout.trigger)
       ..headers[hUploadLength] = '$totalBytes'
       ..headers[hInteropVersion] = '$rufhInteropVersion'
       ..headers[hUploadComplete] = '?0'
@@ -90,7 +98,8 @@ class RufhClient {
       ..headers[hAssetData] = assetData.toStructuredDictionary();
 
     try {
-      final response = await _client.send(request);
+      final response = await _client.send(request).timeout(createTimeout);
+      timeout.dispose();
       final status = response.statusCode;
       final headers = response.headers;
       final location = headers[hLocation];
@@ -134,8 +143,16 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
+      timeout.dispose();
+      if (timeout.timedOut) {
+        return RufhResult(RufhStatus.failure, detail: 'Create timed out after ${createTimeout.inSeconds}s');
+      }
       rethrow;
+    } on TimeoutException {
+      timeout.dispose();
+      return RufhResult(RufhStatus.failure, detail: 'Create timed out after ${createTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
+      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }
   }
@@ -327,19 +344,31 @@ class RufhClient {
 
   /// Releases the server's reservation. Best-effort: a missing upload (404) or
   /// an already-completed one (400) is the desired end state, and the server
-  /// cleans up stale uploads via `max-age` on its own.
+  /// cleans up stale uploads via `max-age` on its own. Bounded by
+  /// [headTimeout] (issue #27): the server makes a DELETE wait for the same
+  /// upload lock as a HEAD, and a timeout is logged like a network error.
   Future<void> cancel({required String uploadId, Future<void>? abortTrigger}) async {
+    final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
     final request = http.AbortableRequest(
       'DELETE',
       Uri.parse('$_endpoint/upload/$uploadId'),
-      abortTrigger: abortTrigger,
+      abortTrigger: timeout.trigger,
     );
     try {
-      final response = await _client.send(request);
+      final response = await _client.send(request).timeout(headTimeout);
+      timeout.dispose();
       await response.stream.drain();
     } on http.RequestAbortedException {
-      rethrow;
+      timeout.dispose();
+      if (!timeout.timedOut) {
+        rethrow;
+      }
+      _logger.warning('Cancel of upload $uploadId timed out after ${headTimeout.inSeconds}s');
+    } on TimeoutException {
+      timeout.dispose();
+      _logger.warning('Cancel of upload $uploadId timed out after ${headTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
+      timeout.dispose();
       _logger.warning('Failed to cancel upload $uploadId', error);
     }
   }
