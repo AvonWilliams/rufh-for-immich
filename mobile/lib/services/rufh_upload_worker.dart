@@ -275,7 +275,16 @@ class RufhUploadWorker {
               break appendLoop;
             case RufhStatus.alreadyCompleted:
               await _uploads.deleteByLocalAssetId(key);
-              return succeed(uploadId, null);
+              // The upload id is not always the asset: when an asset with
+              // this checksum appeared while the upload ran, the server removed
+              // the upload. Look the asset up as the create path does; without
+              // it report an error, so a wrong id is never stored and the next
+              // run's create finds the duplicate (issue #24).
+              final existingId = await _client.findExistingAsset(base64Sha1, abortTrigger: abortTrigger);
+              if (existingId != null) {
+                return succeed(uploadId, existingId);
+              }
+              return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
             case RufhStatus.busy:
               await _wait(result.retryAfterSeconds, abortTrigger);
             case RufhStatus.legacyFallback:

@@ -1318,6 +1318,106 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  /// A server where the create succeeds and the final PATCH is answered
+  /// `400 completed-upload`: an asset with the same checksum appeared while
+  /// the upload ran. [bulkCheckStatus] is the answer of the duplicate lookup.
+  MockClient finalPatchDuplicateServer({int bulkCheckStatus = 200}) => MockClient((request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+      return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+    }
+    if (request.method == 'PATCH') {
+      return http.Response(
+        jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+        400,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    }
+    if (request.method == 'POST' && request.url.path.endsWith('/assets/bulk-upload-check')) {
+      return http.Response(
+        jsonEncode({
+          'results': [
+            {'id': 'rufh', 'action': 'reject', 'reason': 'duplicate', 'assetId': 'asset-9', 'isTrashed': false},
+          ],
+        }),
+        bulkCheckStatus,
+      );
+    }
+    if (request.method == 'GET' && request.url.path.endsWith('/assets/asset-9')) {
+      return http.Response(jsonEncode({'id': 'asset-9', 'libraryId': null}), 200);
+    }
+    return http.Response('', 404);
+  });
+
+  test('returns the existing asset id when the final PATCH finds the file already uploaded', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: finalPatchDuplicateServer()),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    // The server removed upload uuid-1; the asset is the existing one (issue #24).
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-9');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('reports an error, not the upload id, when the final PATCH duplicate cannot be found', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: finalPatchDuplicateServer(bulkCheckStatus: 500)),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    // The upload id may name no asset, so it must not be reported as one; the
+    // next run's create finds the duplicate (issue #24).
+    expect(result.isSuccess, false);
+    expect(result.remoteAssetId, isNull);
+    expect(result.errorMessage, 'Asset already uploaded');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('reports a full quota on create with the message that stops the backup run', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
