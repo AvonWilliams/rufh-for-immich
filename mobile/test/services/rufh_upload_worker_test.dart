@@ -1318,6 +1318,54 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('reports a full quota on create with the message that stops the backup run', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        // What the server's exception filter sends for the quota check.
+        return http.Response(
+          jsonEncode({'message': 'Quota has been exceeded!'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    // ForegroundUploadService stops the run on exactly this text, as it does
+    // for the legacy upload (issue #23).
+    expect(result.isSuccess, false);
+    expect(result.statusCode, 400);
+    expect(result.errorMessage, 'Quota has been exceeded!');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('returns a legacy fallback (not an error) when the server 405s the create', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

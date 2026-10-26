@@ -125,6 +125,20 @@ void main() {
       );
     });
 
+    test('keeps the server message of a plain 400 as detail (issue #23)', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({'message': 'Quota has been exceeded!'}),
+        ),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.statusCode, 400);
+      expect(result.detail, 'Quota has been exceeded!');
+    });
+
     test('maps 460, 503 and 405', () async {
       expect(
         (await RufhClient(

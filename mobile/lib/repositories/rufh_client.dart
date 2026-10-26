@@ -381,7 +381,17 @@ class RufhClient {
     if (type == 'inconsistent-upload-length') {
       return const RufhResult(RufhStatus.inconsistentLength, statusCode: 400);
     }
-    return const RufhResult(RufhStatus.failure, statusCode: 400);
+    // Keep the server's message, as the legacy upload does: the backup run
+    // stops on "Quota has been exceeded!" (issue #23).
+    return RufhResult(RufhStatus.failure, statusCode: 400, detail: _message(body));
+  }
+
+  static String? _message(String body) {
+    try {
+      return (jsonDecode(body) as Map<String, dynamic>)['message'] as String?;
+    } catch (_) {
+      return null;
+    }
   }
 
   static String? _parseAssetId(String body) {
