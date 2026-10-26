@@ -548,7 +548,17 @@ export class AssetUploadService extends BaseService {
       // example a legacy upload of the same file). The upload is removed and the client is told "already completed".
       // Not possible in the original PR and the build-plan document, where the legacy upload is told "duplicate"
       // instead (issue #1).
+      // RUFH-FIX step 59: the rolled-back completion did not link anything, so link the existing asset like the
+      // multipart duplicate does (issue #74). Only here, where the checksum was verified against the received bytes:
+      // the duplicate answer at start relies on the checksum the client declares, so linking there would let a
+      // shared-link guest add any asset whose checksum it knows. The checksum is read before the cancel removes the
+      // upload; the link runs after it, so a failing link cannot leave the upload behind.
+      const upload = sharedLink ? await this.assetUploadRepository.get(id, ownerId) : undefined;
+      const existingId = upload && (await this.assetRepository.getUploadAssetIdByChecksum(ownerId, upload.checksum));
       await this.onCancel(id, path, ownerId);
+      if (sharedLink && existingId) {
+        await this.addToSharedLink(sharedLink, existingId);
+      }
       return false;
     }
     if (!asset) {
@@ -676,6 +686,29 @@ export class AssetUploadService extends BaseService {
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
       title: 'inconsistent length values for upload',
+    });
+  }
+
+  // RUFH-FIX step 59: same as AssetMediaService.addToSharedLink (kept private there; copied so that no upstream file
+  // changes). A link with an album gets the asset in the album and an AlbumUpdate event, a link without one gets it
+  // directly.
+  private async addToSharedLink(sharedLink: AuthSharedLink, assetId: string) {
+    if (!sharedLink.albumId) {
+      await this.sharedLinkRepository.addAssets(sharedLink.id, [assetId]);
+      return;
+    }
+
+    const album = await this.albumRepository.getById(sharedLink.albumId);
+    if (!album) {
+      return;
+    }
+
+    await this.albumRepository.addAssetIds(album.id, [assetId]);
+    const userIds = album.albumUsers.map(({ user }) => user.id);
+    await this.eventRepository.emit('AlbumUpdate', {
+      id: album.id,
+      userIds,
+      recipientIds: userIds,
     });
   }
 

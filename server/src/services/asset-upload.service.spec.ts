@@ -396,6 +396,19 @@ describe(AssetUploadService.name, () => {
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX step 59: the duplicate answer at start relies on the checksum the client declares, so it must not add
+    // the existing asset to the shared link: that would let a guest add any asset whose checksum it knows (issue #74)
+    it('should not add the existing asset to the shared link when a shared-link upload starts as a duplicate', async () => {
+      const res = createRes();
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
+
+      await sut.startUpload(authStub.adminSharedLink, newRequest(data), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.sharedLink.addAssets).not.toHaveBeenCalled();
+      expect(mocks.album.addAssetIds).not.toHaveBeenCalled();
+    });
+
     it('should point a resumable client to the unfinished upload of the same file', async () => {
       const existingId = factory.uuid();
       const res = createRes();
@@ -1524,6 +1537,50 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
       expect(mocks.event.emit).not.toHaveBeenCalled();
       expect(mocks.job.queue).not.toHaveBeenCalled();
+    });
+
+    it('should add the existing asset to the shared link when the upload turns out to be a duplicate', async () => {
+      const existingId = factory.uuid();
+      const checksum = Buffer.from('checksum');
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.get.mockResolvedValue({ checksum } as any);
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(existingId);
+      mocks.sharedLink.addAssets.mockResolvedValue([]);
+      const { sharedLink, user } = authStub.adminSharedLink;
+
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: user.id, sharedLink, size: 1024 }),
+      ).resolves.toBe(false);
+
+      expect(mocks.asset.getUploadAssetIdByChecksum).toHaveBeenCalledWith(user.id, checksum);
+      expect(mocks.sharedLink.addAssets).toHaveBeenCalledWith(sharedLink.id, [existingId]);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, user.id);
+      // the link runs after the cancel, so a failing link cannot leave the upload behind
+      expect(mocks.assetUpload.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.sharedLink.addAssets.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('should add the existing asset to the shared album when the upload turns out to be a duplicate', async () => {
+      const existingId = factory.uuid();
+      const albumId = factory.uuid();
+      const userId = factory.uuid();
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.get.mockResolvedValue({ checksum: Buffer.from('checksum') } as any);
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(existingId);
+      mocks.album.getById.mockResolvedValue({ id: albumId, albumUsers: [{ user: { id: userId } }] } as any);
+      const sharedLink = { ...authStub.adminSharedLink.sharedLink, albumId };
+
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.admin.user.id, sharedLink, size: 1024 }),
+      ).resolves.toBe(false);
+
+      expect(mocks.album.addAssetIds).toHaveBeenCalledWith(albumId, [existingId]);
+      expect(mocks.event.emit).toHaveBeenCalledWith('AlbumUpdate', {
+        id: albumId,
+        userIds: [userId],
+        recipientIds: [userId],
+      });
     });
 
     it('should retry job queueing on transient failures', async () => {
