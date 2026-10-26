@@ -302,6 +302,11 @@ class RufhClient {
             retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
             statusCode: status,
           );
+        case 405:
+          // Same as create and append: something in front of the server does
+          // not allow the upload route (issue #26). The server never sends 405,
+          // and in maintenance mode it answers 404.
+          return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
         default:
           return RufhResult(RufhStatus.failure, statusCode: status);
       }

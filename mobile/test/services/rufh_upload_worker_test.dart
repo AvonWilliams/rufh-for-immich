@@ -1358,6 +1358,62 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('returns a legacy fallback when the resume HEAD of a stored reservation gets 405', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    final methods = <String>[];
+    final client = MockClient((request) async {
+      methods.add(request.method);
+      return http.Response('', 405);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    // Same as a 405 on create or append: no RUFH here, fall back (issue #26).
+    expect(result.isLegacyFallback, true);
+    expect(methods, ['HEAD']);
+    expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.legacy);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('returns a legacy fallback (not an error) when a stock server 404s the create', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

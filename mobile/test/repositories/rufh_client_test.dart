@@ -287,6 +287,13 @@ void main() {
       );
     });
 
+    test('maps 405 to legacyFallback like create and append (issue #26)', () async {
+      final result = await RufhClient(httpClient: clientReturning(405)).getOffset(uploadId: 'uuid-1');
+
+      expect(result.status, RufhStatus.legacyFallback);
+      expect(result.statusCode, 405);
+    });
+
     test('a stalled HEAD aborts at headTimeout as failure (A6)', () async {
       // Never answers, so `send` stays pending until headTimeout fires. Maps to
       // `failure`, which the worker retries rather than failing the upload.
