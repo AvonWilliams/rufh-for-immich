@@ -98,6 +98,7 @@ class ForegroundUploadService {
     UploadCallbacks callbacks = const UploadCallbacks(),
     bool useSequentialUpload = false,
   }) async {
+    await _dropStaleReservations();
     final candidates = await _backupRepository.getCandidates(userId);
     if (candidates.isEmpty) {
       return;
@@ -574,6 +575,47 @@ class ForegroundUploadService {
       );
     } catch (e) {
       return UploadResult.error(errorMessage: e.toString());
+    }
+  }
+
+  /// RUFH-FIX #28: removes local resumable reservations that can never be used again because their content is already
+  /// on the server (it got there another way, or the answer to its completion was lost). Such an asset is no longer a
+  /// candidate, so [uploadSingleAsset] never runs for it to remove the row.
+  /// - A still's row goes only when the asset has a remote copy AND the row's checksum equals the local checksum, so a
+  ///   reservation for changed content is kept.
+  /// - A live photo's motion-video row goes when its still has a remote copy: the motion video is only uploaded
+  ///   together with its still, which is no longer a candidate.
+  /// - A row with no local asset (a share intent, or a file deleted from the device) is kept.
+  /// Nothing is sent to the server; a server row, if any, keeps its quota until the server's stale-upload cleanup. Each
+  /// row is checked on its own, and a failure is logged and does not stop the run.
+  Future<void> _dropStaleReservations() async {
+    const motionSuffix = ':livePhotoVideo';
+    final Set<String> keys;
+    try {
+      keys = await _rufhUploadRepository.getInFlightLocalAssetIds();
+    } catch (error, stackTrace) {
+      _logger.warning('Could not list resumable reservations', error, stackTrace);
+      return;
+    }
+    for (final key in keys) {
+      try {
+        final isMotion = key.endsWith(motionSuffix);
+        final local = await _assetService.getLocalAsset(
+          isMotion ? key.substring(0, key.length - motionSuffix.length) : key,
+        );
+        if (local?.remoteId == null) {
+          continue;
+        }
+        if (!isMotion) {
+          final row = await _rufhUploadRepository.getByLocalAssetId(key);
+          if (row == null || row.checksum != local!.checksum) {
+            continue;
+          }
+        }
+        await _rufhUploadRepository.deleteByLocalAssetId(key);
+      } catch (error, stackTrace) {
+        _logger.warning('Could not check resumable reservation $key', error, stackTrace);
+      }
     }
   }
 

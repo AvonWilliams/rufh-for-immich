@@ -401,6 +401,47 @@ void main() {
   });
 
   group('uploadCandidates queue rules (A9)', () {
+    // RUFH-FIX #28: a reservation whose asset reached the server another way is stale; the asset is no longer a
+    // candidate, so uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
+    test('removes reservations of assets the server already has when a run starts', () async {
+      await db.delete(db.rufhUploadEntity).go();
+      when(() => mockBackupRepository.getCandidates(any())).thenAnswer((_) async => []);
+      final backedUp = LocalAssetStub.image1.copyWith(checksum: 'AAAA', remoteId: 'r1');
+      final edited = LocalAssetStub.image2.copyWith(checksum: 'BBBB', remoteId: 'r2');
+      const pendingId = 'pending-asset';
+      const failingId = 'failing-asset';
+      const shareKey = 'share-intent-path-hash';
+      final keys = [backedUp.id, '${backedUp.id}:livePhotoVideo', edited.id, pendingId, failingId, shareKey];
+      for (final key in keys) {
+        await db.rufhUploadRepository.upsert(
+          RufhUploadEntityCompanion.insert(
+            localAssetId: key,
+            server: 'http://demo.immich.app',
+            uploadUrl: 'http://demo.immich.app/api/upload/$key',
+            uploadLength: 100,
+            checksum: 'AAAA',
+            sourceModifiedAt: DateTime(2025),
+            createdAt: DateTime(2025),
+          ),
+        );
+      }
+      when(() => mockAssetService.getLocalAsset(backedUp.id)).thenAnswer((_) async => backedUp);
+      // the server has a copy, but of other content than the reservation (row 'AAAA', local 'BBBB')
+      when(() => mockAssetService.getLocalAsset(edited.id)).thenAnswer((_) async => edited);
+      when(() => mockAssetService.getLocalAsset(pendingId)).thenAnswer((_) async => LocalAssetStub.image2);
+      when(() => mockAssetService.getLocalAsset(failingId)).thenThrow(Exception('read failed'));
+      when(() => mockAssetService.getLocalAsset(shareKey)).thenAnswer((_) async => null);
+
+      await sut.uploadCandidates('user-id', Completer<void>());
+
+      expect(await db.rufhUploadRepository.getByLocalAssetId(backedUp.id), isNull);
+      expect(await db.rufhUploadRepository.getByLocalAssetId('${backedUp.id}:livePhotoVideo'), isNull);
+      for (final kept in [edited.id, pendingId, failingId, shareKey]) {
+        expect(await db.rufhUploadRepository.getByLocalAssetId(kept), isNotNull, reason: kept);
+      }
+      verify(() => mockAssetService.getLocalAsset(shareKey)).called(1);
+    });
+
     test('processes in-flight (resumable) candidates before fresh ones', () async {
       when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
       when(() => mockBackupRepository.getCandidates(any())).thenAnswer(
