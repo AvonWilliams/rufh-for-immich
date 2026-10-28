@@ -239,6 +239,24 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id });
     });
 
+    // RUFH-FIX step 66: a failure to record the activity must not stop the completion of the last part (issue #46)
+    it('should complete the last part when recording the activity fails', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
+      mocks.assetUpload.touch.mockRejectedValue(new Error('connection terminated'));
+
+      await sut.resumeUpload(authStub.user1, newRequest('0123456789'), res, id, {
+        ...finalDto,
+        uploadOffset: 90,
+      } as any);
+
+      expect(mocks.crypto.hashFile).toHaveBeenCalled();
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith({ id });
+    });
+
     it('should not let a conventional upload complete an unfinished upload that was started with another length', async () => {
       const data = 'data';
       const res = createRes();
@@ -545,6 +563,31 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.assetUpload.touch).toHaveBeenCalledTimes(1);
       expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
+    });
+
+    // RUFH-FIX step 66: the activity time is bookkeeping only; a failure to record it must not turn a correct write
+    // into a 500 (issue #46)
+    it('should answer the written offset when recording the activity fails', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
+      mocks.assetUpload.touch.mockRejectedValue(new Error('connection terminated'));
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
+
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
+      expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining(id));
+    });
+
+    it('should keep the error of a cut-off request when recording the activity also fails', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      mocks.assetUpload.touch.mockRejectedValue(new Error('connection terminated'));
+
+      await expect(
+        sut.resumeUpload(authStub.user1, newRequest('da'), createRes(), id, appendDto as any),
+      ).rejects.toThrow('Request closed before all data received');
     });
 
     it('should not record activity for a request that writes nothing', async () => {

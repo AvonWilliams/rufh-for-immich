@@ -261,7 +261,10 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
         // the bytes that did arrive stay on disk. The cleanup of stale uploads goes by this time (see
         // AssetUploadRepository.streamStale for the alternative). A status request (HEAD) does not count.
-        await this.assetUploadRepository.touch(id, auth.user.id);
+        // RUFH-FIX step 66: the time is bookkeeping only; a failure is logged and the answer follows the data (issue #46).
+        await this.assetUploadRepository.touch(id, auth.user.id).catch((error: Error) => {
+          this.logger.warn(`Could not record activity of upload ${id}: ${error.message}`);
+        });
       }
       this.setCompleteHeader(res, version, uploadComplete);
       if (!uploadComplete) {
