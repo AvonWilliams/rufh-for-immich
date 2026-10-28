@@ -212,6 +212,59 @@ describe(AssetUploadBootstrapService.name, () => {
       expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
     });
 
+    // RUFH-FIX step 71: a row that cannot be locked still holds its bytes; when it later completes or is cancelled its
+    // size is taken off the gauge, so it must have been counted here (issue #81)
+    it('should seed the gauge with a row whose upload lock cannot be taken', async () => {
+      const locked = row();
+      const other = row();
+      streamRows(mocks, [locked, other]);
+      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.get.mockImplementation((id) =>
+        Promise.resolve(record(`/upload/${id}/file.jpg`, id === locked.id ? 2 * MIB : 3 * MIB) as any),
+      );
+      mocks.storage.stat.mockResolvedValue({ size: 1 * MIB } as any);
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
+    });
+
+    it('should not seed the gauge with a row that is gone after its lock wait failed', async () => {
+      const upload = row();
+      streamRows(mocks, [upload]);
+      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 0);
+    });
+
+    it('should log a row that cannot be read again after its lock wait failed', async () => {
+      const upload = row();
+      streamRows(mocks, [upload]);
+      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.get.mockRejectedValue(new Error('connection terminated'));
+
+      await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        `Could not count partial upload ${upload.id} in the gauge: connection terminated`,
+      );
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 0);
+    });
+
+    it('should count a row once when its file cannot be read after it was counted', async () => {
+      const upload = row();
+      streamRows(mocks, [upload]);
+      mocks.assetUpload.get.mockResolvedValue(record(`/upload/${upload.id}/file.jpg`, 2 * MIB) as any);
+      mocks.storage.stat.mockRejectedValue(Object.assign(new Error('Permission denied'), { code: 'EACCES' }));
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 2 * MIB);
+    });
+
     it('should count and log a round-down', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;

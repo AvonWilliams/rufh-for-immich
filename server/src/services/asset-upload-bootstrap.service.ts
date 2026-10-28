@@ -40,6 +40,9 @@ export class AssetUploadBootstrapService {
     let partialBytes = 0;
     const uploads = this.assetUploadRepository.streamAll();
     for await (const upload of uploads) {
+      // RUFH-FIX step 71: a row that could not be counted under the lock but still exists holds its bytes and is taken
+      // off the gauge when it completes or is cancelled, so it is counted after a re-read; counted once (issue #81)
+      let counted = false;
       // RUFH-FIX step 57: one row that cannot be locked, stat'ed or truncated must not abort AppBootstrap, which would
       // exit the whole process and crash-loop on restart (issue #72). Log it, skip it, and leave it for the cleanup.
       try {
@@ -51,6 +54,7 @@ export class AssetUploadBootstrapService {
             return;
           }
           partialBytes += record.size;
+          counted = true;
           let size: number;
           try {
             const stat = await this.storageRepository.stat(record.path);
@@ -85,6 +89,13 @@ export class AssetUploadBootstrapService {
           await this.storageRepository.truncate(record.path, boundary);
         });
       } catch (error: any) {
+        if (!counted) {
+          const current = await this.assetUploadRepository.get(upload.id, upload.ownerId).catch((readError: Error) => {
+            this.logger.error(`Could not count partial upload ${upload.id} in the gauge: ${readError.message}`);
+            return null;
+          });
+          partialBytes += current?.size ?? 0;
+        }
         this.logger.error(`Failed to round down partial upload ${upload.id}: ${error.message}`);
       }
     }
