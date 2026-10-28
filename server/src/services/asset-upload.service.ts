@@ -624,6 +624,11 @@ export class AssetUploadService extends BaseService {
   private addRequest(assetId: string, req: Readable, startTime: Date) {
     const activeRequest = holdUploadRequest(req, startTime);
     this.abortExistingRequest(assetId, startTime);
+    // RUFH-FIX step 68: 'close' is emitted only once (see pipe), so a request that is already closed is not put on the
+    // list: its listener would never take it off again (issue #47). The older request is still aborted.
+    if (req.closed) {
+      return;
+    }
     this.activeRequests.set(assetId, activeRequest);
     req.on('close', () => {
       if (this.activeRequests.get(assetId)?.req === req) {

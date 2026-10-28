@@ -6,6 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { holdUploadRequest } from 'src/utils/upload-abort.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
@@ -36,6 +37,12 @@ const newRequest = (data?: string) => {
   const req = new PassThrough();
   req.end(data);
   return req;
+};
+// RUFH-FIX step 68: a mock for the last call before a request is registered; the client goes away during it
+const closeOnCall = (req: PassThrough) => async () => {
+  req.destroy();
+  await once(req, 'close');
+  return new Date();
 };
 const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
@@ -282,6 +289,76 @@ describe(AssetUploadService.name, () => {
 
       expectUploadKept(res);
       expect(mocks.storage.createWriteStream).not.toHaveBeenCalled();
+    });
+  });
+
+  // RUFH-FIX step 68: Node emits 'close' once, so a request that closed before it was registered must not stay on the
+  // list of running requests (issue #47)
+  describe('request closed before it is registered', () => {
+    const id = factory.uuid();
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+    });
+
+    it('should not keep a resume request on the list', async () => {
+      const req = new PassThrough();
+      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      const appendDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, version: 8 };
+
+      await sut.resumeUpload(authStub.user1, req, createRes(), id, appendDto as any).catch(() => {});
+
+      expect(req.closed).toBe(true);
+      expect(mocks.database.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
+      expect((sut as any).activeRequests.has(id)).toBe(false);
+    });
+
+    it('should still abort the older request of the same upload', async () => {
+      const older = new PassThrough();
+      (sut as any).activeRequests.set(id, holdUploadRequest(older, new Date(Date.now() - 60_000)));
+      const req = new PassThrough();
+      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      const appendDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, version: 8 };
+
+      await sut.resumeUpload(authStub.user1, req, createRes(), id, appendDto as any).catch(() => {});
+
+      expect(older.destroyed).toBe(true);
+      expect((sut as any).activeRequests.has(id)).toBe(false);
+    });
+
+    it('should not keep a start request on the list', async () => {
+      const req = new PassThrough();
+      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.crypto.randomUUID.mockReturnValue(id);
+      const data = 'data';
+
+      await sut
+        .startUpload(authStub.user1, req, createRes(), {
+          version: 8,
+          isComplete: false,
+          assetData: {
+            filename: 'test.jpg',
+            deviceAssetId: 'device-asset-1',
+            deviceId: 'device-1',
+            fileCreatedAt: new Date('2025-01-01T00:00:00Z'),
+            fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
+            isFavorite: false,
+          },
+          checksum: createHash('sha1').update(data).digest(),
+          uploadLength: data.length,
+          contentLength: data.length,
+        } as any)
+        .catch(() => {});
+
+      expect(req.closed).toBe(true);
+      expect(mocks.database.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
+      expect((sut as any).activeRequests.has(id)).toBe(false);
     });
   });
 
