@@ -35,7 +35,8 @@ export const armUploadRequestTimers = (
     idleTimer = setTimeout(() => expire('idle'), idleMs);
   };
 
-  const ceilingTimer = setTimeout(() => expire('ceiling'), ceilingMs);
+  // RUFH-FIX step 69: a ceiling of 0 is no ceiling; the idle timeout still applies (conventional uploads, issue #65)
+  const ceilingTimer = ceilingMs > 0 ? setTimeout(() => expire('ceiling'), ceilingMs) : undefined;
   req.on('data', armIdle);
   req.once('end', clear);
   req.once('close', clear);

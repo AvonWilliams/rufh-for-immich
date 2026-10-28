@@ -111,4 +111,28 @@ describe('armUploadRequestTimers', () => {
 
     expect(onExpire).toHaveBeenCalledWith('idle');
   });
+
+  // RUFH-FIX step 69: a conventional upload keeps the idle guard but has no ceiling (issue #65)
+  it('should not arm a ceiling of 0, but keep the idle timeout', () => {
+    const onExpire = vi.fn();
+    armUploadRequestTimers(req, { ceilingMs: 0, idleMs, onExpire });
+
+    vi.advanceTimersByTime(idleMs - 1);
+    req.write('chunk');
+    vi.advanceTimersByTime(ceilingMs * 10);
+    expect(onExpire.mock.calls).toEqual([['idle']]);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should never cut a ceiling of 0 while data keeps arriving', () => {
+    armUploadRequestTimers(req, { ceilingMs: 0, idleMs });
+
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(idleMs - 1);
+      req.write('chunk');
+    }
+
+    expect(destroy).not.toHaveBeenCalled();
+  });
 });

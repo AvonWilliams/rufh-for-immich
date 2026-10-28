@@ -142,8 +142,10 @@ export class AssetUploadService extends BaseService {
       const writeStream = isDuplicate
         ? this.storageRepository.createWriteStream(path, { flush: true })
         : this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+      // RUFH-FIX step 69: a conventional client cannot resume, so a ceiling would break a long upload that keeps
+      // sending data; it keeps the idle timeout, as before step 50, which frees the upload lock when it stalls (#65)
       armUploadRequestTimers(req, {
-        ceilingMs: backup.upload.requestTimeoutCeilingMs,
+        ceilingMs: isResumable ? backup.upload.requestTimeoutCeilingMs : 0,
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
       });

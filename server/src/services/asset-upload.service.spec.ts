@@ -7,6 +7,7 @@ import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { holdUploadRequest } from 'src/utils/upload-abort.js';
+import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
@@ -38,6 +39,12 @@ const newRequest = (data?: string) => {
   req.end(data);
   return req;
 };
+// RUFH-FIX step 69: the real timers, recorded, so a test can see whether a request got them (issue #65)
+vitest.mock('src/utils/upload-timer.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('src/utils/upload-timer.js')>();
+  return { ...actual, armUploadRequestTimers: vitest.fn(actual.armUploadRequestTimers) };
+});
+
 // RUFH-FIX step 68: a mock for the last call before a request is registered; the client goes away during it
 const closeOnCall = (req: PassThrough) => async () => {
   req.destroy();
@@ -552,6 +559,33 @@ describe(AssetUploadService.name, () => {
         undefined,
       );
       expect(res.send).toHaveBeenCalledWith({ id: existingId });
+    });
+
+    // RUFH-FIX step 69: a conventional client cannot resume, so a ceiling would break a long upload that keeps sending
+    // data; it keeps the idle timeout, which frees the upload lock when the client stalls (issue #65)
+    it('should give a conventional upload the idle timeout but no ceiling', async () => {
+      vitest.mocked(armUploadRequestTimers).mockClear();
+
+      await sut.startUpload(authStub.user1, newRequest(data), createRes(), conventionalDto);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalled();
+      expect(armUploadRequestTimers).toHaveBeenCalledTimes(1);
+      expect(armUploadRequestTimers).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ ceilingMs: 0, idleMs: 30_000 }),
+      );
+    });
+
+    it('should give a resumable upload both request timers', async () => {
+      vitest.mocked(armUploadRequestTimers).mockClear();
+
+      await sut.startUpload(authStub.user1, newRequest(data), createRes(), startDto);
+
+      expect(armUploadRequestTimers).toHaveBeenCalledTimes(1);
+      expect(armUploadRequestTimers).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ ceilingMs: 85_000, idleMs: 30_000 }),
+      );
     });
 
     it('should answer completed-upload for a conventional upload when the unfinished upload is gone under the lock', async () => {
