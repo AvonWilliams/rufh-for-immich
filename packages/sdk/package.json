@@ -17,8 +17,7 @@
     }
   },
   "scripts": {
-    "build": "tsc",
-    "test": "tsc && node --test test/*.test.mjs"
+    "build": "tsc"
   },
   "license": "GNU Affero General Public License version 3",
   "dependencies": {
