@@ -36,8 +36,9 @@ import { Observable, tap } from 'rxjs';
 // on the upload controller (it has to write the answer itself or call the global filter); a wrapper around
 // `withUuidLock` in the upload service (four call sites in the service, the first idea in the issue); a class of
 // their own for the two errors (exact, but one more hook in `database.repository.ts`).
-// Limits: a 503 that is added to these routes later gets the header too; a browser on another origin cannot read it
-// (the server sends no `Access-Control-Expose-Headers`; the same holds for `Upload-Offset` and `Location`); a server
+// Limits: a 503 that is added to these routes later gets the header too; a browser on another origin can read it only
+// in development mode, where `enableCors` lists it (with `Upload-Offset`, `Upload-Limit`, `Upload-Complete`,
+// `Upload-Length`, `Location` and `Accept-Patch`) in `Access-Control-Expose-Headers` (see `app.common.ts`); a server
 // without this change does not send it, so a client must treat the header as optional.
 export const UPLOAD_RETRY_AFTER_SECONDS = 5;
 
