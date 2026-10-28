@@ -410,6 +410,42 @@ describe(AssetUploadService.name, () => {
       await patch.catch(() => {});
     });
 
+    // RUFH-FIX [#52]: the substance of the overtake: the offset a HEAD answers must be the one the file ends with
+    it('should not append the bytes of a cut PATCH that a HEAD has already measured', async () => {
+      const gate = blockedGet();
+      const chunks: Buffer[] = [];
+      mocks.assetUpload.get.mockImplementationOnce(async () => {
+        await gate.released;
+        return newUpload();
+      });
+      mocks.storage.stat.mockImplementation(() => Promise.resolve({ size: chunks.reduce((n, c) => n + c.length, 0) }));
+      mocks.storage.createOrAppendWriteStream.mockReturnValue(
+        new Writable({
+          write: (chunk: Buffer, _encoding, callback) => {
+            chunks.push(chunk);
+            callback();
+          },
+        }),
+      );
+
+      const patchReq = new PassThrough();
+      patchReq.write('data');
+      const patch = sut.resumeUpload(owner, patchReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.assetUpload.get).toHaveBeenCalledTimes(1));
+
+      const before = createRes();
+      await sut.getUploadStatus(owner, before, id, { version: 8 } as any);
+      gate.release();
+      await patch.catch(() => {});
+
+      const after = createRes();
+      await sut.getUploadStatus(owner, after, id, { version: 8 } as any);
+
+      expect(chunks).toHaveLength(0);
+      expect(before.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
+      expect(after.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
+    });
+
     it('should abort the PATCH still checking ownership when a newer PATCH arrives, not the other way round', async () => {
       const gate = blockedGet();
       mocks.assetUpload.get.mockImplementationOnce(async () => {
