@@ -50,6 +50,25 @@ describe(AssetUploadBootstrapService.name, () => {
       ]);
     });
 
+    // RUFH-FIX step 70: a file longer than its stored size is cut to that size and finished like a whole file; the
+    // finalise job's checksum check decides whether it becomes an asset (issue #66, case moved in from #41)
+    it('should cut a file longer than its stored size to that size and queue the finalise job', async () => {
+      const upload = row();
+      const path = `/upload/${upload.id}/file.jpg`;
+      streamRows(mocks, [upload]);
+      mocks.assetUpload.get.mockResolvedValue(record(path, MIB + 500) as any);
+      mocks.storage.stat.mockResolvedValue({ size: 3 * MIB + 7 } as any);
+
+      await sut.roundDownPartialUploads();
+
+      expect(mocks.storage.truncate).toHaveBeenCalledTimes(1);
+      expect(mocks.storage.truncate).toHaveBeenCalledWith(path, MIB + 500);
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.rounddowns', 1);
+      expect(mocks.job.queueAll).toHaveBeenCalledWith([
+        { name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } },
+      ]);
+    });
+
     it('should round a torn tail down to a 1 MiB boundary', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;

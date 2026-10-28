@@ -62,6 +62,14 @@ export class AssetUploadBootstrapService {
             }
             throw error;
           }
+          // RUFH-FIX step 70: more bytes than were declared can only be a fault; keep the declared length and let the
+          // finalise job's checksum check decide (issue #66, case moved in from #41)
+          if (size > record.size) {
+            this.logger.log(`Cutting partial upload ${upload.id} from ${size} to its stored size ${record.size} bytes`);
+            await this.storageRepository.truncate(record.path, record.size);
+            this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
+            size = record.size;
+          }
           if (size === record.size) {
             // Already whole: finish it in the background so a large re-hash does not block startup.
             jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
