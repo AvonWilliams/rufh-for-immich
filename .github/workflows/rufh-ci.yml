@@ -54,3 +54,23 @@ jobs:
 
       - name: Run ci-medium
         run: mise run ci-medium
+
+  sdk-unit-tests:
+    name: Unit Test SDK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install and build
+        run: mise //:sdk:install && mise //:sdk:build
+
+      - name: Run tests
+        run: pnpm --filter @immich/sdk test

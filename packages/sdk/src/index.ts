@@ -62,16 +62,33 @@ export const jsonOnly =
     }
 
     const contentType = response.headers.get('content-type');
-    if (!contentType?.includes('json')) {
-      throw new MalformedResponseError(
-        'Expected a JSON response',
-        response.url,
-        response.status,
-        contentType,
-      );
+    if (contentType?.includes('json')) {
+      return response;
     }
 
-    return response;
+    // RUFH-FIX [#62]: the resumable-upload start answers 201 with an empty body, no content type and no
+    // content-length (the body arrives chunked), and that is not an error. Only the statuses whose body may legally
+    // be empty qualify, and only when no length says otherwise, so an empty 200 or an empty error answer is still
+    // reported. Read a copy, so the caller keeps an unread body; only a non-JSON answer gets here at all.
+    const mayBeEmpty =
+      response.status === 201 ||
+      response.status === 202 ||
+      response.status === 205;
+    const declaredLength = response.headers.get('content-length');
+    if (
+      mayBeEmpty &&
+      (declaredLength === null || declaredLength === '0') &&
+      (await response.clone().text()) === ''
+    ) {
+      return response;
+    }
+
+    throw new MalformedResponseError(
+      'Expected a JSON response',
+      response.url,
+      response.status,
+      contentType,
+    );
   };
 
 export const setFetch = (impl: typeof fetch) => {
