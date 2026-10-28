@@ -58,9 +58,9 @@ const VIDEO_SIZE = 700;
 const FILE_CREATED_AT = new Date('2025-01-02T03:04:05.000Z');
 const FILE_MODIFIED_AT = new Date('2025-01-03T03:04:05.000Z');
 
-const setup = (database = defaultDatabase) => {
+const setup = () => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
-    database,
+    database: defaultDatabase,
     real: [
       AssetUploadRepository,
       AssetRepository,
@@ -80,7 +80,7 @@ const setup = (database = defaultDatabase) => {
     ],
   });
   const { sut: legacy, ctx: legacyCtx } = newMediumService(AssetMediaService, {
-    database,
+    database: defaultDatabase,
     real: [AccessRepository, AlbumRepository, AssetRepository, SharedLinkRepository, UserRepository],
     mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
