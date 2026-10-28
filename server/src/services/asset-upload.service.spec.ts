@@ -418,7 +418,9 @@ describe(AssetUploadService.name, () => {
         await gate.released;
         return newUpload();
       });
-      mocks.storage.stat.mockImplementation(() => Promise.resolve({ size: chunks.reduce((n, c) => n + c.length, 0) }));
+      mocks.storage.stat.mockImplementation(() =>
+        Promise.resolve({ size: chunks.reduce((n, c) => n + c.length, 0) } as any),
+      );
       mocks.storage.createOrAppendWriteStream.mockReturnValue(
         new Writable({
           write: (chunk: Buffer, _encoding, callback) => {
