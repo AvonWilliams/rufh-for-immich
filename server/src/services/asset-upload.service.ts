@@ -20,6 +20,7 @@ import { mimeTypes } from 'src/utils/mime-types.js';
 import { withRetry } from 'src/utils/misc.js';
 import {
   HeldUploadRequest,
+  UploadRequestRegistration,
   holdUploadRequest,
   isUploadAbortNewer,
   isUploadCompleting,
@@ -58,11 +59,16 @@ export class AssetUploadService extends BaseService {
     if (isUploadCompleting(entry)) {
       return true;
     }
+    // RUFH-FIX [#80]: a request that has not recorded its start time is still in its ownership check; an event from
+    // another API process cannot be ordered against it, so it is left alone (it fails its check or waits for the lock).
+    // Inside one process a request is ordered by arrival, not by this time (see abortExistingRequest).
+    if (!entry.startTime) {
+      return true;
+    }
     // RUFH-FIX [step 27]: from another API process the time arrives as a string, and `string > Date` is always
     // false, so that request was never aborted (issue #24). The rule and the alternatives: utils/upload-abort.ts
     if (isUploadAbortNewer(abortTime, entry.startTime)) {
-      entry.req.destroy();
-      this.activeRequests.delete(assetId);
+      this.abortHeldRequest(assetId, entry);
     }
     return true;
   }
@@ -109,7 +115,11 @@ export class AssetUploadService extends BaseService {
       this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
     }
 
-    this.addRequest(id, req, await this.databaseRepository.now());
+    // RUFH-FIX [#80]: the id of a new upload exists only after onStart, so this request cannot be put on the list
+    // before its first query; from this point it takes the place of an older request and aborts it (see
+    // registerRequest/confirmRequest).
+    const registration = this.registerRequest(id, req);
+    this.confirmRequest(id, registration, await this.databaseRepository.now());
     await this.databaseRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
@@ -192,15 +202,22 @@ export class AssetUploadService extends BaseService {
   async resumeUpload(auth: AuthDto, req: Readable, res: Response, id: string, dto: ResumeUploadDto): Promise<void> {
     // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
     requireUploadAccess(auth);
+    // RUFH-FIX [#80]: on the list before the first database query, so a request that arrives a millisecond later sees
+    // this one instead of overtaking it (issue #80). Registering aborts nothing: that waits for the ownership check
+    // below (issue #13), see confirmRequest.
+    const registration = this.registerRequest(id, req);
     this.logger.log(`Resuming upload userId=${auth.user.id} ${JSON.stringify(dto)}`, id);
     const { backup } = await this.getConfig({ withCache: true });
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
     this.setCompleteHeader(res, version, false);
-    // RUFH-FIX [step 22]: see cancelUpload. addRequest aborts the running request for this id.
+    // RUFH-FIX [step 22]: see cancelUpload. confirmRequest aborts the running request for this id, and only a caller
+    // who has the upload gets that far (issue #13).
     if (!(await this.assetUploadRepository.get(id, auth.user.id))) {
+      // RUFH-FIX [#80]: whoever came along in the meantime keeps the place (see unregisterRequest)
+      this.unregisterRequest(id, registration);
       return this.sendNoUpload(auth, id, res);
     }
-    this.addRequest(id, req, await this.databaseRepository.now());
+    this.confirmRequest(id, registration, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(id, async () => {
       const completionData = await this.assetUploadRepository.get(id, auth.user.id);
       if (!completionData) {
@@ -621,30 +638,75 @@ export class AssetUploadService extends BaseService {
     this.logger.warn(`Upload request cut off: ${reason} timeout`);
   }
 
-  // RUFH-FIX [#24]: startTime and abortTime both come from the database clock (passed in by the handler), so the
-  // abort comparison of two API processes never depends on the wall clock of either host.
-  private addRequest(assetId: string, req: Readable, startTime: Date) {
-    const activeRequest = holdUploadRequest(req, startTime);
-    this.abortExistingRequest(assetId, startTime);
+  // RUFH-FIX [#80]: the request goes on the list before the first database query of its handler (issue #80). Without
+  // that, a HEAD that arrives 1 ms after a PATCH whose ownership check is still running finds nothing to abort and
+  // answers the offset from before that PATCH; and a PATCH that registers late aborts a newer request, because the
+  // list is looked up again when the check has passed. Registering aborts nothing, so the ownership check still comes
+  // first (issue #13); the request that was on the list is aborted by confirmRequest.
+  private registerRequest(assetId: string, req: Readable): UploadRequestRegistration {
+    const previous = this.activeRequests.get(assetId);
+    const held = holdUploadRequest(req);
     // RUFH-FIX step 68: 'close' is emitted only once (see pipe), so a request that is already closed is not put on the
-    // list: its listener would never take it off again (issue #47). The older request is still aborted.
-    if (req.closed) {
-      return;
+    // list: its listener would never take it off again (issue #47). The request it displaced is still aborted.
+    if (!req.closed) {
+      this.activeRequests.set(assetId, held);
+      req.on('close', () => {
+        if (this.activeRequests.get(assetId) === held) {
+          this.activeRequests.delete(assetId);
+        }
+      });
     }
-    this.activeRequests.set(assetId, activeRequest);
-    req.on('close', () => {
-      if (this.activeRequests.get(assetId)?.req === req) {
-        this.activeRequests.delete(assetId);
-      }
-    });
+    return { held, previous };
   }
 
-  private abortExistingRequest(assetId: string, abortTime: Date) {
-    const abortEvent = { assetId, abortTime };
-    // only emit if we didn't just abort it ourselves
-    if (!this.onUploadAbort(abortEvent)) {
-      this.websocketRepository.serverSend('UploadAbort', abortEvent);
+  // RUFH-FIX [#80]: the request that was on the list when this one arrived is aborted here, after the ownership check,
+  // and never what is on the list now: a request that arrived later has taken the place and must not be cut by this
+  // older one. RUFH-FIX [#24]: startTime and abortTime both come from the database clock, so the abort comparison of
+  // two API processes never depends on the wall clock of either host.
+  private confirmRequest(assetId: string, { held, previous }: UploadRequestRegistration, startTime: Date) {
+    held.startTime = startTime;
+    if (previous) {
+      this.abortHeldRequest(assetId, previous);
+      return;
     }
+    // only emit if there was no request in this process to abort: another API process may hold one
+    this.websocketRepository.serverSend('UploadAbort', { assetId, abortTime: startTime });
+  }
+
+  // RUFH-FIX [#80]: a caller without the upload leaves the list as it found it, so the request it displaced stays
+  // abortable. Itself it aborted nothing (the ownership check comes first, issue #13).
+  private unregisterRequest(assetId: string, { held, previous }: UploadRequestRegistration) {
+    if (this.activeRequests.get(assetId) !== held) {
+      return;
+    }
+    if (previous && !previous.req.closed) {
+      this.activeRequests.set(assetId, previous);
+      return;
+    }
+    this.activeRequests.delete(assetId);
+  }
+
+  // RUFH-FIX [#80]: a request that is still receiving data is cut off; one that is completing is left alone (#40).
+  private abortHeldRequest(assetId: string, entry: HeldUploadRequest) {
+    if (isUploadCompleting(entry)) {
+      return;
+    }
+    entry.req.destroy();
+    if (this.activeRequests.get(assetId) === entry) {
+      this.activeRequests.delete(assetId);
+    }
+  }
+
+  // RUFH-FIX [#80]: a HEAD or DELETE puts nothing on the list, so it aborts whatever is there. That request arrived
+  // before this one (the list is in arrival order), so it is aborted even while its start time is still missing; no
+  // event is sent when something was aborted here.
+  private abortExistingRequest(assetId: string, abortTime: Date) {
+    const entry = this.activeRequests.get(assetId);
+    if (entry) {
+      this.abortHeldRequest(assetId, entry);
+      return;
+    }
+    this.websocketRepository.serverSend('UploadAbort', { assetId, abortTime });
   }
 
   private pipe(req: Readable, writeStream: Writable, size: number) {

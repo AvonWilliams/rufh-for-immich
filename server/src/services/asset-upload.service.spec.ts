@@ -51,6 +51,12 @@ const closeOnCall = (req: PassThrough) => async () => {
   await once(req, 'close');
   return new Date();
 };
+// RUFH-FIX [#80]: holds the ownership check of the first PATCH until the test has started the second request
+const blockedGet = () => {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  return { released, release: () => release() };
+};
 const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
@@ -366,6 +372,93 @@ describe(AssetUploadService.name, () => {
       expect(req.closed).toBe(true);
       expect(mocks.database.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
       expect((sut as any).activeRequests.has(id)).toBe(false);
+    });
+  });
+
+  // RUFH-FIX [#80]: a request goes on the list of running requests before its first database query, so a request that
+  // arrives a millisecond later sees it; the request it displaces is aborted only after its own ownership check
+  describe('requests that arrive while another one checks its ownership', () => {
+    const id = factory.uuid();
+    const owner = authStub.user1;
+    const patchDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
+
+    beforeEach(() => {
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+    });
+
+    it('should let a HEAD of the owner abort a PATCH that is still checking its ownership', async () => {
+      const gate = blockedGet();
+      mocks.assetUpload.get.mockImplementationOnce(async () => {
+        await gate.released;
+        return newUpload();
+      });
+
+      const patchReq = new PassThrough();
+      const patch = sut.resumeUpload(owner, patchReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.assetUpload.get).toHaveBeenCalledTimes(1));
+
+      const res = createRes();
+      await sut.getUploadStatus(owner, res, id, { version: 8 } as any);
+
+      expect(patchReq.destroyed).toBe(true);
+      expect(res.status).toHaveBeenCalledWith(204);
+
+      gate.release();
+      await patch.catch(() => {});
+    });
+
+    it('should abort the PATCH still checking ownership when a newer PATCH arrives, not the other way round', async () => {
+      const gate = blockedGet();
+      mocks.assetUpload.get.mockImplementationOnce(async () => {
+        await gate.released;
+        return newUpload();
+      });
+
+      const olderReq = new PassThrough();
+      const older = sut.resumeUpload(owner, olderReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.assetUpload.get).toHaveBeenCalledTimes(1));
+
+      const newerReq = new PassThrough();
+      const newer = sut.resumeUpload(owner, newerReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
+
+      expect(olderReq.destroyed).toBe(true);
+      expect(newerReq.destroyed).toBe(false);
+
+      gate.release();
+      await older.catch(() => {});
+      newerReq.destroy();
+      await newer.catch(() => {});
+    });
+
+    it('should keep the older request abortable when a caller without the upload arrives', async () => {
+      const gate = blockedGet();
+      const ownerEntry = holdUploadRequest(new PassThrough(), new Date());
+      (sut as any).activeRequests.set(id, ownerEntry);
+      mocks.assetUpload.get.mockImplementationOnce(async () => {
+        await gate.released;
+      });
+
+      const strangerReq = new PassThrough();
+      const stranger = sut.resumeUpload(authStub.admin, strangerReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.assetUpload.get).toHaveBeenCalledTimes(1));
+      gate.release();
+      await stranger;
+
+      expect((sut as any).activeRequests.get(id)).toBe(ownerEntry);
+      expect(ownerEntry.req.destroyed).toBe(false);
+    });
+
+    it('should not apply an abort event from another API process to a request without a start time', () => {
+      const req = new PassThrough();
+      (sut as any).activeRequests.set(id, holdUploadRequest(req));
+
+      expect(sut.onUploadAbort({ assetId: id, abortTime: new Date(Date.now() + 1000) })).toBe(true);
+
+      expect(req.destroyed).toBe(false);
     });
   });
 

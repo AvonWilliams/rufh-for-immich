@@ -25,9 +25,17 @@ export const isUploadAbortNewer = (abortTime: Date | string, startTime: Date): b
 // `req.readableEnded` instead of storing a phase; only tests and a comment; run the completion as a job.
 // Limit: a request that has received all its bytes but has not emitted 'end' yet still counts as receiving. An abort
 // at that moment can lose the answer to the client, not the completion.
-export type HeldUploadRequest = { req: Readable; startTime: Date; phase: 'receiving' | 'completing' };
+// RUFH-FIX [#80]: a request is put on the list before its handler's first database query, and the database clock that
+// orders it against an `UploadAbort` event is read one query later, so `startTime` can be missing for a moment. The
+// list's order is the order the requests arrived in, which is what orders them inside one process; the time is needed
+// only for an event from another process.
+export type HeldUploadRequest = { req: Readable; startTime?: Date; phase: 'receiving' | 'completing' };
 
-export const holdUploadRequest = (req: Readable, startTime: Date): HeldUploadRequest => {
+// RUFH-FIX [#80]: what `registerRequest` puts in the list and what the request it displaced was. The caller aborts the
+// previous request once its ownership check has passed.
+export type UploadRequestRegistration = { held: HeldUploadRequest; previous?: HeldUploadRequest };
+
+export const holdUploadRequest = (req: Readable, startTime?: Date): HeldUploadRequest => {
   const held: HeldUploadRequest = { req, startTime, phase: 'receiving' };
   req.on('end', () => (held.phase = 'completing'));
   return held;
