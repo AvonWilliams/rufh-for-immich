@@ -368,6 +368,36 @@ void main() {
       verifyZeroInteractions(mockStorageRepository);
       verifyZeroInteractions(mockUploadRepository);
     });
+
+    // RUFH-FIX #71: the server completed the upload but the answer was lost; once a sync gives the asset its remote
+    // id, the stale resumable reservation must go, or it keeps the asset in the resume-first group forever
+    test('removes a stale resumable reservation of a photo the server already has', () async {
+      final asset = LocalAssetStub.image1.copyWith(checksum: 'sha');
+      await db.delete(db.rufhUploadEntity).go();
+      final keys = [asset.id, '${asset.id}:livePhotoVideo', LocalAssetStub.image2.id];
+      for (final key in keys) {
+        await db.rufhUploadRepository.upsert(
+          RufhUploadEntityCompanion.insert(
+            localAssetId: key,
+            server: 'http://demo.immich.app',
+            uploadUrl: 'http://demo.immich.app/api/upload/$key',
+            uploadLength: 100,
+            checksum: 'AAAA',
+            sourceModifiedAt: DateTime(2025),
+            createdAt: DateTime(2025),
+          ),
+        );
+      }
+      when(() => mockAssetService.getLocalAsset(asset.id)).thenAnswer((_) async => asset.copyWith(remoteId: 'remote'));
+
+      await sut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+      expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNull);
+      expect(await db.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo'), isNull);
+      // the reservation of another asset stays
+      expect(await db.rufhUploadRepository.getByLocalAssetId(LocalAssetStub.image2.id), isNotNull);
+      verifyZeroInteractions(mockUploadRepository);
+    });
   });
 
   group('uploadCandidates queue rules (A9)', () {

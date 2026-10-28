@@ -277,6 +277,11 @@ class ForegroundUploadService {
     try {
       final remoteId = (await _assetService.getLocalAsset(asset.id))?.remoteId;
       if (remoteId != null) {
+        // RUFH-FIX #71: the asset is on the server, so a resumable reservation left by a lost answer is stale; the
+        // worker never runs for this asset again to remove it. A server row, if any, keeps its quota until the
+        // server's stale-upload cleanup removes it (backup.upload.maxAgeHours without activity).
+        await _rufhUploadRepository.deleteByLocalAssetId(asset.localId!);
+        await _rufhUploadRepository.deleteByLocalAssetId('${asset.localId}:livePhotoVideo');
         await _handleUploadSuccess(asset, remoteId, callbacks);
         return;
       }
