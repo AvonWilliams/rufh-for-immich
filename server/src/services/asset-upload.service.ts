@@ -527,6 +527,8 @@ export class AssetUploadService extends BaseService {
       }
     }
 
+    // RUFH-FIX step 67: the query log skips this constraint (issue #50), so this unexpected end is logged here
+    this.logger.error('Error creating upload record: duplicate upload not found after 3 attempts');
     throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
   }
 

@@ -1446,6 +1446,8 @@ describe(AssetUploadService.name, () => {
 
       await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow(InternalServerErrorException);
       expect(mocks.assetUpload.create).toHaveBeenCalledTimes(3);
+      // RUFH-FIX step 67: the query log no longer prints this constraint (issue #50), so the service logs the 500
+      expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('3 attempts'));
     });
 
     it('should throw InternalServerErrorException for non-checksum errors', async () => {

@@ -1,4 +1,4 @@
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   AssetMetadataKey,
@@ -113,6 +113,30 @@ describe(AssetUploadRepository.name, () => {
       });
       // the same file from another user is a different upload
       await expect(sut.create({ ...newUpload(other.id), checksum: upload.checksum })).resolves.toBe('created');
+    });
+
+    // RUFH-FIX step 67: an expected duplicate start is not a broken query, so no query dump, like the asset table's
+    // checksum constraint (issue #50)
+    it('should not print the query dump for a duplicate upload, and only for it', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+      const dump = vitest.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        await expect(sut.create({ ...newUpload(user.id), checksum: upload.checksum })).rejects.toMatchObject({
+          constraint_name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT,
+        });
+        expect(dump).not.toHaveBeenCalled();
+
+        // another failed statement still prints in full
+        await expect(sql`SELECT 1 / 0`.execute(ctx.database)).rejects.toThrow('division by zero');
+        expect(dump).toHaveBeenCalledTimes(1);
+        expect(dump.mock.calls[0][0]).toBe('Query failed :');
+      } finally {
+        dump.mockRestore();
+      }
     });
 
     it('should refuse to create the upload and reserve nothing when over quota', async () => {

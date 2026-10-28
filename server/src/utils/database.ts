@@ -68,7 +68,8 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         return;
       }
 
-      if (isAssetChecksumConstraint(event.error)) {
+      // RUFH-FIX step 67: an expected duplicate start of an unfinished upload, the same case as the line above (issue #50)
+      if (isAssetChecksumConstraint(event.error) || isAssetUploadChecksumConstraint(event.error)) {
         return;
       }
 
