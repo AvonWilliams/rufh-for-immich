@@ -59,7 +59,10 @@ const apiUploadIncomplete = {
 // the full protocol. The generated SDK would otherwise know nothing of Location, Upload-Offset or Retry-After.
 const apiLocation = { description: 'URL of the upload resource', schema: { type: 'string' } };
 const apiUploadOffsetResponse = { description: 'Current byte offset of the upload', schema: { type: 'string' } };
-const apiUploadLimitResponse = { description: 'Server upload limits (min-size, max-age)', schema: { type: 'string' } };
+const apiUploadLimitResponse = {
+  description: 'Server upload limits (min-size, max-age, max-append-size)',
+  schema: { type: 'string' },
+};
 const apiUploadLengthResponse = { description: 'Total length of the upload in bytes', schema: { type: 'string' } };
 const apiUploadCompleteResponse = {
   description: 'Structured boolean, whether the upload is complete',

@@ -33,6 +33,8 @@ describe('/upload', () => {
   let cancelQuotaUser: LoginResponseDto;
 
   let assetData: string;
+  // RUFH-FIX [#90]: built from the server's own configuration, so a change to a limit does not need a test edit
+  let uploadLimits: string;
 
   beforeAll(async () => {
     await utils.resetDatabase();
@@ -42,6 +44,13 @@ describe('/upload', () => {
     cancelQuotaUser = await utils.userSetup(admin.accessToken, createUserDto.user2);
     quotaUser = await utils.userSetup(admin.accessToken, createUserDto.userQuota);
     assetData = makeAssetData();
+
+    const config = await utils.getSystemConfig(admin.accessToken);
+    const uploadConfig = config.backup.upload;
+    if (!uploadConfig) {
+      throw new Error('the server config has no upload section');
+    }
+    uploadLimits = `min-size=1, max-age=${uploadConfig.maxAgeHours * 3600}, max-append-size=${uploadConfig.maxAppendSize}`;
   });
 
   afterAll(() => {
@@ -334,7 +343,8 @@ describe('/upload', () => {
 
       expect(firstRequest.status).toBe(201);
       expect(firstRequest.headers['upload-complete']).toBe('?0');
-      expect(firstRequest.headers['upload-offset']).toBe('0');
+      // RUFH-FIX [#90]: a creation request carries its first part, so the offset it answers is the size it just wrote
+      expect(firstRequest.headers['upload-offset']).toBe(String(content.length));
       expect(firstRequest.headers['location']).toMatch(/^\/api\/upload\/[a-zA-Z0-9-]+$/);
 
       const secondRequest = await request(app)
@@ -343,7 +353,8 @@ describe('/upload', () => {
         .set('Upload-Draft-Interop-Version', '8')
         .set('X-Immich-Asset-Data', assetData)
         .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
-        .set('Upload-Complete', '?1')
+        // RUFH-FIX [#90]: a completion request must carry the whole length, and this one carries no body
+        .set('Upload-Complete', '?0')
         .set('Content-Type', 'image/jpeg')
         .set('Upload-Length', '1024')
         .send();
@@ -480,15 +491,11 @@ describe('/upload', () => {
         .set('Upload-Length', '1024')
         .send(imageContent);
 
-      expect(imageResponse.status).toBe(200);
-      expect(imageResponse.body).toEqual(expect.objectContaining({ id: expect.any(String) }));
-      const imageAssetId = imageResponse.body.id;
+      // RUFH-FIX [#88]: the completion refuses the link, like the multipart upload, instead of dropping it silently
+      expect(imageResponse.status).toBe(400);
+      expect(imageResponse.body).toEqual(errorDto.badRequest('Not found or no asset.update permission'));
 
-      const [videoAsset, imageAsset] = await Promise.all([
-        utils.getAssetInfo(admin.accessToken, videoAssetId),
-        utils.getAssetInfo(user.accessToken, imageAssetId),
-      ]);
-      expect(imageAsset).toEqual(expect.objectContaining({ livePhotoVideoId: null }));
+      const videoAsset = await utils.getAssetInfo(admin.accessToken, videoAssetId);
       expect(videoAsset).toEqual(expect.objectContaining({ visibility: AssetVisibility.Timeline }));
     });
 
@@ -522,16 +529,12 @@ describe('/upload', () => {
         .set('Upload-Length', '1024')
         .send(image2Content);
 
-      expect(image2Response.status).toBe(200);
-      expect(image2Response.body).toEqual(expect.objectContaining({ id: expect.any(String) }));
-      const image2AssetId = image2Response.body.id;
+      // RUFH-FIX [#88]: the completion refuses the link, like the multipart upload, instead of dropping it silently
+      expect(image2Response.status).toBe(400);
+      expect(image2Response.body).toEqual(errorDto.badRequest('Live photo video must be a video'));
 
-      const [image1Asset, image2Asset] = await Promise.all([
-        utils.getAssetInfo(user.accessToken, image1AssetId),
-        utils.getAssetInfo(user.accessToken, image2AssetId),
-      ]);
+      const image1Asset = await utils.getAssetInfo(user.accessToken, image1AssetId);
       expect(image1Asset).toEqual(expect.objectContaining({ livePhotoVideoId: null }));
-      expect(image2Asset).toEqual(expect.objectContaining({ visibility: AssetVisibility.Timeline }));
     });
   });
 
@@ -983,7 +986,7 @@ describe('/upload', () => {
       expect(headResponse.status).toBe(404);
     });
 
-    it('should not change quota usage', async () => {
+    it('should hold the reservation until the upload is cancelled', async () => {
       const content = randomBytes(200);
       const response = await request(app)
         .post('/upload')
@@ -996,9 +999,10 @@ describe('/upload', () => {
         .send(content);
       const uploadResource = response.headers['location'];
 
-      // RUFH-FIX [step 17]: an unfinished upload does not count against the quota; it is charged at completion
+      // RUFH-FIX [#90]: the whole declared size is reserved when the upload starts, so the unfinished upload already
+      // counts; the cancel releases it.
       const userDataBefore = await getMyUser({ headers: asBearerAuth(cancelQuotaUser.accessToken) });
-      expect(userDataBefore).toEqual(expect.objectContaining({ quotaUsageInBytes: 0 }));
+      expect(userDataBefore).toEqual(expect.objectContaining({ quotaUsageInBytes: content.length }));
 
       const { status } = await request(baseUrl)
         .delete(uploadResource)
@@ -1067,7 +1071,7 @@ describe('/upload', () => {
       expect(headers['upload-offset']).toBe('512');
       expect(headers['upload-complete']).toBe('?0');
       expect(headers['upload-length']).toBe('512');
-      expect(headers['upload-limit']).toEqual('min-size=1, max-age=259200');
+      expect(headers['upload-limit']).toEqual(uploadLimits);
       expect(headers['cache-control']).toBe('no-store');
     });
 
@@ -1151,7 +1155,7 @@ describe('/upload', () => {
 
       expect(status).toBe(204);
       expect(headers['accept-patch']).toBe('application/partial-upload');
-      expect(headers['upload-limit']).toEqual('min-size=1, max-age=259200');
+      expect(headers['upload-limit']).toEqual(uploadLimits);
     });
   });
 });

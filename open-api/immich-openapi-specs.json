@@ -17114,7 +17114,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age)",
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
                 "schema": {
                   "type": "string"
                 }
@@ -17257,7 +17257,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age)",
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
                 "schema": {
                   "type": "string"
                 }
@@ -17456,7 +17456,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age)",
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
                 "schema": {
                   "type": "string"
                 }
@@ -17528,7 +17528,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age)",
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
                 "schema": {
                   "type": "string"
                 }
