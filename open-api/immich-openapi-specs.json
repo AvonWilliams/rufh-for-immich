@@ -17271,7 +17271,7 @@
             }
           },
           "400": {
-            "description": "Inconsistent length values, or the upload is already completed."
+            "description": "Inconsistent length values, or the upload is already completed. A quota refusal carries the quota-exceeded problem body."
           },
           "409": {
             "description": "An unfinished upload already exists for this file.",

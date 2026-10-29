@@ -405,6 +405,30 @@ describe('/upload', () => {
       expect(userData).toEqual(expect.objectContaining({ quotaUsageInBytes: 500 }));
     });
 
+    // RUFH-FIX [#91]: the refusal is a problem body, and it keeps the message a client that compares the string reads
+    it('should refuse an over-quota start with a problem body', async () => {
+      const content = randomBytes(200);
+
+      const { body, headers, status } = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${quotaUser.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Content-Type', 'image/jpeg')
+        .set('Upload-Length', '200')
+        .send(content);
+
+      expect(status).toBe(400);
+      expect(headers['content-type']).toBe('application/problem+json; charset=utf-8');
+      expect(body).toEqual({
+        type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
+        title: 'Quota has been exceeded!',
+        message: 'Quota has been exceeded!',
+      });
+    });
+
     it('should not upload an asset if it would exceed the quota', async () => {
       const { body, status } = await request(app)
         .post('/assets')

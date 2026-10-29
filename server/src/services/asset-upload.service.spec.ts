@@ -68,6 +68,12 @@ const maxAppendSizeProblem = {
   type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
   title: 'request body exceeds the max append size',
 };
+// RUFH-FIX [#91]: the quota refusal keeps the legacy message so a client that compares it keeps working
+const quotaExceededProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
+  title: 'Quota has been exceeded!',
+  message: 'Quota has been exceeded!',
+};
 
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
@@ -577,6 +583,18 @@ describe(AssetUploadService.name, () => {
       expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
       expect(res.send).toHaveBeenCalledWith(maxAppendSizeProblem);
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [#91]: an over-quota start answers the protocol's problem body, with the legacy message kept
+    it('should answer a problem body when the quota is exceeded at creation', async () => {
+      const res = createRes();
+      mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
+
+      await sut.startUpload(authStub.user1, newRequest(), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
+      expect(res.send).toHaveBeenCalledWith(quotaExceededProblem);
     });
 
     it('should not create an asset when an upload starts', async () => {
@@ -1629,6 +1647,15 @@ describe(AssetUploadService.name, () => {
   });
 
   describe('onStart', () => {
+    // RUFH-FIX [#91]: onStart reports an over-quota start as a sentinel instead of throwing; these tests want the
+    // created record, and the sentinel has its own test.
+    const startRecord = async () => {
+      const result = await sut.onStart(authStub.user1, mockDto);
+      if (result === 'quota-exceeded') {
+        throw new Error('unexpected quota refusal');
+      }
+      return result;
+    };
     const mockDto = {
       assetData: {
         filename: 'test.jpg',
@@ -1651,7 +1678,7 @@ describe(AssetUploadService.name, () => {
       const assetId = factory.uuid();
       mocks.crypto.randomUUID.mockReturnValue(assetId);
 
-      const result = await sut.onStart(authStub.user1, mockDto);
+      const result = await startRecord();
 
       expect(result).toEqual({
         id: assetId,
@@ -1684,12 +1711,12 @@ describe(AssetUploadService.name, () => {
       await expect(sut.onStart(authStub.user1, unsupportedDto)).rejects.toThrow('unsupported file type');
     });
 
-    it('should reject with a BadRequest when the quota is exceeded at creation', async () => {
+    it('should report the quota as exceeded when the reservation fails at creation', async () => {
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
 
-      await expect(sut.onStart(authStub.user1, mockDto)).rejects.toBeInstanceOf(BadRequestException);
-      await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow('Quota has been exceeded');
+      // RUFH-FIX [#91]: onStart reports it to its caller; startUpload turns it into the problem body
+      await expect(sut.onStart(authStub.user1, mockDto)).resolves.toBe('quota-exceeded');
       expect(mocks.assetUpload.create).toHaveBeenCalled();
     });
 
@@ -1704,7 +1731,7 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockResolvedValue('created');
 
-      const result = await sut.onStart(authStub.user1, mockDto);
+      const result = await startRecord();
 
       expect(result.isDuplicate).toBe(false);
     });

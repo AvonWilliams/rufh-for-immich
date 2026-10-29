@@ -131,7 +131,10 @@ export class AssetUploadController {
     description: 'An unfinished upload already exists for this file.',
     headers: { Location: apiLocation, 'Upload-Offset': apiUploadOffsetResponse },
   })
-  @ApiBadRequestResponse({ description: 'Inconsistent length values, or the upload is already completed.' })
+  @ApiBadRequestResponse({
+    description:
+      'Inconsistent length values, or the upload is already completed. A quota refusal carries the quota-exceeded problem body.',
+  })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
   @ApiResponse({ status: 413, description: 'The request body is larger than the advertised max-append-size.' })
   @ApiServiceUnavailableResponse({

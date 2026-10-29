@@ -104,7 +104,13 @@ export class AssetUploadService extends BaseService {
       return this.sendAppendTooLarge(res);
     }
 
-    const { id, path, isDuplicate, isComplete: isAlreadyComplete } = await this.onStart(auth, dto);
+    const started = await this.onStart(auth, dto);
+    // RUFH-FIX [#91]: the quota refusal is the protocol's problem body, not a Nest exception, so every refusal on
+    // these routes can be recognised by its `type`. The legacy message is kept inside the body.
+    if (started === 'quota-exceeded') {
+      return this.sendQuotaExceeded(res);
+    }
+    const { id, path, isDuplicate, isComplete: isAlreadyComplete } = started;
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
       if (isAlreadyComplete) {
@@ -526,7 +532,7 @@ export class AssetUploadService extends BaseService {
   async onStart(
     auth: AuthDto,
     { assetData, checksum, uploadLength }: StartUploadDto,
-  ): Promise<{ id: string; path: string; isDuplicate: boolean; isComplete: boolean }> {
+  ): Promise<'quota-exceeded' | { id: string; path: string; isDuplicate: boolean; isComplete: boolean }> {
     const assetId = this.cryptoRepository.randomUUID();
     const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
     const extension = extname(assetData.filename);
@@ -573,7 +579,7 @@ export class AssetUploadService extends BaseService {
         // RUFH-BUILD [quota-reserve-at-start]: create reserves the declared size atomically against the quota (issue
         // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.
         if (result === 'quota-exceeded') {
-          throw new BadRequestException('Quota has been exceeded!');
+          return 'quota-exceeded';
         }
         // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
         this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
@@ -864,6 +870,17 @@ export class AssetUploadService extends BaseService {
     res.status(413).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
       title: 'request body exceeds the max append size',
+    });
+  }
+
+  // RUFH-FIX [#91]: the quota refusal was a Nest exception (`{message, error, statusCode}`) while every other refusal
+  // on these routes is a problem body. The type is what a client should follow; `message` repeats the old string so a
+  // client that compares it, as ours does today, keeps working.
+  private sendQuotaExceeded(res: Response): void {
+    res.status(400).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
+      title: 'Quota has been exceeded!',
+      message: 'Quota has been exceeded!',
     });
   }
 
