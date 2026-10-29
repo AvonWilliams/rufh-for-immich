@@ -12,7 +12,7 @@ import { OnEvent, OnJob } from 'src/decorators.js';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
-import { AssetType, ImmichWorker, JobName, JobStatus, QueueName, StorageFolder } from 'src/enum.js';
+import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName, StorageFolder } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireUploadAccess } from 'src/utils/access.js';
 import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
@@ -465,7 +465,17 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does
         // not end in onCancel, which would delete the file of a finished asset. When an asset with the checksum
         // exists, onComplete has removed the upload already.
-        await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+        // RUFH-FIX [#88]: a rejected completion (the live photo's motion video is missing, foreign or not a video)
+        // cannot be repaired by retrying the same job, so the upload is cancelled and its reservation released. Other
+        // errors still fail the job, as above.
+        try {
+          await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+        } catch (error) {
+          if (!(error instanceof BadRequestException)) {
+            throw error;
+          }
+          await this.onCancel(id, path, ownerId);
+        }
         return JobStatus.Success;
       }
       await this.onCancel(id, path, ownerId);
@@ -500,7 +510,15 @@ export class AssetUploadService extends BaseService {
       if (!isWhole) {
         return JobStatus.Skipped;
       }
-      await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+      // RUFH-FIX [#88]: same rule as removeStaleUpload
+      try {
+        await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+      } catch (error) {
+        if (!(error instanceof BadRequestException)) {
+          throw error;
+        }
+        await this.onCancel(id, path, ownerId);
+      }
       return JobStatus.Success;
     });
   }
@@ -587,6 +605,24 @@ export class AssetUploadService extends BaseService {
   // checksum exists; the upload is removed then and the caller answers "already completed".
   async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink, size }: CompletionData): Promise<boolean> {
     this.logger.log(`Completing upload for asset userId=${ownerId} size=${size}`, id);
+    // RUFH-FIX [#88]: the multipart path rejects a live photo whose motion video is missing, belongs to someone else
+    // or is not a video (asset.util `onBeforeLink`); the resumable path dropped the pairing silently and answered 200,
+    // so the user kept a still image and the client never knew. Answered 400 and the upload is kept, so the client can
+    // send the video and retry, or DELETE to cancel. A client that cannot fix it leaves the row until the nightly
+    // cleanup, which now cancels it (see removeStaleUpload/finaliseUpload).
+    const upload = await this.assetUploadRepository.get(id, ownerId);
+    if (upload?.livePhotoVideoId) {
+      const motion = await this.assetRepository.getById(upload.livePhotoVideoId);
+      if (!motion) {
+        throw new BadRequestException('Live photo video not found');
+      }
+      if (motion.ownerId !== ownerId) {
+        throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
+      }
+      if (motion.type !== AssetType.Video) {
+        throw new BadRequestException('Live photo video must be a video');
+      }
+    }
     const type = mimeTypes.assetType(path);
     let isDuplicate = false;
     const asset = await withRetry(async () => {

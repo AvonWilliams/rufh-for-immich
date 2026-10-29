@@ -35,11 +35,12 @@ export class AssetUploadRepository {
     });
   }
 
+  // RUFH-FIX [#88]: `livePhotoVideoId` is read so the completion can check the motion video before creating the asset
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   get(id: string, ownerId: string) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt'])
+      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt', 'livePhotoVideoId'])
       .where('id', '=', id)
       .where('ownerId', '=', ownerId)
       .executeTakeFirst();
@@ -86,12 +87,11 @@ export class AssetUploadRepository {
         return;
       }
 
-      // RUFH-FIX [deferred]: the motion video must already exist for a live photo to link. When the photo completes
-      // first (video still uploading), `motionAsset` is undefined and the photo is inserted with `livePhotoVideoId`
-      // null, silently losing the pairing. Re-linking on the video's later completion would need the video to hide
-      // itself for the photo, plus keeping a dangling reference here — deferred as a future-client concern. The legacy
-      // upload has the same rule: asset.util `onBeforeLink` throws when the video is missing, so a future resumable
-      // client must upload the motion video before the still photo.
+      // RUFH-FIX [#88]: the motion video must already exist for a live photo to link. When the photo completes
+      // first (video still uploading), the completion is rejected before it gets here (AssetUploadService.onComplete
+      // throws, like asset.util `onBeforeLink` in the multipart path), so the silent drop this select used to guard
+      // against no longer reaches a client. Re-linking on the video's later completion would need the video to hide
+      // itself for the photo, plus keeping a dangling reference here — still a future-client concern.
       // RUFH-FIX step 60: like asset.util `onBeforeLink`, the owner's video is linked whatever its visibility but hidden
       // only when it is on the timeline; the caller announces that hide with AssetHide after the commit (issue #75).
       const motionAsset = upload.livePhotoVideoId

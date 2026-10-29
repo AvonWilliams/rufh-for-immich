@@ -6,7 +6,8 @@ select
   "size",
   "checksum",
   "fileModifiedAt",
-  "createdAt"
+  "createdAt",
+  "livePhotoVideoId"
 from
   "asset_upload"
 where

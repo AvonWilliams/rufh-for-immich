@@ -29,6 +29,8 @@ const newUpload = () => ({
   createdAt: new Date(),
   checksum: Buffer.from('checksum'),
   size: 100,
+  // RUFH-FIX [#88]: the completion reads the motion video of a live photo before it creates the asset
+  livePhotoVideoId: null,
 });
 const newCompletedAsset = () => newUpload();
 const newChecksumError = (constraint: string) =>
@@ -1833,6 +1835,49 @@ describe(AssetUploadService.name, () => {
       });
     });
 
+    // RUFH-FIX [#88]: the multipart path rejects an unusable live-photo link, so the resumable path no longer drops it
+    describe('live photo linking', () => {
+      const videoId = factory.uuid();
+      beforeEach(() => {
+        mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: videoId });
+      });
+
+      it('should reject a live photo whose motion video does not exist', async () => {
+        mocks.asset.getById.mockResolvedValue(void 0);
+
+        await expect(
+          sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
+        ).rejects.toThrow('Live photo video not found');
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
+
+      it('should reject a motion video that belongs to another user', async () => {
+        mocks.asset.getById.mockResolvedValue({
+          id: videoId,
+          ownerId: authStub.admin.user.id,
+          type: AssetType.Video,
+        } as any);
+
+        await expect(
+          sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
+        ).rejects.toThrow(/Not found or no asset\.update permission/);
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
+
+      it('should reject a motion asset that is not a video', async () => {
+        mocks.asset.getById.mockResolvedValue({
+          id: videoId,
+          ownerId: authStub.user1.user.id,
+          type: AssetType.Image,
+        } as any);
+
+        await expect(
+          sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
+        ).rejects.toThrow('Live photo video must be a video');
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
+    });
+
     it('should create the asset, then queue the job, then set the file time, then announce it', async () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
@@ -2118,6 +2163,26 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [#88]: a completion the client cannot repair is cancelled here, not retried every night
+    it('should cancel the upload when the completion rejects a live photo', async () => {
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue({
+        path,
+        checksum: Buffer.from('checksum'),
+        fileModifiedAt: new Date(),
+        size: 1024,
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: factory.uuid() });
+      mocks.asset.getById.mockResolvedValue(void 0);
+
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(path);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
+    });
+
     it('should remove a matching upload when an asset with the checksum exists', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
@@ -2287,6 +2352,20 @@ describe(AssetUploadService.name, () => {
         undefined,
       );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [#88]: same rule as removeStaleUpload
+    it('should cancel the upload when the completion rejects a live photo', async () => {
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: factory.uuid() });
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.asset.getById.mockResolvedValue(void 0);
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
     it('should skip, not cancel, when the file size does not match', async () => {
