@@ -130,6 +130,7 @@ export class AssetUploadController {
   })
   @ApiBadRequestResponse({ description: 'Inconsistent length values, or the upload is already completed.' })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
+  @ApiResponse({ status: 413, description: 'The request body is larger than the advertised max-append-size.' })
   @ApiServiceUnavailableResponse({
     description: 'The upload is busy or too many uploads are running.',
     headers: { 'Retry-After': apiRetryAfter },
@@ -173,6 +174,7 @@ export class AssetUploadController {
   @ApiBadRequestResponse({ description: 'Inconsistent length values, or the upload is already completed.' })
   @ApiNotFoundResponse({ description: 'No unfinished upload with this id exists.' })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
+  @ApiResponse({ status: 413, description: 'The request body is larger than the advertised max-append-size.' })
   @ApiServiceUnavailableResponse({
     description: 'The upload is busy or too many uploads are running.',
     headers: { 'Retry-After': apiRetryAfter },

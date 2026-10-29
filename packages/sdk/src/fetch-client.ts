@@ -7842,6 +7842,8 @@ export function startUpload({ contentLength, key, reprDigest, slug, uploadComple
     } | {
         status: 409;
     } | {
+        status: 413;
+    } | {
         status: 460;
     } | {
         status: 503;
@@ -7924,6 +7926,8 @@ export function resumeUpload({ contentLength, id, key, slug, uploadComplete, upl
         status: 404;
     } | {
         status: 409;
+    } | {
+        status: 413;
     } | {
         status: 460;
     } | {

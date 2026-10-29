@@ -14,7 +14,7 @@ import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const createRes = () => {
   const res: any = {};
-  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType']) {
+  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType', 'once', 'on']) {
     res[method] = vitest.fn().mockReturnValue(res);
   }
   return res;
@@ -60,6 +60,11 @@ const blockedGet = () => {
 const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
+};
+// RUFH-FIX [#87]: the answer when a part is larger than the advertised `max-append-size`
+const maxAppendSizeProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
+  title: 'request body exceeds the max append size',
 };
 
 describe(AssetUploadService.name, () => {
@@ -559,6 +564,19 @@ describe(AssetUploadService.name, () => {
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
     });
 
+    // RUFH-FIX [#87]: the first part travels in the start request, so the same cap applies before the record exists
+    it('should reject a start whose body is larger than the max-append-size', async () => {
+      const res = createRes();
+      mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { maxAppendSize: 2 } } } as any);
+
+      await sut.startUpload(authStub.user1, newRequest('data'), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
+      expect(res.send).toHaveBeenCalledWith(maxAppendSizeProblem);
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+    });
+
     it('should not create an asset when an upload starts', async () => {
       const res = createRes();
       const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
@@ -796,6 +814,43 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
       expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [#87]: the advertised max-append-size is a limit, not a hint
+    describe('max append size', () => {
+      beforeEach(() => {
+        mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { maxAppendSize: 5 } } } as any);
+      });
+
+      it('should reject an announced part above the advertised max-append-size', async () => {
+        const res = createRes();
+
+        await sut.resumeUpload(authStub.user1, newRequest('data-data'), res, id, {
+          ...appendDto,
+          contentLength: 6,
+        } as any);
+
+        expect(res.status).toHaveBeenCalledWith(413);
+        expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
+        expect(res.send).toHaveBeenCalledWith(maxAppendSizeProblem);
+        expect(mocks.assetUpload.get).not.toHaveBeenCalled();
+        expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      });
+
+      it('should reject a part that outgrows the max-append-size while it arrives', async () => {
+        const res = createRes();
+        mocks.assetUpload.get.mockResolvedValue(newUpload());
+        mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+
+        await sut.resumeUpload(authStub.user1, newRequest('data-data'), res, id, {
+          ...appendDto,
+          contentLength: 4,
+        } as any);
+
+        expect(res.status).toHaveBeenCalledWith(413);
+        expect(res.send).toHaveBeenCalledWith(maxAppendSizeProblem);
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
     });
 
     // RUFH-FIX [step 21]: the stale-upload cleanup goes by the last activity, so a request that writes data records it

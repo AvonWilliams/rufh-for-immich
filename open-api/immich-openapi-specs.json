@@ -17290,6 +17290,9 @@
               }
             }
           },
+          "413": {
+            "description": "The request body is larger than the advertised max-append-size."
+          },
           "460": {
             "description": "The file on the server does not match the provided checksum."
           },
@@ -17685,6 +17688,9 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "The request body is larger than the advertised max-append-size."
           },
           "460": {
             "description": "The file on the server does not match the provided checksum."

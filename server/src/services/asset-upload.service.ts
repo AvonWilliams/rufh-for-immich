@@ -95,6 +95,15 @@ export class AssetUploadService extends BaseService {
       return this.sendInconsistentLength(res);
     }
 
+    // RUFH-FIX [#87]: a creation request carries the first part, so the cap on one part applies here too; otherwise a
+    // client could put the whole file in the start request and never meet the advertised limit. Checked before the
+    // upload record exists, so a rejected start leaves nothing behind.
+    const maxAppendSize = backup.upload.maxAppendSize;
+    if (contentLength > maxAppendSize) {
+      res.once('finish', () => req.destroy());
+      return this.sendAppendTooLarge(res);
+    }
+
     const { id, path, isDuplicate, isComplete: isAlreadyComplete } = await this.onStart(auth, dto);
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
@@ -159,13 +168,18 @@ export class AssetUploadService extends BaseService {
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
       });
-      this.pipe(req, writeStream, contentLength);
+      const guard = this.pipe(req, writeStream, contentLength, maxAppendSize);
       if (isComplete) {
         const hash = createHash('sha1');
         req.on('data', (data: Buffer) => hash.update(data));
         writeStream.on('finish', () => (checksumBuffer = hash.digest()));
       }
       await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      // RUFH-FIX [#87]: see resumeUpload: a body that grew past the cap while it arrived
+      if (guard.tooLarge) {
+        res.once('finish', () => req.destroy());
+        return this.sendAppendTooLarge(res);
+      }
       if (isResumable) {
         this.setCompleteHeader(res, version, uploadComplete);
       }
@@ -211,6 +225,15 @@ export class AssetUploadService extends BaseService {
     this.logger.log(`Resuming upload userId=${auth.user.id} ${JSON.stringify(dto)}`, id);
     const { backup } = await this.getConfig({ withCache: true });
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
+    // RUFH-FIX [#87]: the size of one part is capped at the value advertised as `max-append-size`. Announced by a
+    // header and nothing else, the cap was cosmetic: a client that ignored it had its part appended and acknowledged.
+    // Answered before any work, and before the ownership check, so an oversized part costs one comparison.
+    const maxAppendSize = backup.upload.maxAppendSize;
+    if (contentLength > maxAppendSize) {
+      this.unregisterRequest(id, registration);
+      res.once('finish', () => req.destroy());
+      return this.sendAppendTooLarge(res);
+    }
     this.setCompleteHeader(res, version, false);
     // RUFH-FIX [step 22]: see cancelUpload. confirmRequest aborts the running request for this id, and only a caller
     // who has the upload gets that far (issue #13).
@@ -275,7 +298,7 @@ export class AssetUploadService extends BaseService {
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
       });
-      this.pipe(req, writeStream, contentLength);
+      const guard = this.pipe(req, writeStream, contentLength, maxAppendSize);
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
       } finally {
@@ -286,6 +309,13 @@ export class AssetUploadService extends BaseService {
         await this.assetUploadRepository.touch(id, auth.user.id).catch((error: Error) => {
           this.logger.warn(`Could not record activity of upload ${id}: ${error.message}`);
         });
+      }
+      // RUFH-FIX [#87]: a body that outgrew `max-append-size` while it arrived, which an absent or false
+      // `Content-Length` lets past the check above. The bytes before the crossing stay on disk, so the client must
+      // DELETE and start again; the answer is the same 413 as for an announced oversized part.
+      if (guard.tooLarge) {
+        res.once('finish', () => req.destroy());
+        return this.sendAppendTooLarge(res);
       }
       this.setCompleteHeader(res, version, uploadComplete);
       if (!uploadComplete) {
@@ -711,10 +741,23 @@ export class AssetUploadService extends BaseService {
     this.websocketRepository.serverSend('UploadAbort', { assetId, abortTime });
   }
 
-  private pipe(req: Readable, writeStream: Writable, size: number) {
+  // RUFH-FIX [#87]: `maxBytes` is the part cap the server advertises as `max-append-size`. The guard is returned so
+  // the caller can answer 413 once the stream has closed; the request is paused rather than destroyed, so the answer
+  // can still be written (a destroyed request also ends the response).
+  private pipe(req: Readable, writeStream: Writable, size: number, maxBytes?: number) {
+    const guard = { tooLarge: false };
     let receivedLength = 0;
     req.on('data', (data: Buffer) => {
+      if (guard.tooLarge) {
+        return;
+      }
       receivedLength += data.length;
+      if (maxBytes !== undefined && receivedLength > maxBytes) {
+        guard.tooLarge = true;
+        req.pause();
+        writeStream.end();
+        return;
+      }
       if (writeStream.write(data)) {
         return;
       }
@@ -724,7 +767,7 @@ export class AssetUploadService extends BaseService {
     });
 
     const onClose = () => {
-      if (receivedLength < size) {
+      if (!guard.tooLarge && receivedLength < size) {
         // RUFH-FIX [step 23]: report the short request only when the write stream has closed. The error was emitted
         // here at once, before `end()`: the caller's wait rejected and the upload lock was released while the stream
         // still held data (about 1 MiB, its buffer) and had the file open, so the next request for the upload could
@@ -737,7 +780,9 @@ export class AssetUploadService extends BaseService {
           writeStream.emit('error', new Error('Request closed before all data received')),
         );
       }
-      writeStream.end();
+      if (!writeStream.writableEnded) {
+        writeStream.end();
+      }
     };
 
     // RUFH-FIX [step 13]: the request can close while it waits for the upload lock (client gave up, or a newer
@@ -746,10 +791,11 @@ export class AssetUploadService extends BaseService {
     // in a microtask so the caller has attached its listeners to the write stream first.
     if (req.closed) {
       queueMicrotask(onClose);
-      return;
+      return guard;
     }
 
     req.on('close', onClose);
+    return guard;
   }
 
   private sendInterimResponse({ socket }: Response, location: string, interopVersion: number, limits: string): void {
@@ -768,6 +814,14 @@ export class AssetUploadService extends BaseService {
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
       title: 'inconsistent length values for upload',
+    });
+  }
+
+  // RUFH-FIX [#87]: the part is larger than the `max-append-size` this server advertises in `Upload-Limit`.
+  private sendAppendTooLarge(res: Response): void {
+    res.status(413).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
+      title: 'request body exceeds the max append size',
     });
   }
 
