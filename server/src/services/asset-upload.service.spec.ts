@@ -555,18 +555,22 @@ describe(AssetUploadService.name, () => {
       mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+      // RUFH-FIX [#86]: an incomplete start answers the size of the file it wrote; a start with no body writes none
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
     });
 
     it('should not create an asset when an upload starts', async () => {
       const res = createRes();
       const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
+      mocks.storage.stat.mockResolvedValue({ size: 2 } as any);
 
       await sut.startUpload(authStub.user1, newRequest('da'), res, dto);
 
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${assetId}`);
       // RUFH-FIX [#42]: a new incomplete upload answers its offset, so the client knows where to resume
-      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
+      // RUFH-FIX [#86]: the offset is the size of the file, not a fixed 0: this request wrote its 2 bytes
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '2');
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(
         expect.objectContaining({
           id: assetId,
@@ -578,6 +582,17 @@ describe(AssetUploadService.name, () => {
       );
       expect(mocks.asset.create).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [#86]: a start that sends no body writes no bytes, so it still answers offset 0
+    it('should answer offset 0 for an incomplete start with an empty body', async () => {
+      const res = createRes();
+      const dto = { ...startDto, uploadComplete: false, contentLength: 0 };
+
+      await sut.startUpload(authStub.user1, newRequest(), res, dto);
+
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
     });
 
     // RUFH-FIX step 64: the visibility is kept on the upload record until completion creates the asset (issue #78)

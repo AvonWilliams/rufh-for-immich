@@ -170,13 +170,15 @@ export class AssetUploadService extends BaseService {
         this.setCompleteHeader(res, version, uploadComplete);
       }
       if (!isComplete) {
+        // RUFH-FIX [#86]: the offset is the size of the file this request just wrote, not a fixed 0. A creation
+        // request may carry the first part of the file; answered "0", the client would send those bytes again.
+        const offset = await this.getCurrentOffset(path);
         res
           .status(201)
           .set('Location', location)
           .setHeader('Upload-Limit', this.getUploadLimits(backup))
-          // RUFH-FIX [#42]: a new incomplete upload answers its offset (0: nothing has been written yet), like a
-          // resumed part does.
-          .setHeader('Upload-Offset', '0')
+          // RUFH-FIX [#42]: a new incomplete upload answers its offset, like a resumed part does.
+          .setHeader('Upload-Offset', offset.toString())
           .send();
         return;
       }
