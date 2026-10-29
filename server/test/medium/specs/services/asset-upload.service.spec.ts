@@ -84,6 +84,8 @@ const setup = (database = defaultDatabase) => {
   storage.mkdir.mockResolvedValue(void 0);
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
+  // RUFH-FIX [#86]: an incomplete start answers the size of the file it wrote; the default is "no bytes yet"
+  storage.stat.mockResolvedValue({ size: 0 } as any);
   storage.createOrAppendWriteStream.mockImplementation(
     () => new Writable({ write: (_chunk, _encoding, callback) => callback() }),
   );

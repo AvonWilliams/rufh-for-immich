@@ -141,6 +141,8 @@ const startUpload = async (
   { size = PHOTO_SIZE, assetData = {} }: { size?: number; assetData?: Record<string, unknown> } = {},
 ) => {
   const res = createRes();
+  // RUFH-FIX [#86]: this start sends 100 bytes, and the incomplete answer reports what the file holds
+  test.storage.stat.mockResolvedValue({ size: 100 } as any);
   await test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
     assetData: {
       filename: 'photo.jpg',
