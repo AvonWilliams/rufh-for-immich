@@ -1878,6 +1878,43 @@ describe(AssetUploadService.name, () => {
       });
     });
 
+    // RUFH-FIX [#89]: a completion into an album shared link tells the album's sessions; before, only the duplicate
+    // path did, so members' clients did not refresh
+    it('should announce the album when the upload completes through an album shared link', async () => {
+      const albumId = factory.uuid();
+      const userId = factory.uuid();
+      mocks.album.getById.mockResolvedValue({ id: albumId, albumUsers: [{ user: { id: userId } }] } as any);
+
+      await sut.onComplete({
+        id: assetId,
+        path,
+        fileModifiedAt,
+        ownerId: authStub.admin.user.id,
+        sharedLink: { ...authStub.adminSharedLink.sharedLink, albumId },
+        size: 1024,
+      });
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('AlbumUpdate', {
+        id: albumId,
+        userIds: [userId],
+        recipientIds: [userId],
+      });
+    });
+
+    it('should not announce an album when the shared link has none', async () => {
+      await sut.onComplete({
+        id: assetId,
+        path,
+        fileModifiedAt,
+        ownerId: authStub.admin.user.id,
+        sharedLink: { ...authStub.adminSharedLink.sharedLink, albumId: null },
+        size: 1024,
+      });
+
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('AlbumUpdate', expect.anything());
+      expect(mocks.album.getById).not.toHaveBeenCalled();
+    });
+
     it('should create the asset, then queue the job, then set the file time, then announce it', async () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);

@@ -675,6 +675,12 @@ export class AssetUploadService extends BaseService {
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
       const { livePhotoVideoHidden, ...created } = asset;
+      // RUFH-FIX [#89]: a completion through an album shared link inserts the album row inside the transaction, but
+      // nobody was told: only the duplicate path emitted `AlbumUpdate`, so album members' open sessions kept showing
+      // the old album until a reload. Same payload and look-up as addToSharedLink.
+      if (sharedLink?.albumId) {
+        await this.notifyAlbumUpdate(sharedLink.albumId);
+      }
       await this.eventRepository.emit('AssetCreate', { asset: created });
       // RUFH-FIX step 60: announce the hide of the live photo video like asset.util `onBeforeLink` (issue #75)
       if (livePhotoVideoHidden && created.livePhotoVideoId) {
@@ -876,6 +882,16 @@ export class AssetUploadService extends BaseService {
     }
 
     await this.albumRepository.addAssetIds(album.id, [assetId]);
+    await this.notifyAlbumUpdate(album.id);
+  }
+
+  // RUFH-FIX [#89]: shared by the duplicate path above and by a normal completion into an album shared link
+  private async notifyAlbumUpdate(albumId: string) {
+    const album = await this.albumRepository.getById(albumId);
+    if (!album) {
+      return;
+    }
+
     const userIds = album.albumUsers.map(({ user }) => user.id);
     await this.eventRepository.emit('AlbumUpdate', {
       id: album.id,
