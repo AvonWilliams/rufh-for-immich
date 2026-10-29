@@ -8,16 +8,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
+import 'package:immich_mobile/domain/services/asset.service.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/backup.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
+import 'package:immich_mobile/infrastructure/repositories/storage.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
 import 'package:immich_mobile/platform/connectivity_api.g.dart';
+import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
@@ -444,9 +449,9 @@ void main() {
 
     test('processes in-flight (resumable) candidates before fresh ones', () async {
       when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
-      when(() => mockBackupRepository.getCandidates(any())).thenAnswer(
-        (_) async => [LocalAssetStub.image1, LocalAssetStub.image2],
-      );
+      when(
+        () => mockBackupRepository.getCandidates(any()),
+      ).thenAnswer((_) async => [LocalAssetStub.image1, LocalAssetStub.image2]);
 
       // image2 holds an in-flight reservation, so it must go first.
       await db.rufhUploadRepository.upsert(
@@ -475,5 +480,89 @@ void main() {
 
       expect(processed, [LocalAssetStub.image2.id, LocalAssetStub.image1.id]);
     });
+
+    test('cancel targets the current run only, a new run is left alone (#1)', () async {
+      when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
+      when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+      when(
+        () => mockBackupRepository.getCandidates(any()),
+      ).thenAnswer((_) async => [LocalAssetStub.image1, LocalAssetStub.image2]);
+
+      final blocking = _BlockingForegroundUploadService(
+        mockUploadRepository,
+        mockStorageRepository,
+        mockBackupRepository,
+        mockConnectivityApi,
+        mockAssetMediaRepository,
+        mockAssetService,
+        db.rufhUploadRepository,
+      );
+
+      Future<void> waitFor(bool Function() condition) async {
+        for (var i = 0; i < 400 && !condition(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(condition(), isTrue, reason: 'condition not reached');
+      }
+
+      final tokenA = Completer<void>();
+      final runA = blocking.uploadCandidates('user-id', tokenA);
+      await waitFor(() => blocking.started.isNotEmpty);
+
+      final tokenB = Completer<void>();
+      final runB = blocking.uploadCandidates('user-id', tokenB);
+      await waitFor(() => blocking.started.length > 2);
+
+      blocking.cancel();
+
+      // The run the user cancelled is B; A keeps its own token untouched, which is
+      // what stops a cancelled run from aborting its successor.
+      expect(tokenB.isCompleted, isTrue);
+      expect(tokenA.isCompleted, isFalse);
+
+      for (final gate in blocking.gates) {
+        if (!gate.isCompleted) {
+          gate.complete();
+        }
+      }
+      await Future.wait([runA, runB]);
+    });
   });
+}
+
+class _BlockingForegroundUploadService extends ForegroundUploadService {
+  // The super's parameters are library-private, so positional super parameters do not apply here.
+  // ignore: use_super_parameters
+  _BlockingForegroundUploadService(
+    UploadRepository uploadRepository,
+    StorageRepository storageRepository,
+    BackupRepository backupRepository,
+    ConnectivityApi connectivityApi,
+    AssetMediaRepository assetMediaRepository,
+    AssetService assetService,
+    RufhUploadRepository rufhUploadRepository,
+  ) : super(
+        uploadRepository,
+        storageRepository,
+        backupRepository,
+        connectivityApi,
+        assetMediaRepository,
+        assetService,
+        rufhUploadRepository,
+      );
+
+  final started = <String>[];
+  final gates = <Completer<void>>[];
+
+  @override
+  Future<void> uploadSingleAsset(
+    LocalAsset asset,
+    Completer<void>? cancelToken, {
+    required UploadCallbacks callbacks,
+  }) async {
+    final gate = Completer<void>();
+    gates.add(gate);
+    started.add(asset.id);
+    await gate.future;
+  }
 }

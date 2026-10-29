@@ -81,7 +81,9 @@ class ForegroundUploadService {
   final RufhUploadWorker _rufhWorker;
   final Logger _logger = Logger('ForegroundUploadService');
 
-  bool shouldAbortUpload = false;
+  /// Cancellation of the run that is current right now (#1). Each run owns its own
+  /// token, so a cancelled run can never abort the run that replaced it.
+  Completer<void>? _currentCancelToken;
 
   Future<({int total, int remainder, int processing})> getBackupCounts(String userId) {
     return _backupRepository.getAllCounts(userId);
@@ -141,10 +143,11 @@ class ForegroundUploadService {
     required UploadCallbacks callbacks,
   }) async {
     await _storageRepository.clearCache();
-    shouldAbortUpload = false;
+    final token = cancelToken;
+    _currentCancelToken = token;
 
     for (final asset in items) {
-      if (shouldAbortUpload || cancelToken.isCompleted) {
+      if (token.isCompleted) {
         break;
       }
 
@@ -154,7 +157,7 @@ class ForegroundUploadService {
         continue;
       }
 
-      await uploadSingleAsset(asset, cancelToken, callbacks: callbacks);
+      await uploadSingleAsset(asset, token, callbacks: callbacks);
     }
   }
 
@@ -210,7 +213,13 @@ class ForegroundUploadService {
   }
 
   void cancel() {
-    shouldAbortUpload = true;
+    _abortRun(_currentCancelToken);
+  }
+
+  void _abortRun(Completer<void>? token) {
+    if (token != null && !token.isCompleted) {
+      token.complete();
+    }
   }
 
   /// Generic worker pool for concurrent uploads
@@ -228,13 +237,16 @@ class ForegroundUploadService {
     int concurrentWorkers = 3,
   }) async {
     await _storageRepository.clearCache();
-    shouldAbortUpload = false;
+    // A run without a caller token still needs one of its own: cancel() targets the
+    // current run, and a late worker from an older run must not affect this one.
+    final token = cancelToken ?? Completer<void>();
+    _currentCancelToken = token;
 
     int currentIndex = 0;
 
     Future<void> worker() async {
       while (true) {
-        if (shouldAbortUpload || (cancelToken != null && cancelToken.isCompleted)) {
+        if (token.isCompleted) {
           break;
         }
 
@@ -481,7 +493,7 @@ class ForegroundUploadService {
       if (result.isSuccess && result.remoteAssetId != null) {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
       } else if (result.isCancelled) {
-        shouldAbortUpload = true;
+        _abortRun(cancelToken);
       } else if (result.errorMessage != null) {
         _logger.severe(
           () =>
@@ -492,7 +504,7 @@ class ForegroundUploadService {
         callbacks.onError?.call(asset.localId!, result.errorMessage!);
 
         if (result.errorMessage == "Quota has been exceeded!") {
-          shouldAbortUpload = true;
+          _abortRun(cancelToken);
         }
       }
     } catch (error, stackTrace) {
