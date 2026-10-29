@@ -750,6 +750,61 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('bounds busy PATCH answers and reports an error instead of retrying forever', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    // Safety net: without a bound the PATCH retry loop never ends (issue #30);
+    // after 20 busy answers a success ends it, so the test fails on the PATCH
+    // count and the elapsed time instead of hanging.
+    var patches = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        patches++;
+        if (patches > 20) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        // Retry-After: 0 used to turn a busy PATCH into a hot retry loop.
+        return http.Response('', 503, headers: {'retry-after': '0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final stopwatch = Stopwatch()..start();
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+    stopwatch.stop();
+
+    expect(patches, lessThanOrEqualTo(5)); // bounded, not a hot loop
+    expect(stopwatch.elapsed, greaterThanOrEqualTo(const Duration(seconds: 3))); // Retry-After: 0 floored to 1 s
+    expect(result.isSuccess, false);
+    expect(result.errorMessage, isNotNull); // the item reports an error
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('gives up after repeated PATCH failures without progress and keeps the reservation', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

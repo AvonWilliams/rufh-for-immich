@@ -416,7 +416,12 @@ class RufhClient {
 
   static int? _parseRetryAfter(String? value) {
     final seconds = _parseInt(value);
-    return seconds == null || seconds < 0 ? null : seconds;
+    if (seconds == null || seconds < 0) {
+      return null;
+    }
+    // An explicit zero (or sub-second) delay turns a busy retry into a hot loop
+    // (issue #30); a missing header still falls back to the caller's default.
+    return seconds < 1 ? 1 : seconds;
   }
 }
 

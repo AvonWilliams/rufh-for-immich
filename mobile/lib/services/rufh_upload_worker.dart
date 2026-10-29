@@ -189,6 +189,7 @@ class RufhUploadWorker {
 
         // Append loop.
         var stalledAppends = 0;
+        var busyAppends = 0;
         var furthest = offset;
         appendLoop:
         while (offset < fileSize) {
@@ -288,6 +289,16 @@ class RufhUploadWorker {
               }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
             case RufhStatus.busy:
+              // A busy PATCH is retried, but only a bounded number of times:
+              // a server or proxy that keeps answering 503 would otherwise
+              // wedge this worker slot (issue #30). Fail the item and keep the
+              // reservation so a later run HEAD-resumes.
+              if (++busyAppends >= _maxStalledAppends) {
+                return UploadResult.error(
+                  statusCode: result.statusCode,
+                  errorMessage: result.detail ?? 'Upload busy (${result.status.name})',
+                );
+              }
               await _wait(result.retryAfterSeconds, abortTrigger);
             case RufhStatus.legacyFallback:
               await UploadCapabilityService().markLegacy();

@@ -161,6 +161,22 @@ void main() {
       );
     });
 
+    test('floors an explicit Retry-After to at least one second (issue #30)', () async {
+      final zero = await RufhClient(
+        httpClient: clientReturning(503, headers: {'retry-after': '0'}),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(zero.status, RufhStatus.busy);
+      expect(zero.retryAfterSeconds, 1);
+
+      // A missing header is not an explicit delay: the caller keeps its default.
+      final missing = await RufhClient(httpClient: clientReturning(503)).create(
+        totalBytes: 100,
+        base64Sha1: 'AAAA',
+        assetData: _assetData,
+      );
+      expect(missing.retryAfterSeconds, isNull);
+    });
+
     test('maps a stock server 404 to legacyFallback', () async {
       // A server without the upload route answers 404 (issue #18).
       final result = await RufhClient(
