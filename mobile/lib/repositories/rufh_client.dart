@@ -53,17 +53,17 @@ class RufhResult {
 class RufhClient {
   RufhClient({
     this._httpClient,
-    this.appendTimeout = const Duration(seconds: 75),
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
   });
 
   final http.Client? _httpClient;
 
-  /// Ceiling on a single PATCH request (A5). A stalled piece aborts here, the
-  /// worker HEAD-resyncs and resumes, before the server's own 85 s ceiling
-  /// gives up on the upload. Injectable so tests run without the real delay.
-  final Duration appendTimeout;
+  // RUFH app #35: a PATCH has no whole-request timeout. The server has no
+  // request ceiling since immich `0d5f7095b`, so a piece that keeps making
+  // progress must be allowed to finish however slow the link; a stall is
+  // bounded by the transport (60 s read/write) and the server idle timer
+  // (30 s), both of which end the request without a cap on total duration.
 
   /// Ceiling on a single HEAD status query (A6). Long, because a HEAD can
   /// legitimately block for the whole finalisation (20 s+ on a large re-hash).
@@ -213,11 +213,10 @@ class RufhClient {
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
-    final timeout = _AbortOrTimeout(abortTrigger, appendTimeout);
     final request = RufhProgressStreamedRequest(
       'PATCH',
       Uri.parse('$_endpoint/upload/$uploadId'),
-      abortTrigger: timeout.trigger,
+      abortTrigger: abortTrigger,
       onProgress: onProgress,
     )..contentLength = end - start + 1;
     request.headers
@@ -236,8 +235,7 @@ class RufhClient {
     );
 
     try {
-      final response = await _client.send(request).timeout(appendTimeout);
-      timeout.dispose();
+      final response = await _client.send(request);
       final status = response.statusCode;
       final headers = response.headers;
 
@@ -277,16 +275,10 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
-      timeout.dispose();
-      if (timeout.timedOut) {
-        return RufhResult(RufhStatus.failure, detail: 'Append timed out after ${appendTimeout.inSeconds}s');
-      }
+      // RUFH app #35: only a caller cancel reaches this now; there is no
+      // append timeout to map to a failure.
       rethrow;
-    } on TimeoutException {
-      timeout.dispose();
-      return RufhResult(RufhStatus.failure, detail: 'Append timed out after ${appendTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
-      timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: error.toString());
     }
   }

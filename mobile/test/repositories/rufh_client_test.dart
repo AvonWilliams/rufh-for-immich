@@ -538,40 +538,48 @@ void main() {
       );
     });
 
-    test('a stalled PATCH aborts at appendTimeout as failure (A5)', () async {
-      // The handler never answers, so `send` stays pending until the client's
-      // appendTimeout fires. Maps to `failure` so the worker HEAD-resyncs,
-      // never to a cancel.
+    test('maps a transport error to failure, so the worker resyncs (app #35)', () async {
+      // The whole-request cap is gone, so a stalled piece is ended by the
+      // transport (60 s read/write) rather than by an app timer. Any transport
+      // error must still map to `failure`, never to a cancel.
       final client = MockClient((request) async {
-        await Completer<void>().future;
-        return http.Response('', 204);
+        throw http.ClientException('Connection closed before full header was received');
       });
-      final sut = RufhClient(httpClient: client, appendTimeout: const Duration(milliseconds: 10));
+      final sut = RufhClient(httpClient: client);
 
       final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
 
       expect(result.status, RufhStatus.failure);
-      expect(result.detail, contains('timed out'));
+      expect(result.detail, contains('Connection closed'));
     });
 
-    test('arms the request abort trigger on timeout', () async {
+    test('passes the caller abort trigger straight through, arming no request cap (app #35)', () async {
+      // The old 75 s appendTimeout wrapped the caller's trigger in its own
+      // timer, so a piece that could not finish inside the cap was cut. The
+      // server ceiling is gone; the transport (60 s read/write) and the
+      // server idle timer (30 s) already bound a stall, so the append must
+      // carry the caller's trigger unchanged.
       Future<void>? capturedTrigger;
+      final trigger = Completer<void>().future;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
         await bodyStream.drain();
-        // Block: the timeout is what ends the call.
-        await Completer<void>().future;
-        throw StateError('unreachable');
+        return http.StreamedResponse(http.ByteStream.fromBytes(const []), 204, headers: {'upload-offset': '10'});
       });
-      final sut = RufhClient(httpClient: client, appendTimeout: const Duration(milliseconds: 10));
+      final sut = RufhClient(httpClient: client);
 
-      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+      final result = await sut.append(
+        uploadId: 'uuid-1',
+        offset: 0,
+        file: file,
+        start: 0,
+        end: 9,
+        isLast: false,
+        abortTrigger: trigger,
+      );
 
-      expect(result.status, RufhStatus.failure);
-      // Even with no user abort, the timeout arms the request so an aborting
-      // client actually stops the socket rather than leaving it streaming.
-      expect(capturedTrigger, isNotNull);
-      await capturedTrigger;
+      expect(result.status, RufhStatus.appended);
+      expect(identical(capturedTrigger, trigger), isTrue);
     });
   });
 }
