@@ -69,8 +69,6 @@ export type AdminConfigUploadBackupDto = {
     maxAppendSize: number;
     /** Max time between body chunks in ms */
     requestIdleTimeoutMs: number;
-    /** Max time a request may spend receiving its body in ms */
-    requestTimeoutCeilingMs: number;
 };
 export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */

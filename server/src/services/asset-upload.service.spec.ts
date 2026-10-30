@@ -746,31 +746,20 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id: existingId });
     });
 
-    // RUFH-FIX step 69: a conventional client cannot resume, so a ceiling would break a long upload that keeps sending
-    // data; it keeps the idle timeout, which frees the upload lock when the client stalls (issue #65)
-    it('should give a conventional upload the idle timeout but no ceiling', async () => {
+    // RUFH-FIX step 85: conventional and resumable starts both arm only the idle timeout; a request that keeps making
+    // progress is never cut (issue #95)
+    it('should give a conventional and a resumable upload the idle timeout only', async () => {
       vitest.mocked(armUploadRequestTimers).mockClear();
 
       await sut.startUpload(authStub.user1, newRequest(data), createRes(), conventionalDto);
-
-      expect(mocks.assetUpload.complete).toHaveBeenCalled();
-      expect(armUploadRequestTimers).toHaveBeenCalledTimes(1);
-      expect(armUploadRequestTimers).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ ceilingMs: 0, idleMs: 30_000 }),
-      );
-    });
-
-    it('should give a resumable upload both request timers', async () => {
-      vitest.mocked(armUploadRequestTimers).mockClear();
-
       await sut.startUpload(authStub.user1, newRequest(data), createRes(), startDto);
 
-      expect(armUploadRequestTimers).toHaveBeenCalledTimes(1);
-      expect(armUploadRequestTimers).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ ceilingMs: 85_000, idleMs: 30_000 }),
-      );
+      expect(mocks.assetUpload.complete).toHaveBeenCalled();
+      expect(armUploadRequestTimers).toHaveBeenCalledTimes(2);
+      expect(vitest.mocked(armUploadRequestTimers).mock.calls.map((call) => call[1])).toEqual([
+        { idleMs: 30_000, onExpire: expect.any(Function) },
+        { idleMs: 30_000, onExpire: expect.any(Function) },
+      ]);
     });
 
     it('should answer completed-upload for a conventional upload when the unfinished upload is gone under the lock', async () => {

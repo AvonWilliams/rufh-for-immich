@@ -19601,8 +19601,7 @@
             "default": {
               "maxAgeHours": 72,
               "maxAppendSize": 104857600,
-              "requestIdleTimeoutMs": 30000,
-              "requestTimeoutCeilingMs": 85000
+              "requestIdleTimeoutMs": 30000
             }
           }
         },
@@ -20851,19 +20850,12 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
-          },
-          "requestTimeoutCeilingMs": {
-            "description": "Max time a request may spend receiving its body in ms",
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
           }
         },
         "required": [
           "maxAgeHours",
           "maxAppendSize",
-          "requestIdleTimeoutMs",
-          "requestTimeoutCeilingMs"
+          "requestIdleTimeoutMs"
         ],
         "type": "object"
       },

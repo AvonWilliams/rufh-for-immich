@@ -167,10 +167,9 @@ export class AssetUploadService extends BaseService {
       const writeStream = isDuplicate
         ? this.storageRepository.createWriteStream(path, { flush: true })
         : this.storageRepository.createOrAppendWriteStream(path, { flush: true });
-      // RUFH-FIX step 69: a conventional client cannot resume, so a ceiling would break a long upload that keeps
-      // sending data; it keeps the idle timeout, as before step 50, which frees the upload lock when it stalls (#65)
+      // RUFH-FIX step 85: only the idle timeout applies. A request that keeps making progress is never cut, however
+      // long it takes; the timer frees the upload lock when a client stalls, it does not bound a working part (#95).
       armUploadRequestTimers(req, {
-        ceilingMs: isResumable ? backup.upload.requestTimeoutCeilingMs : 0,
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
       });
@@ -301,8 +300,8 @@ export class AssetUploadService extends BaseService {
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
       // RUFH-BUILD [S10]: count a resume — a PATCH that writes data to an existing upload (issue #67).
       this.telemetryRepository.api.addToCounter('immich.uploads.resumes', 1);
+      // RUFH-FIX step 85: only the idle timeout applies (see startUpload, issue #95).
       armUploadRequestTimers(req, {
-        ceilingMs: backup.upload.requestTimeoutCeilingMs,
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
       });
@@ -719,8 +718,9 @@ export class AssetUploadService extends BaseService {
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
   }
 
-  // RUFH-BUILD [S10]: count and log a request cut off by the S2 ceiling or idle timer (issue #67).
-  private onRequestCutoff(reason: 'ceiling' | 'idle'): void {
+  // RUFH-BUILD [S10]: count and log a request cut off by the S2 idle timer (issue #67). RUFH-FIX step 85: this is the
+  // only cutoff reason (issue #95).
+  private onRequestCutoff(reason: 'idle'): void {
     this.telemetryRepository.api.addToCounter(`immich.uploads.cutoffs.${reason}`, 1);
     this.logger.warn(`Upload request cut off: ${reason} timeout`);
   }
