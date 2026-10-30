@@ -175,6 +175,11 @@ class RufhUploadWorker {
               row = null;
               continue;
             case RufhStatus.legacyFallback:
+              // The route is gone, so release the reservation (best-effort: the
+              // server may not implement DELETE) and drop the row before the
+              // caller retries the file through the legacy uploader (issue #31).
+              await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+              await _uploads.deleteByLocalAssetId(key);
               await UploadCapabilityService().markLegacy();
               return UploadResult.legacyFallback();
             default:
@@ -301,6 +306,11 @@ class RufhUploadWorker {
               }
               await _wait(result.retryAfterSeconds, abortTrigger);
             case RufhStatus.legacyFallback:
+              // The route is gone, so release the reservation (best-effort: the
+              // server may not implement DELETE) and drop the row before the
+              // caller retries the file through the legacy uploader (issue #31).
+              await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+              await _uploads.deleteByLocalAssetId(key);
               await UploadCapabilityService().markLegacy();
               return UploadResult.legacyFallback();
             case RufhStatus.failure:
