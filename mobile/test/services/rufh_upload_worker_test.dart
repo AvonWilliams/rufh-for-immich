@@ -99,6 +99,60 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  test('splits a file at the advertised max append size', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // 40 bytes is below the 20 MiB default, so every PATCH must be capped at it.
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 40);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        final end = offset + request.bodyBytes.length;
+        if (end == 100) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$end'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(pieces, [(0, 40), (40, 40), (80, 20)]);
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('uploads a share-intent file that has no local asset row', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
@@ -801,6 +855,67 @@ void main() {
     expect(stopwatch.elapsed, greaterThanOrEqualTo(const Duration(seconds: 3))); // Retry-After: 0 floored to 1 s
     expect(result.isSuccess, false);
     expect(result.errorMessage, isNotNull); // the item reports an error
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('resets the busy PATCH budget after a successful append', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 40);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    // Four busy answers before the first piece leave the budget almost spent.
+    // The successful append must clear it, or the first busy answer on the
+    // second piece would be the fifth for the run and end the upload.
+    final busyByOffset = <int, int>{};
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        final budget = offset == 0 ? 4 : (offset == 40 ? 1 : 0);
+        final seen = busyByOffset[offset] ?? 0;
+        if (seen < budget) {
+          busyByOffset[offset] = seen + 1;
+          return http.Response('', 503, headers: {'retry-after': '0'});
+        }
+        final end = offset + request.bodyBytes.length;
+        if (end == 100) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$end'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(busyByOffset, {0: 4, 40: 1});
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });

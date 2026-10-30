@@ -225,6 +225,9 @@ class RufhUploadWorker {
           switch (result.status) {
             case RufhStatus.appended:
               offset = end + 1;
+              // Progress clears the busy budget: only consecutive 503s with no
+              // accepted append in between count towards the bound (issue #33).
+              busyAppends = 0;
               if (offset > furthest) {
                 furthest = offset;
                 stalledAppends = 0;
