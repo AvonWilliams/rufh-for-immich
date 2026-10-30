@@ -6,7 +6,7 @@
 // on these constants and the structured-dictionary serializer.
 
 const int rufhInteropVersion = 6; // pinned; v6 => upload-complete + application/partial-upload PATCH
-const int rufhDefaultPieceSize = 5 * 1024 * 1024; // 5 MiB
+const int rufhDefaultPieceSize = 85 * 1024 * 1024; // 85 MiB
 const String rufhPatchContentType = 'application/partial-upload';
 
 // Header names (exact strings, lowercase, per the wire).
@@ -21,8 +21,12 @@ const String hLocation = 'location';
 const String hRetryAfter = 'retry-after';
 
 /// Largest single PATCH the client will send. Bounded by the server's advertised
-/// `max-append-size` (S1 default 100 MiB) and the Cloudflare-safe 5 MiB default.
-/// The caller clamps the final piece to the remaining byte count.
+/// `max-append-size` (S1 default 100 MiB): 85 MiB leaves headroom under the
+/// tunnel's 100 MB body cap while keeping the number of requests low. Part size
+/// does not set the loss on a cut — the server writes bytes as they arrive and a
+/// resumed upload continues from the file size it reports — so a large part costs
+/// nothing extra when the connection drops. The caller clamps the final piece to
+/// the remaining byte count.
 int pieceSize(int? serverMaxAppendSize) {
   final cap = serverMaxAppendSize;
   if (cap != null && cap > 0 && cap < rufhDefaultPieceSize) {

@@ -3,9 +3,9 @@ import 'package:immich_mobile/services/rufh_protocol.dart';
 
 void main() {
   group('pieceSize', () {
-    test('defaults to 5 MiB without a server cap', () {
-      expect(rufhDefaultPieceSize, 5 * 1024 * 1024);
-      expect(pieceSize(null), 5 * 1024 * 1024);
+    test('defaults to 85 MiB without a server cap', () {
+      expect(rufhDefaultPieceSize, 85 * 1024 * 1024);
+      expect(pieceSize(null), 85 * 1024 * 1024);
     });
 
     test('clamps to a smaller server max-append-size', () {
@@ -13,16 +13,17 @@ void main() {
     });
 
     test('ignores a server cap larger than the default', () {
-      expect(pieceSize(104857600), 5 * 1024 * 1024);
+      expect(pieceSize(104857600), 85 * 1024 * 1024);
     });
 
-    test('ignores a server cap between the 5 MiB default and the old 20 MiB value', () {
-      expect(pieceSize(10 * 1024 * 1024), 5 * 1024 * 1024);
+    test('clamps a server cap between the old 5 MiB default and 85 MiB', () {
+      expect(pieceSize(10 * 1024 * 1024), 10 * 1024 * 1024);
+      expect(pieceSize(20 * 1024 * 1024), 20 * 1024 * 1024);
     });
 
     test('treats zero and negative caps as absent', () {
-      expect(pieceSize(0), 5 * 1024 * 1024);
-      expect(pieceSize(-5), 5 * 1024 * 1024);
+      expect(pieceSize(0), 85 * 1024 * 1024);
+      expect(pieceSize(-5), 85 * 1024 * 1024);
     });
 
     test('keeps a one-byte cap positive', () {
