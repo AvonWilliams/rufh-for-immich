@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream';
 import type { Response } from 'express';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import type { JobItem, JobOf } from 'src/types.js';
-import { JOBS_ASSET_PAGINATION_SIZE } from 'src/constants.js';
+import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
@@ -802,6 +802,28 @@ export class AssetUploadService extends BaseService {
   private pipe(req: Readable, writeStream: Writable, size: number, maxBytes?: number) {
     const guard = { tooLarge: false };
     let receivedLength = 0;
+    // RUFH-FIX step 84: sync the file at each rollback boundary as the part arrives (issue #94). `flush: true` only
+    // syncs when the stream closes, so a part that is still arriving can lose everything written since the last close
+    // on a host crash, and the startup round-down would then keep a tail that never reached the disk. Write callbacks
+    // run in order, so once a sync resolves every byte written up to that point is durable. The interval is the same
+    // span the startup pass discards, so nothing unsynced can survive a restart. A sync still in flight when the host
+    // dies leaves its boundary unproven; the checksum at completion catches that rather than storing bad bytes.
+    let written = 0;
+    let synced = 0;
+    let syncing = false;
+    const syncIfDue = () => {
+      if (syncing || Math.floor(written / UPLOAD_ROLLBACK_BYTES) <= Math.floor(synced / UPLOAD_ROLLBACK_BYTES)) {
+        return;
+      }
+      const upTo = written;
+      syncing = true;
+      this.storageRepository
+        .syncWriteStream(writeStream)
+        .then(() => (synced = upTo))
+        .catch((error: Error) => this.logger.warn(`Could not sync partial upload data: ${error.message}`))
+        .finally(() => (syncing = false));
+    };
+
     req.on('data', (data: Buffer) => {
       if (guard.tooLarge) {
         return;
@@ -813,7 +835,14 @@ export class AssetUploadService extends BaseService {
         writeStream.end();
         return;
       }
-      if (writeStream.write(data)) {
+      const drained = writeStream.write(data, (error?: Error | null) => {
+        if (error) {
+          return;
+        }
+        written += data.length;
+        syncIfDue();
+      });
+      if (drained) {
         return;
       }
 

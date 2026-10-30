@@ -58,6 +58,7 @@ export const newStorageRepositoryMock = (): Mocked<RepositoryInterface<StorageRe
     createFile: vitest.fn(),
     createWriteStream: vitest.fn(),
     createOrAppendWriteStream: vitest.fn(),
+    syncWriteStream: vitest.fn().mockResolvedValue(undefined),
     createOrOverwriteFile: vitest.fn(),
     existsSync: vitest.fn(),
     overwriteFile: vitest.fn(),

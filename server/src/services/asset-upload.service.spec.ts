@@ -837,6 +837,34 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX step 84: a part that is still arriving is made durable at each rollback boundary, not only when it
+    // closes, so a host crash cannot leave more than that span unsynced (issue #94)
+    it('should sync the file when a part reaches a rollback boundary', async () => {
+      const res = createRes();
+      const data = 'x'.repeat(1024 * 1024 + 10);
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: data.length } as any);
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest(data), res, id, {
+        ...appendDto,
+        contentLength: data.length,
+      } as any);
+
+      expect(mocks.storage.syncWriteStream).toHaveBeenCalledTimes(1);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should not sync a part smaller than a rollback boundary', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
+
+      expect(mocks.storage.syncWriteStream).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
     // RUFH-FIX [#87]: the advertised max-append-size is a limit, not a hint
     describe('max append size', () => {
       beforeEach(() => {

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { JobItem } from 'src/types.js';
+import { UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
 import { OnEvent } from 'src/decorators.js';
 import { BootstrapEventPriority, ImmichWorker, JobName } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
@@ -11,16 +12,15 @@ import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 
 // RUFH-BUILD [S7]: server-startup round-down of unfinished uploads (issue #66). A crash mid-PATCH leaves a torn tail
 // that the client's HEAD offset can never match, and a crash during the final re-hash leaves a complete file that
-// only the 72 h cleanup would finish. On bootstrap, each `asset_upload` row's file is rounded down to a 0.1 MiB
-// boundary (under 0.1 MiB -> 0) so the client can resume from a clean edge; a file already at its stored
+// only the 72 h cleanup would finish. On bootstrap, each `asset_upload` row's file is rounded down to a rollback
+// boundary (under one boundary -> 0) so the client can resume from a clean edge; a file already at its stored
 // Upload-Length is left alone and queued to the finalise job. Runs before the server serves requests (the
 // AppBootstrap event is awaited in onModuleInit), and only on the API worker, which owns the upload routes. Standard
 // clients are unaffected — only `asset_upload` rows are touched, never legacy partials.
 //
-// RUFH-FIX step 83: the boundary is a rollback, not a client part size, and the client's parts are 85 MiB (issue #94).
-// 0.1 MiB keeps the resend after a crash small. The cost is that a crash can leave a torn tail longer than the
-// rollback, which then fails the completion checksum (460) and restarts the upload instead of being truncated.
-const UPLOAD_ROLLBACK_BYTES = 100 * 1024; // 0.1 MiB
+// RUFH-FIX step 84: the boundary is a rollback, not a client part size (the client's parts are 85 MiB), and it is the
+// same span the append path fsyncs at (issue #94), so what this discards is exactly what a host crash could have left
+// unwritten. The value lives in `src/constants.ts`, next to that guarantee.
 
 @Injectable()
 export class AssetUploadBootstrapService {

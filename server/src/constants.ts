@@ -13,6 +13,13 @@ import {
 
 export const IMMICH_SERVER_START = 'Immich Server is listening';
 
+// RUFH-FIX step 84: one span, used twice (issue #94). An append request fsyncs the file at every multiple of this
+// size, so everything below the last multiple it reached is on disk; the startup pass truncates an unfinished file
+// down to that multiple, which discards exactly the span a host crash could leave unsynced. The two values must
+// stay equal: a rollback smaller than the sync interval would keep bytes that never reached the disk, and those
+// fail the completion checksum (460).
+export const UPLOAD_ROLLBACK_BYTES = 1024 * 1024; // 1 MiB
+
 export const ErrorMessages = {
   InconsistentMediaLocation:
     'Detected an inconsistent media location. For more information, see https://docs.immich.app/errors#inconsistent-media-location',

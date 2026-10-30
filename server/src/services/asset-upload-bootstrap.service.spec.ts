@@ -5,8 +5,9 @@ import { getMocks } from 'test/utils.js';
 
 const MIB = 1024 * 1024;
 
-// RUFH-FIX step 83: the round-down granularity is the startup rollback, 0.1 MiB (issue #94)
-const ROLLBACK = 100 * 1024;
+// RUFH-FIX step 84: the round-down granularity is the startup rollback, the same span the append path fsyncs at
+// (issue #94)
+const ROLLBACK = 1024 * 1024;
 
 const row = () => ({ id: factory.uuid(), ownerId: factory.uuid() });
 const record = (path: string, size: number) => ({ path, size });
@@ -73,7 +74,7 @@ describe(AssetUploadBootstrapService.name, () => {
       ]);
     });
 
-    it('should round a torn tail down to a 0.1 MiB boundary', async () => {
+    it('should round a torn tail down to a rollback boundary', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
@@ -86,7 +87,7 @@ describe(AssetUploadBootstrapService.name, () => {
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
 
-    it('should truncate a file under 0.1 MiB to zero', async () => {
+    it('should truncate a file under one rollback span to zero', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
@@ -103,7 +104,7 @@ describe(AssetUploadBootstrapService.name, () => {
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
       mocks.assetUpload.get.mockResolvedValue(record(path, 3 * MIB) as any);
-      mocks.storage.stat.mockResolvedValue({ size: 20 * ROLLBACK } as any);
+      mocks.storage.stat.mockResolvedValue({ size: 2 * ROLLBACK } as any);
 
       await sut.roundDownPartialUploads();
 

@@ -9,12 +9,14 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  fsync,
   mkdirSync,
   watch,
 } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
+import { promisify } from 'node:util';
 import { createGunzip, createGzip } from 'node:zlib';
 import picomatch from 'picomatch';
 import { CrawlOptionsDto, WalkOptionsDto } from 'src/dtos/library.dto.js';
@@ -87,6 +89,16 @@ export class StorageRepository {
   createOrAppendWriteStream(filepath: string, options?: { flush: boolean }): Writable {
     const flush = options?.flush ?? true;
     return createWriteStream(filepath, { flags: 'a', flush, highWaterMark: 1024 * 1024 });
+  }
+
+  // RUFH-FIX step 84: make everything written to the stream so far durable (issue #94). The append path calls this at
+  // each rollback boundary, because `flush: true` only syncs when the stream closes. A stream that has not opened yet
+  // has no descriptor; there is nothing written in that case either.
+  async syncWriteStream(stream: Writable): Promise<void> {
+    const { fd } = stream as Writable & { fd?: number };
+    if (typeof fd === 'number') {
+      await promisify(fsync)(fd);
+    }
   }
 
   createOrOverwriteFile(filepath: string, buffer: Buffer) {
