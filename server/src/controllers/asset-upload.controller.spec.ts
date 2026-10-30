@@ -59,6 +59,14 @@ describe(AssetUploadController.name, () => {
       res.send();
       return Promise.resolve();
     });
+    service.getUploadOptions.mockImplementation((res, interopVersion) => {
+      res
+        .status(interopVersion === undefined ? 204 : 200)
+        .setHeader('Accept-Patch', 'application/partial-upload')
+        .setHeader('Upload-Limit', 'min-size=1, max-size=2')
+        .send();
+      return Promise.resolve();
+    });
     ctx.reset();
 
     buffer = Buffer.from(randomUUID());
@@ -479,19 +487,31 @@ describe(AssetUploadController.name, () => {
     });
   });
 
+  describe('OPTIONS /upload', () => {
+    it('should answer the supported options with 204 without an interop version', async () => {
+      const { status, headers } = await request(ctx.getHttpServer()).options('/upload');
+
+      expect(status).toBe(204);
+      expect(headers['accept-patch']).toBe('application/partial-upload');
+      expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), undefined);
+    });
+
+    it('should answer the supported options with 200 when the request carries an interop version', async () => {
+      const { status, headers, text } = await request(ctx.getHttpServer())
+        .options('/upload')
+        .set('Upload-Draft-Interop-Version', '3');
+
+      expect(status).toBe(200);
+      expect(headers['accept-patch']).toBe('application/partial-upload');
+      expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+      expect(text).toBe('');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), '3');
+    });
+  });
+
   describe('OPTIONS /upload/:id', () => {
     const uploadId = factory.uuid();
-
-    beforeEach(() => {
-      service.getUploadOptions.mockImplementation((res) => {
-        res
-          .status(204)
-          .setHeader('Accept-Patch', 'application/partial-upload')
-          .setHeader('Upload-Limit', 'min-size=1, max-size=2')
-          .send();
-        return Promise.resolve();
-      });
-    });
 
     it('should answer the supported options without authentication', async () => {
       const { status, headers } = await request(ctx.getHttpServer()).options(`/upload/${uploadId}`);
@@ -499,6 +519,19 @@ describe(AssetUploadController.name, () => {
       expect(status).toBe(204);
       expect(headers['accept-patch']).toBe('application/partial-upload');
       expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), undefined);
+    });
+
+    it('should answer 200 when the request carries an interop version', async () => {
+      const { status, headers, text } = await request(ctx.getHttpServer())
+        .options(`/upload/${uploadId}`)
+        .set('Upload-Draft-Interop-Version', '3');
+
+      expect(status).toBe(200);
+      expect(headers['accept-patch']).toBe('application/partial-upload');
+      expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+      expect(text).toBe('');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), '3');
     });
 
     it('should validate UUID parameter', async () => {

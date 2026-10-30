@@ -1142,6 +1142,20 @@ describe(AssetUploadService.name, () => {
 
       await sut.getUploadOptions(res);
 
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Upload-Limit',
+        'min-size=1, max-age=259200, max-append-size=104857600',
+      );
+    });
+
+    it('should answer 200 when the request carries an interop version', async () => {
+      const res = createRes();
+
+      await sut.getUploadOptions(res, '3');
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.setHeader).toHaveBeenCalledWith('Accept-Patch', 'application/partial-upload');
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
         'min-size=1, max-age=259200, max-append-size=104857600',

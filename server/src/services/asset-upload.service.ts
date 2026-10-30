@@ -412,10 +412,13 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  async getUploadOptions(res: Response): Promise<void> {
+  async getUploadOptions(res: Response, interopVersion?: string): Promise<void> {
     const { backup } = await this.getConfig({ withCache: true });
+    // RUFH-FIX [step 82]: the iOS probe accepts only a 200 and treats 204 as "unclear", while our own app probe
+    // sends a bare OPTIONS and requires 204 (issue #93). The status follows the presence of the interop header;
+    // the headers and the empty body are the same either way.
     res
-      .status(204)
+      .status(interopVersion === undefined ? 204 : 200)
       .setHeader('Accept-Patch', 'application/partial-upload')
       .setHeader('Upload-Limit', this.getUploadLimits(backup))
       .send();

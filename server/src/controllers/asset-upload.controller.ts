@@ -232,6 +232,14 @@ export class AssetUploadController {
   @Options()
   @Authenticated({ public: true })
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiHeader({ ...apiInteropVersion, required: false, description: 'When present, the options answer is 200.' })
+  @ApiOkResponse({
+    description: 'The supported upload options and limits, when the request carries an interop version.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
   @ApiNoContentResponse({
     description: 'The supported upload options and limits.',
     headers: {
@@ -239,8 +247,8 @@ export class AssetUploadController {
       'Upload-Limit': apiUploadLimitResponse,
     },
   })
-  getUploadOptions(@Res() res: Response) {
-    return this.service.getUploadOptions(res);
+  getUploadOptions(@Req() req: Request, @Res() res: Response) {
+    return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
   }
 
   // RUFH-FIX [#63]: a browser sends a CORS preflight OPTIONS for an upload id before PATCH or DELETE (both are
@@ -249,6 +257,15 @@ export class AssetUploadController {
   @Options(':id')
   @Authenticated({ public: true })
   @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiHeader({ ...apiInteropVersion, required: false, description: 'When present, the options answer is 200.' })
+  @ApiOkResponse({
+    description:
+      'The supported upload options and limits for this upload, when the request carries an interop version.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
   @ApiNoContentResponse({
     description: 'The supported upload options and limits for this upload.',
     headers: {
@@ -256,7 +273,7 @@ export class AssetUploadController {
       'Upload-Limit': apiUploadLimitResponse,
     },
   })
-  getUploadItemOptions(@Res() res: Response, @Param() _: UUIDParamDto) {
-    return this.service.getUploadOptions(res);
+  getUploadItemOptions(@Req() req: Request, @Res() res: Response, @Param() _: UUIDParamDto) {
+    return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
   }
 }

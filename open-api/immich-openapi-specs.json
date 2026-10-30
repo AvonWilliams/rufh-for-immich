@@ -17102,8 +17102,35 @@
     "/upload": {
       "options": {
         "operationId": "getUploadOptions",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "200": {
+            "description": "The supported upload options and limits, when the request carries an interop version.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "204": {
             "description": "The supported upload options and limits.",
             "headers": {
@@ -17515,9 +17542,35 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
               "type": "string"
             }
+          },
+          {
+            "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
+          "200": {
+            "description": "The supported upload options and limits for this upload, when the request carries an interop version.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "204": {
             "description": "The supported upload options and limits for this upload.",
             "headers": {
