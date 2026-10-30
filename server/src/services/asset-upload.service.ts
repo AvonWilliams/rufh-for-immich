@@ -217,7 +217,9 @@ export class AssetUploadService extends BaseService {
       if (!(await this.onComplete(completionData))) {
         return this.sendAlreadyCompleted(res);
       }
-      res.status(200).send({ id });
+      // RUFH-FIX [step 81]: the id is also a response header, for clients that cannot read a response body (issue
+      // #92). The JSON body and the status stay as they are.
+      res.status(200).setHeader('X-Immich-Asset-Id', id).send({ id });
     });
   }
 
@@ -345,7 +347,9 @@ export class AssetUploadService extends BaseService {
       ) {
         return this.sendAlreadyCompleted(res);
       }
-      res.status(200).send({ id });
+      // RUFH-FIX [step 81]: the id is also a response header, for clients that cannot read a response body (issue
+      // #92). The JSON body and the status stay as they are.
+      res.status(200).setHeader('X-Immich-Asset-Id', id).send({ id });
     });
   }
 

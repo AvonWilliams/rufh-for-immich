@@ -667,6 +667,7 @@ describe(AssetUploadService.name, () => {
         undefined,
       );
       expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.setHeader).toHaveBeenCalledWith('X-Immich-Asset-Id', assetId);
       expect(res.send).toHaveBeenCalledWith({ id: assetId });
     });
 
@@ -952,6 +953,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
       expect(mocks.storage.utimes).toHaveBeenCalledWith(uploadPath, expect.any(Date), upload.fileModifiedAt);
       expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.setHeader).toHaveBeenCalledWith('X-Immich-Asset-Id', id);
       expect(res.send).toHaveBeenCalledWith({ id });
     });
 
