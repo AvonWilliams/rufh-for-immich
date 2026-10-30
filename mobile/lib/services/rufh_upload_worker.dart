@@ -151,6 +151,14 @@ class RufhUploadWorker {
                 return UploadResult.success(remoteAssetId: existingId);
               }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
+            case RufhStatus.quotaExceeded:
+              // Recognised by problem type or the legacy message; the run stops
+              // on the flag as well as the text (issues #23, #32).
+              return UploadResult.error(
+                statusCode: 400,
+                errorMessage: 'Quota has been exceeded!',
+                isQuotaExceeded: true,
+              );
             default:
               return UploadResult.error(
                 statusCode: created.statusCode,
@@ -341,6 +349,14 @@ class RufhUploadWorker {
               return UploadResult.error(
                 statusCode: result.statusCode,
                 errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
+              );
+            case RufhStatus.quotaExceeded:
+              // A quota rejection can arrive on any PATCH that crosses the
+              // limit; stop the run the same way a create does (issue #32).
+              return UploadResult.error(
+                statusCode: 400,
+                errorMessage: 'Quota has been exceeded!',
+                isQuotaExceeded: true,
               );
             default:
               return UploadResult.error(

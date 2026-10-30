@@ -21,6 +21,7 @@ enum RufhStatus {
   notFound, // 404
   alreadyCompleted, // 400 completed-upload
   inconsistentLength, // 400 inconsistent-upload-length
+  quotaExceeded, // 400 quota-exceeded type, or the legacy quota message
   busy, // 503, Retry-After
   legacyFallback, // 405
   failure, // anything else / network error
@@ -381,9 +382,17 @@ class RufhClient {
     if (type == 'inconsistent-upload-length') {
       return const RufhResult(RufhStatus.inconsistentLength, statusCode: 400);
     }
-    // Keep the server's message, as the legacy upload does: the backup run
-    // stops on "Quota has been exceeded!" (issue #23).
-    return RufhResult(RufhStatus.failure, statusCode: 400, detail: _message(body));
+    // The problem type is authoritative; old servers send only the message.
+    // Both must stop the backup run (issues #23, #32).
+    if (type != null && type.endsWith('quota-exceeded')) {
+      return const RufhResult(RufhStatus.quotaExceeded, statusCode: 400);
+    }
+    final message = _message(body);
+    if (message == 'Quota has been exceeded!') {
+      return const RufhResult(RufhStatus.quotaExceeded, statusCode: 400);
+    }
+    // Keep any other server message, as the legacy upload does.
+    return RufhResult(RufhStatus.failure, statusCode: 400, detail: message);
   }
 
   static String? _message(String body) {

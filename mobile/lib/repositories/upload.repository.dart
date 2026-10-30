@@ -164,6 +164,11 @@ class UploadResult {
   final bool isSuccess;
   final bool isCancelled;
   final bool isLegacyFallback;
+
+  /// The server rejected the upload because the user's quota is full. Set from
+  /// the problem `type` or the legacy message, so old and new servers both
+  /// stop the backup run (issues #23, #32).
+  final bool isQuotaExceeded;
   final String? remoteAssetId;
   final String? errorMessage;
   final int? statusCode;
@@ -173,6 +178,7 @@ class UploadResult {
     required this.isSuccess,
     required this.isCancelled,
     this.isLegacyFallback = false,
+    this.isQuotaExceeded = false,
     this.remoteAssetId,
     this.errorMessage,
     this.statusCode,
@@ -183,8 +189,14 @@ class UploadResult {
     return UploadResult(isSuccess: true, isCancelled: false, remoteAssetId: remoteAssetId);
   }
 
-  factory UploadResult.error({String? errorMessage, int? statusCode}) {
-    return UploadResult(isSuccess: false, isCancelled: false, errorMessage: errorMessage, statusCode: statusCode);
+  factory UploadResult.error({String? errorMessage, int? statusCode, bool isQuotaExceeded = false}) {
+    return UploadResult(
+      isSuccess: false,
+      isCancelled: false,
+      errorMessage: errorMessage,
+      statusCode: statusCode,
+      isQuotaExceeded: isQuotaExceeded,
+    );
   }
 
   factory UploadResult.cancelled() {

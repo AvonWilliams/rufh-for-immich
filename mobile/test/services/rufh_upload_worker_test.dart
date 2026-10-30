@@ -1512,10 +1512,11 @@ void main() {
     );
 
     // ForegroundUploadService stops the run on exactly this text, as it does
-    // for the legacy upload (issue #23).
+    // for the legacy upload (issue #23), and the typed flag (issue #32).
     expect(result.isSuccess, false);
     expect(result.statusCode, 400);
     expect(result.errorMessage, 'Quota has been exceeded!');
+    expect(result.isQuotaExceeded, true);
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);

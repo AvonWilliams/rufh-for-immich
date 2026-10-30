@@ -130,13 +130,49 @@ void main() {
         httpClient: clientReturning(
           400,
           headers: {'content-type': 'application/json'},
-          body: jsonEncode({'message': 'Quota has been exceeded!'}),
+          body: jsonEncode({'message': 'Something went wrong'}),
         ),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
 
       expect(result.status, RufhStatus.failure);
       expect(result.statusCode, 400);
-      expect(result.detail, 'Quota has been exceeded!');
+      expect(result.detail, 'Something went wrong');
+    });
+
+    test('detects quota by problem type first, then by message (issue #32)', () async {
+      // New servers answer a problem body whose type names quota; the message
+      // may be absent or worded differently.
+      final byType = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({
+            'type': 'https://iana.org/assignments/http-problem-types#quota-exceeded',
+            'title': 'Quota exceeded',
+          }),
+        ),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(byType.status, RufhStatus.quotaExceeded);
+
+      // Old servers send only the message.
+      final byMessage = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({'message': 'Quota has been exceeded!'}),
+        ),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(byMessage.status, RufhStatus.quotaExceeded);
+
+      // Neither signal: a different 400 stays a generic failure.
+      final neither = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'title': 'Bad request'}),
+        ),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+      expect(neither.status, RufhStatus.failure);
     });
 
     test('maps 460, 503 and 405', () async {

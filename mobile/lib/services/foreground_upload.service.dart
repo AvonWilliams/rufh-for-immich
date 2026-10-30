@@ -503,7 +503,9 @@ class ForegroundUploadService {
 
         callbacks.onError?.call(asset.localId!, result.errorMessage!);
 
-        if (result.errorMessage == "Quota has been exceeded!") {
+        // The RUFH path sets the typed flag; the legacy multipart path still
+        // reports quota only through the message (issues #23, #32).
+        if (result.isQuotaExceeded || result.errorMessage == "Quota has been exceeded!") {
           _abortRun(cancelToken);
         }
       }
