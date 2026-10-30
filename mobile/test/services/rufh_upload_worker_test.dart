@@ -104,7 +104,7 @@ void main() {
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
-    // 40 bytes is below the 20 MiB default, so every PATCH must be capped at it.
+    // 40 bytes is below the 5 MiB default, so every PATCH must be capped at it.
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 40);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
 

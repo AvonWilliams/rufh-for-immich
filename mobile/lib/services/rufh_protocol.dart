@@ -6,7 +6,7 @@
 // on these constants and the structured-dictionary serializer.
 
 const int rufhInteropVersion = 6; // pinned; v6 => upload-complete + application/partial-upload PATCH
-const int rufhDefaultPieceSize = 20 * 1024 * 1024; // 20 MiB
+const int rufhDefaultPieceSize = 5 * 1024 * 1024; // 5 MiB
 const String rufhPatchContentType = 'application/partial-upload';
 
 // Header names (exact strings, lowercase, per the wire).
@@ -21,7 +21,7 @@ const String hLocation = 'location';
 const String hRetryAfter = 'retry-after';
 
 /// Largest single PATCH the client will send. Bounded by the server's advertised
-/// `max-append-size` (S1 default 100 MiB) and the Cloudflare-safe 20 MiB default.
+/// `max-append-size` (S1 default 100 MiB) and the Cloudflare-safe 5 MiB default.
 /// The caller clamps the final piece to the remaining byte count.
 int pieceSize(int? serverMaxAppendSize) {
   final cap = serverMaxAppendSize;
