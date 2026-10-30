@@ -5,8 +5,12 @@ import { getMocks } from 'test/utils.js';
 
 const MIB = 1024 * 1024;
 
+// RUFH-FIX step 83: the round-down granularity is the startup rollback, 0.1 MiB (issue #94)
+const ROLLBACK = 100 * 1024;
+
 const row = () => ({ id: factory.uuid(), ownerId: factory.uuid() });
 const record = (path: string, size: number) => ({ path, size });
+const boundary = (size: number) => Math.floor(size / ROLLBACK) * ROLLBACK;
 
 const streamRows = (mocks: ReturnType<typeof getMocks>, rows: { id: string; ownerId: string }[]) =>
   mocks.assetUpload.streamAll.mockReturnValue(
@@ -69,7 +73,7 @@ describe(AssetUploadBootstrapService.name, () => {
       ]);
     });
 
-    it('should round a torn tail down to a 1 MiB boundary', async () => {
+    it('should round a torn tail down to a 0.1 MiB boundary', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
@@ -78,11 +82,11 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.roundDownPartialUploads();
 
-      expect(mocks.storage.truncate).toHaveBeenCalledWith(path, 2 * MIB);
+      expect(mocks.storage.truncate).toHaveBeenCalledWith(path, boundary(2 * MIB + 500));
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
 
-    it('should truncate a file under 1 MiB to zero', async () => {
+    it('should truncate a file under 0.1 MiB to zero', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
@@ -94,12 +98,12 @@ describe(AssetUploadBootstrapService.name, () => {
       expect(mocks.storage.truncate).toHaveBeenCalledWith(path, 0);
     });
 
-    it('should leave a file already at a piece boundary alone', async () => {
+    it('should leave a file already at a rollback boundary alone', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
       streamRows(mocks, [upload]);
       mocks.assetUpload.get.mockResolvedValue(record(path, 3 * MIB) as any);
-      mocks.storage.stat.mockResolvedValue({ size: 2 * MIB } as any);
+      mocks.storage.stat.mockResolvedValue({ size: 20 * ROLLBACK } as any);
 
       await sut.roundDownPartialUploads();
 
@@ -145,7 +149,7 @@ describe(AssetUploadBootstrapService.name, () => {
       await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
 
       expect(mocks.storage.truncate).toHaveBeenCalledTimes(1);
-      expect(mocks.storage.truncate).toHaveBeenCalledWith(secondPath, 2 * MIB);
+      expect(mocks.storage.truncate).toHaveBeenCalledWith(secondPath, boundary(2 * MIB + 500));
       expect(mocks.logger.error).toHaveBeenCalledWith(`Failed to round down partial upload ${first.id}: lock timeout`);
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
@@ -189,7 +193,7 @@ describe(AssetUploadBootstrapService.name, () => {
       await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();
 
       expect(mocks.storage.truncate).toHaveBeenCalledTimes(2);
-      expect(mocks.storage.truncate).toHaveBeenLastCalledWith(secondPath, 2 * MIB);
+      expect(mocks.storage.truncate).toHaveBeenLastCalledWith(secondPath, boundary(2 * MIB + 500));
       expect(mocks.logger.error).toHaveBeenCalledWith(
         `Failed to round down partial upload ${first.id}: Read-only file system`,
       );
@@ -276,7 +280,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.rounddowns', 1);
       expect(mocks.logger.log).toHaveBeenCalledWith(
-        `Rounding down partial upload ${upload.id} from ${2 * MIB + 500} to ${2 * MIB} bytes`,
+        `Rounding down partial upload ${upload.id} from ${2 * MIB + 500} to ${boundary(2 * MIB + 500)} bytes`,
       );
     });
   });

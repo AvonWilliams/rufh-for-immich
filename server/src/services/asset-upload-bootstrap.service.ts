@@ -11,12 +11,16 @@ import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 
 // RUFH-BUILD [S7]: server-startup round-down of unfinished uploads (issue #66). A crash mid-PATCH leaves a torn tail
 // that the client's HEAD offset can never match, and a crash during the final re-hash leaves a complete file that
-// only the 72 h cleanup would finish. On bootstrap, each `asset_upload` row's file is rounded down to a 1 MiB
-// boundary (under 1 MiB -> 0) so the client can resume from a clean piece edge; a file already at its stored
+// only the 72 h cleanup would finish. On bootstrap, each `asset_upload` row's file is rounded down to a 0.1 MiB
+// boundary (under 0.1 MiB -> 0) so the client can resume from a clean edge; a file already at its stored
 // Upload-Length is left alone and queued to the finalise job. Runs before the server serves requests (the
 // AppBootstrap event is awaited in onModuleInit), and only on the API worker, which owns the upload routes. Standard
 // clients are unaffected — only `asset_upload` rows are touched, never legacy partials.
-const UPLOAD_PIECE_SIZE = 1024 * 1024; // 1 MiB
+//
+// RUFH-FIX step 83: the boundary is a rollback, not a client part size, and the client's parts are 85 MiB (issue #94).
+// 0.1 MiB keeps the resend after a crash small. The cost is that a crash can leave a torn tail longer than the
+// rollback, which then fails the completion checksum (460) and restarts the upload instead of being truncated.
+const UPLOAD_ROLLBACK_BYTES = 100 * 1024; // 0.1 MiB
 
 @Injectable()
 export class AssetUploadBootstrapService {
@@ -79,7 +83,7 @@ export class AssetUploadBootstrapService {
             jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
             return;
           }
-          const boundary = Math.floor(size / UPLOAD_PIECE_SIZE) * UPLOAD_PIECE_SIZE;
+          const boundary = Math.floor(size / UPLOAD_ROLLBACK_BYTES) * UPLOAD_ROLLBACK_BYTES;
           if (boundary === size) {
             return;
           }
