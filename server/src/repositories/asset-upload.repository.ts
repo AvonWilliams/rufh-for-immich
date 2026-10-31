@@ -40,7 +40,7 @@ export class AssetUploadRepository {
   get(id: string, ownerId: string) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt', 'livePhotoVideoId'])
+      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt', 'updatedAt', 'livePhotoVideoId'])
       .where('id', '=', id)
       .where('ownerId', '=', ownerId)
       .executeTakeFirst();
@@ -65,7 +65,7 @@ export class AssetUploadRepository {
   getByChecksum(ownerId: string, checksum: Buffer) {
     return this.db
       .selectFrom('asset_upload')
-      .select(['id', 'path'])
+      .select(['id', 'path', 'updatedAt'])
       .where('ownerId', '=', ownerId)
       .where('checksum', '=', checksum)
       .executeTakeFirst();

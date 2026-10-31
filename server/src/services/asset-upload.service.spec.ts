@@ -27,6 +27,7 @@ const newUpload = () => ({
   path: uploadPath,
   fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
   createdAt: new Date(),
+  updatedAt: new Date(),
   checksum: Buffer.from('checksum'),
   size: 100,
   // RUFH-FIX [#88]: the completion reads the motion video of a live photo before it creates the asset
@@ -295,7 +296,7 @@ describe(AssetUploadService.name, () => {
       const res = createRes();
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
-      mocks.assetUpload.getByChecksum.mockResolvedValue({ id, path: uploadPath });
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id, path: uploadPath, updatedAt: new Date() });
       // started with Upload-Length 100; this request declares and sends 4 bytes with the same checksum
       mocks.assetUpload.get.mockResolvedValue(newUpload());
 
@@ -712,7 +713,7 @@ describe(AssetUploadService.name, () => {
       const res = createRes();
       res.socket = { destroyed: false, write: vitest.fn() };
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
-      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath, updatedAt: new Date() });
       // RUFH-FIX [#42]: the answer carries the current offset, the size of the bytes that already arrived
       mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
 
@@ -725,11 +726,32 @@ describe(AssetUploadService.name, () => {
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [#16]: the answer to an existing upload advertises the time it has left, not the configured lifetime
+    it('should advertise what is left of the existing upload lifetime', async () => {
+      const existingId = factory.uuid();
+      const res = createRes();
+      res.socket = { destroyed: false, write: vitest.fn() };
+      mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({
+        id: existingId,
+        path: uploadPath,
+        updatedAt: new Date('2026-01-01T11:00:00Z'),
+      });
+      mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
+
+      await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
+
+      expect(res.socket.write).toHaveBeenCalledWith(
+        expect.stringContaining('Upload-Limit: min-size=1, max-age=255600, max-append-size=104857600\r\n'),
+      );
+    });
+
     it('should overwrite the unfinished upload of the same file for a conventional upload', async () => {
       const existingId = factory.uuid();
       const res = createRes();
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
-      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath });
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath, updatedAt: new Date() });
       // RUFH-FIX [step 25]: was `newUpload()` (size 100); the unfinished upload must have the length of this request
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: data.length });
 
@@ -765,7 +787,11 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload for a conventional upload when the unfinished upload is gone under the lock', async () => {
       const res = createRes();
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
-      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: factory.uuid(), path: uploadPath });
+      mocks.assetUpload.getByChecksum.mockResolvedValue({
+        id: factory.uuid(),
+        path: uploadPath,
+        updatedAt: new Date(),
+      });
       mocks.assetUpload.get.mockResolvedValue(void 0);
 
       await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
@@ -1140,6 +1166,21 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
+    });
+
+    // RUFH-FIX [#16]: HEAD on an existing upload advertises the time it has left, counted from its last activity
+    it('should advertise what is left of the upload lifetime', async () => {
+      const res = createRes();
+      mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), updatedAt: new Date('2026-01-01T11:00:00Z') });
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
+
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Upload-Limit',
+        'min-size=1, max-age=255600, max-append-size=104857600',
+      );
     });
 
     it('should answer 404 when there is neither an upload nor an asset', async () => {
@@ -1786,11 +1827,12 @@ describe(AssetUploadService.name, () => {
       const existingPath = `/data/upload/${authStub.user1.user.id}/ab/cd/${existingId}.jpg`;
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
-      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: existingPath });
+      const updatedAt = new Date();
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: existingPath, updatedAt });
 
       const result = await sut.onStart(authStub.user1, mockDto);
 
-      expect(result).toEqual({ id: existingId, path: existingPath, isDuplicate: true, isComplete: false });
+      expect(result).toEqual({ id: existingId, path: existingPath, isDuplicate: true, isComplete: false, updatedAt });
       expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
     });
 

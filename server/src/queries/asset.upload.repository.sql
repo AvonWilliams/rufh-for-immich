@@ -7,6 +7,7 @@ select
   "checksum",
   "fileModifiedAt",
   "createdAt",
+  "updatedAt",
   "livePhotoVideoId"
 from
   "asset_upload"
@@ -30,7 +31,8 @@ where
 -- AssetUploadRepository.getByChecksum
 select
   "id",
-  "path"
+  "path",
+  "updatedAt"
 from
   "asset_upload"
 where

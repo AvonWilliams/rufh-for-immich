@@ -118,7 +118,12 @@ export class AssetUploadService extends BaseService {
       }
 
       if (isResumable) {
-        this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
+        this.sendInterimResponse(
+          res,
+          location,
+          version,
+          this.getUploadLimits(backup, started.updatedAt, await this.databaseRepository.now()),
+        );
         // RUFH-FIX [#42]: a second resumable start answers 409 with the address and the current offset, so a client
         // that lost the first answer (the 104 does not pass the tunnel, CP-5) can find and resume its own unfinished
         // upload. The offset is the size of the file that already arrived.
@@ -389,7 +394,8 @@ export class AssetUploadService extends BaseService {
       res.status(404).send('Asset not found');
       return;
     }
-    this.abortExistingRequest(id, await this.databaseRepository.now());
+    const now = await this.databaseRepository.now();
+    this.abortExistingRequest(id, now);
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
       // this id means the upload completed (the asset keeps the id of the upload).
@@ -407,7 +413,7 @@ export class AssetUploadService extends BaseService {
       if (size !== null && size > 0) {
         res.setHeader('Upload-Length', size.toString());
       }
-      res.setHeader('Upload-Limit', this.getUploadLimits(backup)).send();
+      res.setHeader('Upload-Limit', this.getUploadLimits(backup, upload?.updatedAt, now)).send();
     });
   }
 
@@ -538,7 +544,9 @@ export class AssetUploadService extends BaseService {
   async onStart(
     auth: AuthDto,
     { assetData, checksum, uploadLength }: StartUploadDto,
-  ): Promise<'quota-exceeded' | { id: string; path: string; isDuplicate: boolean; isComplete: boolean }> {
+  ): Promise<
+    'quota-exceeded' | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
+  > {
     const assetId = this.cryptoRepository.randomUUID();
     const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
     const extension = extname(assetData.filename);
@@ -603,7 +611,14 @@ export class AssetUploadService extends BaseService {
         if (duplicate) {
           // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
           // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
-          return { id: duplicate.id, path: duplicate.path, isDuplicate: true, isComplete: false };
+          // RUFH-FIX [#16]: the last activity of the existing upload, so its answer advertises what is left of it
+          return {
+            id: duplicate.id,
+            path: duplicate.path,
+            isDuplicate: true,
+            isComplete: false,
+            updatedAt: duplicate.updatedAt,
+          };
         }
       }
     }
@@ -1028,8 +1043,14 @@ export class AssetUploadService extends BaseService {
     }
   }
 
-  private getUploadLimits({ upload }: SystemConfig['backup']) {
+  private getUploadLimits({ upload }: SystemConfig['backup'], lastActivityAt?: Date, now = new Date()) {
     // RUFH-BUILD [S1]: max-append-size tells a resumable client the largest PATCH the server accepts (issue #64).
-    return `min-size=1, max-age=${upload.maxAgeHours * 3600}, max-append-size=${upload.maxAppendSize}`;
+    // RUFH-FIX [#16]: for an upload that already exists, max-age is the time it has LEFT, counted from its last
+    // activity (the column the cleanup job reads), not the configured lifetime. Before, a client resuming a
+    // day-old upload was told the full window and could plan past the moment the cleanup removes it.
+    const maxAge = lastActivityAt
+      ? Math.max(0, upload.maxAgeHours * 3600 - Math.floor((now.getTime() - lastActivityAt.getTime()) / 1000))
+      : upload.maxAgeHours * 3600;
+    return `min-size=1, max-age=${maxAge}, max-append-size=${upload.maxAppendSize}`;
   }
 }

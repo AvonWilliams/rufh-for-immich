@@ -35,6 +35,7 @@ describe('/upload', () => {
   let assetData: string;
   // RUFH-FIX [#90]: built from the server's own configuration, so a change to a limit does not need a test edit
   let uploadLimits: string;
+  let uploadMaxAgeSeconds: number;
 
   beforeAll(async () => {
     await utils.resetDatabase();
@@ -50,7 +51,8 @@ describe('/upload', () => {
     if (!uploadConfig) {
       throw new Error('the server config has no upload section');
     }
-    uploadLimits = `min-size=1, max-age=${uploadConfig.maxAgeHours * 3600}, max-append-size=${uploadConfig.maxAppendSize}`;
+    uploadMaxAgeSeconds = uploadConfig.maxAgeHours * 3600;
+    uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}`;
   });
 
   afterAll(() => {
@@ -1095,7 +1097,11 @@ describe('/upload', () => {
       expect(headers['upload-offset']).toBe('512');
       expect(headers['upload-complete']).toBe('?0');
       expect(headers['upload-length']).toBe('512');
-      expect(headers['upload-limit']).toEqual(uploadLimits);
+      // RUFH-FIX [#16]: max-age is what is left of the upload, counted from its last activity
+      const maxAge = Number(/max-age=(\d+)/.exec(headers['upload-limit'])![1]);
+      expect(maxAge).toBeGreaterThan(uploadMaxAgeSeconds - 60);
+      expect(maxAge).toBeLessThanOrEqual(uploadMaxAgeSeconds);
+      expect(headers['upload-limit']).toMatch(/^min-size=1, max-age=\d+, max-append-size=\d+$/);
       expect(headers['cache-control']).toBe('no-store');
     });
 
