@@ -7812,10 +7812,15 @@ export function restoreAssets({ bulkIdsDto }: {
         body: bulkIdsDto
     })));
 }
-export function getUploadOptions(opts?: Oazapfts.RequestOpts) {
+export function getUploadOptions({ uploadDraftInteropVersion }: {
+    uploadDraftInteropVersion?: string;
+}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText("/upload", {
         ...opts,
-        method: "OPTIONS"
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion
+        })
     }));
 }
 export function startUpload({ contentLength, key, reprDigest, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, xImmichAssetData, body }: {
@@ -7893,12 +7898,16 @@ export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
         })
     }));
 }
-export function getUploadItemOptions({ id }: {
+export function getUploadItemOptions({ id, uploadDraftInteropVersion }: {
     id: string;
+    uploadDraftInteropVersion?: string;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}`, {
         ...opts,
-        method: "OPTIONS"
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion
+        })
     }));
 }
 export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, uploadOffset, body }: {
