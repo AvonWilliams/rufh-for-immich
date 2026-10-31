@@ -70,8 +70,9 @@ const apiUploadCompleteResponse = {
 };
 const apiRetryAfter = { description: 'Seconds until the request should be retried', schema: { type: 'string' } };
 
-// RUFH-BUILD [S2]: the request timers (85 s ceiling + 30 s idle) moved into the service, where the receiving phase
-// and the config live (issue #65; utils/upload-timer.ts). The former 30 s socket timeout here is removed.
+// RUFH-BUILD [S2]: the request timer (an idle timeout that bounds the silence between two chunks) moved into the
+// service, where the receiving phase and the config live (issue #65; utils/upload-timer.ts). The former hard-coded
+// 30 s socket timeout here is removed; there is no request ceiling, so a request that keeps sending data is never cut.
 
 @ApiTags('Upload')
 @Controller('upload')
