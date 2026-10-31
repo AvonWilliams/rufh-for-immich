@@ -682,7 +682,13 @@ export class AssetUploadService extends BaseService {
     // below (setting the file times, announcing the asset) must not lose it: the asset would otherwise be left with
     // no metadata job queued. The job reads the file, so it does not depend on the file times or the event.
     const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
-    await withRetry(() => this.jobRepository.queue(jobData));
+    try {
+      await withRetry(() => this.jobRepository.queue(jobData));
+    } catch (error: any) {
+      // RUFH-FIX [#96]: the asset is already committed, so a queue failure must not answer 500 and make the client
+      // re-upload a stored asset. Log and carry on: the upload succeeded, only the metadata job is lost.
+      this.logger.error(`Failed to queue metadata job for ${id}: ${error.message ?? error}`);
+    }
 
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));

@@ -286,6 +286,27 @@ describe(AssetUploadService.name, () => {
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
   });
 
+  // RUFH-FIX [#96]: a metadata-queue failure after the asset is committed must not fail the upload (issue #96)
+  it('should still complete when the metadata job cannot be queued', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+
+    test.ctx.getMock(JobRepository).queue.mockRejectedValue(new Error('queue down'));
+
+    const res = await finishUpload(test, auth, id, checksum);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.send).toHaveBeenCalledWith({ id });
+    await expect(getAssets(test, user.id)).resolves.toEqual([
+      { id, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
+    ]);
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+
   // RUFH-FIX step 64: like the legacy upload with `visibility: hidden`, a live-photo motion video is never on the
   // timeline (issue #78)
   it('should create the asset with the visibility sent at the start', async () => {
