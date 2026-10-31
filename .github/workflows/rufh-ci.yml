@@ -86,6 +86,16 @@ jobs:
           mise run //server:install
           mise run //server:build
 
+      # The server reads its geodata from IMMICH_BUILD_DATA at bootstrap and
+      # throws "Metadata service init failed" when it is absent. The image builds
+      # that folder in the base image; this job runs the host build, so it gets a
+      # tiny valid set instead (one country, one city). The upload spec does not
+      # depend on the map data, only on the server starting.
+      - name: Provide geodata
+        run: |
+          mkdir -p /tmp/rufh-build-data/geodata
+          cp .github/e2e-geodata/. /tmp/rufh-build-data/geodata/
+
       - name: Start server
         working-directory: ./server
         env:
