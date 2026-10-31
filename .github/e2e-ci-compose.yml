@@ -1,0 +1,10 @@
+# Port mapping for the e2e services in CI only.
+# The committed e2e/docker-compose.yml publishes no Redis port because its own
+# server runs inside the compose network. CI runs the server on the host, so
+# Redis has to be reachable on 127.0.0.1.
+name: immich-e2e
+
+services:
+  redis:
+    ports:
+      - 6379:6379
