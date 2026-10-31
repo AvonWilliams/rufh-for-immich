@@ -33,6 +33,10 @@ jobs:
 
       - name: Run ci-unit
         run: mise run //server:ci-unit
+        # RUFH-FIX [#100]: type-aware eslint peaks at 3.46 GB RSS, which does not fit in the
+        # 2 GB default heap of the runner that was allocated for run 41175960103.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
   server-medium-tests:
     name: Medium Tests (Server)
