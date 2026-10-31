@@ -80,6 +80,9 @@ describe(AssetUploadRepository.name, () => {
         checksum: upload.checksum,
         fileModifiedAt: upload.fileModifiedAt,
         createdAt: expect.any(Date),
+        // RUFH-FIX [#99]: step 77 (#88) made `get` read the motion video for the completion check; the fixture
+        // does not set one.
+        livePhotoVideoId: null,
       });
       await expect(sut.getByChecksum(user.id, upload.checksum)).resolves.toEqual({ id: upload.id, path: upload.path });
       await expect(countAssets(ctx, user.id)).resolves.toBe(0);
