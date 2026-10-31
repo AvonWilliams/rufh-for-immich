@@ -94,7 +94,7 @@ jobs:
       - name: Provide geodata
         run: |
           mkdir -p /tmp/rufh-build-data/geodata
-          cp .github/e2e-geodata/. /tmp/rufh-build-data/geodata/
+          cp -r .github/e2e-geodata/. /tmp/rufh-build-data/geodata/
 
       - name: Start server
         working-directory: ./server
