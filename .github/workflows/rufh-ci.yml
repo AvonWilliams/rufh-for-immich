@@ -127,20 +127,18 @@ jobs:
       - name: Install e2e dependencies
         run: mise run //e2e:ci-setup
 
-      # RUFH-FIX: the one test excluded here resumes and completes the JXL
-      # fixture. It waits for the websocket event from the thumbnail job, which
-      # never arrives because the runner's prebuilt sharp has no JPEG-XL
-      # decoder (the same failure as the local run, rufh-notes/e2e-asset-upload-2026-10-31.md).
-      # Every other assertion in the spec, including the resumed completion of
-      # the other fixtures, still runs.
+      # The runner's prebuilt sharp has no JPEG-XL decoder, so the thumbnail
+      # job for that fixture never emits. The spec skips only the derivative
+      # checks for it when RUFH_E2E_SKIP_JXL_DERIVATIVES is set, after the
+      # upload itself has completed (rufh-notes/e2e-asset-upload-2026-10-31.md).
       - name: Run asset-upload e2e
         working-directory: ./e2e
         env:
           VITEST_DISABLE_DOCKER_SETUP: 'true'
+          RUFH_E2E_SKIP_JXL_DERIVATIVES: '1'
         run: |
           mise exec -- pnpm exec vitest run --config vitest.config.ts \
-            src/specs/server/api/asset-upload.e2e-spec.ts \
-            -t '^(?!.*should complete upload with Upload-Complete: \?1).*$'
+            src/specs/server/api/asset-upload.e2e-spec.ts
 
       - name: Server log on failure
         if: failure()
