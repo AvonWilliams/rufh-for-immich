@@ -55,15 +55,28 @@ class RufhClient {
     this._httpClient,
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
+    this.stallTimeout = const Duration(seconds: 180),
+    this.stallPollInterval = const Duration(seconds: 60),
   });
 
   final http.Client? _httpClient;
 
   // RUFH app #35: a PATCH has no whole-request timeout. The server has no
   // request ceiling since immich `0d5f7095b`, so a piece that keeps making
-  // progress must be allowed to finish however slow the link; a stall is
-  // bounded by the transport (60 s read/write) and the server idle timer
-  // (30 s), both of which end the request without a cap on total duration.
+  // progress must be allowed to finish however slow the link.
+  //
+  // RUFH app #36: the offset watcher is not a whole-request cap. While the
+  // PATCH is in flight it polls `HEAD /upload/:id` and aborts only when the
+  // server's committed offset has not moved for [stallTimeout]. That is the
+  // one signal a middlebox cannot fake: an edge that stops forwarding and
+  // buffers the body leaves the client's socket counters advancing for
+  // minutes, so `onProgress` and transport timers all stay quiet.
+  //
+  // A slow link keeps advancing the offset and is never cut.
+  final Duration stallTimeout;
+
+  /// How often the offset watcher asks the server for its committed offset.
+  final Duration stallPollInterval;
 
   /// Ceiling on a single HEAD status query (A6). Long, because a HEAD can
   /// legitimately block for the whole finalisation (20 s+ on a large re-hash).
@@ -213,10 +226,32 @@ class RufhClient {
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
+    // RUFH app #36: watch the server's committed offset for the duration of
+    // the PATCH. An offset that stops moving while the client is still
+    // streaming means the body is being held somewhere in between, and only
+    // ending the request makes the transfer move again.
+    final stalled = Completer<void>();
+    var callerAborted = false;
+    unawaited(abortTrigger?.then((_) => callerAborted = true, onError: (_) => callerAborted = true));
+    final watchdog = _OffsetWatchdog(
+      poll: () => getOffset(uploadId: uploadId),
+      startOffset: offset,
+      timeout: stallTimeout,
+      interval: stallPollInterval,
+      onStall: () {
+        if (!stalled.isCompleted) {
+          _logger.warning(
+            'upload.append stalled: no Upload-Offset advance for ${stallTimeout.inSeconds}s (upload $uploadId)',
+          );
+          stalled.complete();
+        }
+      },
+    )..start();
+
     final request = RufhProgressStreamedRequest(
       'PATCH',
       Uri.parse('$_endpoint/upload/$uploadId'),
-      abortTrigger: abortTrigger,
+      abortTrigger: abortTrigger == null ? stalled.future : Future.any<void>([abortTrigger, stalled.future]),
       onProgress: onProgress,
     )..contentLength = end - start + 1;
     request.headers
@@ -275,11 +310,23 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
-      // RUFH app #35: only a caller cancel reaches this now; there is no
-      // append timeout to map to a failure.
+      // RUFH app #35: a caller cancel is rethrown, never mapped to a failure.
+      // RUFH app #36: the offset watcher's abort is a failure, so the worker
+      // HEADs the committed offset and resumes from it.
+      if (callerAborted) {
+        rethrow;
+      }
+      if (stalled.isCompleted) {
+        return RufhResult(
+          RufhStatus.failure,
+          detail: 'PATCH stalled: no Upload-Offset advance for ${stallTimeout.inSeconds}s',
+        );
+      }
       rethrow;
     } on http.ClientException catch (error) {
       return RufhResult(RufhStatus.failure, detail: error.toString());
+    } finally {
+      watchdog.stop();
     }
   }
 
@@ -287,8 +334,11 @@ class RufhClient {
   /// answers 204 with `upload-complete: ?1` and the full offset.
   Future<RufhResult> getOffset({required String uploadId, Future<void>? abortTrigger}) async {
     final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
-    final request = http.AbortableRequest('HEAD', Uri.parse('$_endpoint/upload/$uploadId'), abortTrigger: timeout.trigger)
-      ..headers[hInteropVersion] = '$rufhInteropVersion';
+    final request = http.AbortableRequest(
+      'HEAD',
+      Uri.parse('$_endpoint/upload/$uploadId'),
+      abortTrigger: timeout.trigger,
+    )..headers[hInteropVersion] = '$rufhInteropVersion';
 
     try {
       final response = await _client.send(request).timeout(headTimeout);
@@ -458,6 +508,68 @@ class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortab
   }
 }
 
+/// Polls the server's committed offset while a PATCH is in flight and reports
+/// a stall when it stops advancing for [timeout] (RUFH app #36).
+///
+/// The offset is the on-disk size of the piece the server has written, so it is
+/// the only end-to-end signal that the bytes are arriving. A failed poll is not
+/// evidence of a stall, so it leaves the clock alone.
+class _OffsetWatchdog {
+  _OffsetWatchdog({
+    required this.poll,
+    required this.startOffset,
+    required this.timeout,
+    required this.interval,
+    required this.onStall,
+  });
+
+  final Future<RufhResult> Function() poll;
+  final int startOffset;
+  final Duration timeout;
+  final Duration interval;
+  final void Function() onStall;
+
+  final Stopwatch _sinceAdvance = Stopwatch()..start();
+  late int _lastOffset = startOffset;
+  Timer? _timer;
+  bool _polling = false;
+  bool _stopped = false;
+
+  void start() {
+    if (timeout <= Duration.zero) {
+      return;
+    }
+    _timer = Timer.periodic(interval, (_) => _check());
+  }
+
+  Future<void> _check() async {
+    if (_stopped || _polling) {
+      return;
+    }
+    _polling = true;
+    try {
+      final result = await poll();
+      final offset = result.offset;
+      if (offset != null && offset > _lastOffset) {
+        _lastOffset = offset;
+        _sinceAdvance.reset();
+      }
+    } catch (_) {
+      // A failed poll says nothing about the upload; keep the clock running.
+    } finally {
+      _polling = false;
+    }
+    if (!_stopped && _sinceAdvance.elapsed >= timeout) {
+      onStall();
+    }
+  }
+
+  void stop() {
+    _stopped = true;
+    _timer?.cancel();
+  }
+}
+
 /// Arms a request to abort on either a user [abortTrigger] or a [timeout],
 /// whichever fires first, and reports whether the timeout (not the user) won.
 /// The trigger is handed to the request at construction so an aborting client
@@ -471,12 +583,14 @@ class _AbortOrTimeout {
       }
     });
     if (abortTrigger != null) {
-      unawaited(abortTrigger.whenComplete(() {
-        if (!_completer.isCompleted) {
-          _timer.cancel();
-          _completer.complete();
-        }
-      }));
+      unawaited(
+        abortTrigger.whenComplete(() {
+          if (!_completer.isCompleted) {
+            _timer.cancel();
+            _completer.complete();
+          }
+        }),
+      );
     }
   }
 

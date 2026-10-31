@@ -205,11 +205,9 @@ void main() {
       expect(zero.retryAfterSeconds, 1);
 
       // A missing header is not an explicit delay: the caller keeps its default.
-      final missing = await RufhClient(httpClient: clientReturning(503)).create(
-        totalBytes: 100,
-        base64Sha1: 'AAAA',
-        assetData: _assetData,
-      );
+      final missing = await RufhClient(
+        httpClient: clientReturning(503),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
       expect(missing.retryAfterSeconds, isNull);
     });
 
@@ -324,11 +322,7 @@ void main() {
           return http.StreamedResponse(
             body,
             entry.key,
-            headers: {
-              'location': '$_endpoint/upload/uuid-x',
-              'upload-offset': '5',
-              'retry-after': '7',
-            },
+            headers: {'location': '$_endpoint/upload/uuid-x', 'upload-offset': '5', 'retry-after': '7'},
           );
         });
         final sut = RufhClient(httpClient: client);
@@ -553,14 +547,15 @@ void main() {
       expect(result.detail, contains('Connection closed'));
     });
 
-    test('passes the caller abort trigger straight through, arming no request cap (app #35)', () async {
+    test('the caller abort trigger still aborts the request while the stall watcher is armed (app #35, #36)', () async {
       // The old 75 s appendTimeout wrapped the caller's trigger in its own
       // timer, so a piece that could not finish inside the cap was cut. The
       // server ceiling is gone; the transport (60 s read/write) and the
-      // server idle timer (30 s) already bound a stall, so the append must
-      // carry the caller's trigger unchanged.
+      // server idle timer (30 s) already bound a stall. The only cap the
+      // append may add is the offset watcher (app #36), which must not stop
+      // the caller's trigger from aborting the request.
       Future<void>? capturedTrigger;
-      final trigger = Completer<void>().future;
+      final trigger = Completer<void>();
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
         await bodyStream.drain();
@@ -575,11 +570,76 @@ void main() {
         start: 0,
         end: 9,
         isLast: false,
-        abortTrigger: trigger,
+        abortTrigger: trigger.future,
       );
 
       expect(result.status, RufhStatus.appended);
-      expect(identical(capturedTrigger, trigger), isTrue);
+      expect(capturedTrigger, isNotNull);
+      trigger.complete();
+      await capturedTrigger;
     });
+
+    test('aborts a PATCH whose Upload-Offset stops advancing (app #36)', () async {
+      // The upload is flowing on the client but the server's on-disk offset
+      // never moves: the body is buffered somewhere in between. Without a
+      // ceiling the request would never end, so the worker would never resync.
+      final client = _StallingEdgeClient();
+      final sut = RufhClient(
+        httpClient: client,
+        stallTimeout: const Duration(milliseconds: 300),
+        stallPollInterval: const Duration(milliseconds: 100),
+      );
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.detail, contains('stalled'));
+    }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('keeps a PATCH whose Upload-Offset keeps advancing (app #36)', () async {
+      // A slow link is not a stall: as long as the server keeps committing
+      // bytes, the piece must be allowed to finish.
+      final client = _AdvancingEdgeClient();
+      final sut = RufhClient(
+        httpClient: client,
+        stallTimeout: const Duration(milliseconds: 400),
+        stallPollInterval: const Duration(milliseconds: 100),
+      );
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+
+      expect(result.status, RufhStatus.appended);
+      expect(client.polls, greaterThan(1));
+    }, timeout: const Timeout(Duration(seconds: 5)));
   });
+}
+
+/// Answers every HEAD with the same offset and never answers the PATCH: the
+/// shape of a request buffered by an edge that stops forwarding.
+class _StallingEdgeClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'HEAD') {
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 204, headers: {'upload-offset': '0'});
+    }
+    await request.finalize().drain<void>();
+    await (request as http.Abortable).abortTrigger!;
+    return Future.error(http.RequestAbortedException(request.url));
+  }
+}
+
+/// Answers HEAD with a growing offset and finishes the PATCH after a few polls.
+class _AdvancingEdgeClient extends http.BaseClient {
+  int polls = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'HEAD') {
+      polls++;
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 204, headers: {'upload-offset': '${polls * 3}'});
+    }
+    await request.finalize().drain<void>();
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    return http.StreamedResponse(const Stream<List<int>>.empty(), 204, headers: {'upload-offset': '10'});
+  }
 }
