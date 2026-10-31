@@ -2300,6 +2300,8 @@ describe(AssetUploadService.name, () => {
     });
 
     // RUFH-FIX [step 17]: once the asset exists, its file must stay, whatever fails afterwards
+    // RUFH-FIX [#98]: since #96 a queue failure is logged and the completion still succeeds, because the asset row
+    // is already committed; rejecting here would make the caller treat a stored asset as a failed upload.
     it('should keep the file when the asset was created but the metadata job could not be queued', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
@@ -2311,9 +2313,9 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
       mocks.job.queue.mockRejectedValue(new Error('queue is down'));
 
-      await expect(sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id })).rejects.toThrow(
-        'queue is down',
-      );
+      const result = await sut.removeStaleUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
 
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
         assetId,
