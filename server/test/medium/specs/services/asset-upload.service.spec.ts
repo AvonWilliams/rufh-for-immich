@@ -1,4 +1,4 @@
-import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
@@ -44,6 +44,12 @@ const SIZE = 600;
 const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
+};
+// RUFH-FIX [#91]: the over-quota refusal keeps the legacy message so a client that compares it keeps working
+const quotaExceededProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
+  title: 'Quota has been exceeded!',
+  message: 'Quota has been exceeded!',
 };
 
 // The resumable upload service and the legacy upload service (`POST /assets`, the path every standard app, the web
@@ -114,6 +120,7 @@ const newRequest = (data?: Buffer) => {
 };
 
 // POST /upload with the first 100 bytes of a 600 byte file; returns the upload id from the Location header
+// eslint-disable-next-line unicorn/no-unnecessary-parameters -- SIZE is the default part size; the over-quota cases use refusedStartUpload
 const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size = SIZE, assetData = {}) => {
   const res = createRes();
   await sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
@@ -134,6 +141,26 @@ const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, si
   expect(res.status).toHaveBeenCalledWith(201);
   const location = res.set.mock.calls.find(([name]: [string]) => name === 'Location')[1] as string;
   return location.replace('/api/upload/', '');
+};
+
+// like startUpload, but returns the response instead of asserting 201: for starts the server refuses (issue #97)
+const refusedStartUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size: number) => {
+  const res = createRes();
+  await sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
+    assetData: {
+      filename: 'photo.jpg',
+      deviceAssetId: 'device-asset-1',
+      deviceId: 'device-1',
+      fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+      fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+    },
+    checksum,
+    uploadLength: size,
+    uploadComplete: false,
+    contentLength: 100,
+    version: 8,
+  } as any);
+  return res;
 };
 
 const startUploads = async (test: Context, auth: AuthDto, count: number) => {
@@ -502,14 +529,19 @@ describe(AssetUploadService.name, () => {
     const checksum = randomBytes(20);
 
     // larger than the quota: refused before anything is stored
-    await expect(startUpload(test, auth, randomBytes(20), 1001)).rejects.toBeInstanceOf(BadRequestException);
+    const overQuota = await refusedStartUpload(test, auth, randomBytes(20), 1001);
+    expect(overQuota.status).toHaveBeenCalledWith(400);
+    expect(overQuota.contentType).toHaveBeenCalledWith('application/problem+json');
+    expect(overQuota.send).toHaveBeenCalledWith(quotaExceededProblem);
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
     await expect(getQuota(test, user.id)).resolves.toBe(0);
 
     // a start reserves its declared size, so a second start that would exceed the quota is refused
     const id = await startUpload(test, auth, checksum);
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
-    await expect(startUpload(test, auth, randomBytes(20))).rejects.toBeInstanceOf(BadRequestException);
+    const overQuotaAgain = await refusedStartUpload(test, auth, randomBytes(20), SIZE);
+    expect(overQuotaAgain.status).toHaveBeenCalledWith(400);
+    expect(overQuotaAgain.send).toHaveBeenCalledWith(quotaExceededProblem);
 
     // completion keeps the reservation (it is the charge), it is not charged a second time
     await finishUpload(test, auth, id, checksum);
