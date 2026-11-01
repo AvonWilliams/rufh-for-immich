@@ -14,7 +14,14 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
-import { GetUploadStatusDto, Header, ResumeUploadDto, StartUploadDto, UploadOkDto } from 'src/dtos/asset-upload.dto.js';
+import {
+  GetUploadStatusDto,
+  Header,
+  ResumeUploadDto,
+  StartUploadDto,
+  TruncateUploadDto,
+  UploadOkDto,
+} from 'src/dtos/asset-upload.dto.js';
 import { type AuthDto } from 'src/dtos/auth.dto.js';
 import { ImmichHeader, Permission } from 'src/enum.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
@@ -190,6 +197,42 @@ export class AssetUploadController {
     return this.service.resumeUpload(auth, req, res, id, validateSyncOrReject(ResumeUploadDto, req.headers));
   }
 
+  // RUFH-FIX [step 106]: the recovery action after a kept 460. Bodyless, so the idle request timer is not armed
+  // (DELETE/HEAD precedent, #43); both offsets are required headers (issue #104).
+  @Post(':id/truncate')
+  @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
+  @ApiHeader({
+    name: Header.UploadOffset,
+    description: 'The byte offset to shorten the upload to.',
+    required: true,
+  })
+  @ApiHeader({
+    name: ImmichHeader.UploadExpectedOffset,
+    description: 'The offset the client believes the upload is currently at.',
+    required: true,
+  })
+  @ApiNoContentResponse({
+    description: 'The upload was shortened to the requested offset.',
+    headers: {
+      'Upload-Offset': apiUploadOffsetResponse,
+      'Upload-Limit': apiUploadLimitResponse,
+      'Cache-Control': { description: 'Cache control directive', schema: { type: 'string' } },
+    },
+  })
+  @ApiConflictResponse({
+    description: 'The expected offset does not match the offset of the upload.',
+    headers: { 'Upload-Offset': apiUploadOffsetResponse },
+  })
+  @ApiBadRequestResponse({ description: 'The target is outside the upload, or the upload is already completed.' })
+  @ApiNotFoundResponse({ description: 'No unfinished upload with this id exists.' })
+  @ApiServiceUnavailableResponse({
+    description: 'The upload is busy or too many uploads are running.',
+    headers: { 'Retry-After': apiRetryAfter },
+  })
+  truncateUpload(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
+    return this.service.truncateUpload(auth, res, id, validateSyncOrReject(TruncateUploadDto, req.headers));
+  }
+
   @Delete(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiNoContentResponse({ description: 'The upload was cancelled.' })
@@ -275,6 +318,31 @@ export class AssetUploadController {
     },
   })
   getUploadItemOptions(@Req() req: Request, @Res() res: Response, @Param() _: UUIDParamDto) {
+    return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
+  }
+
+  // RUFH-FIX [step 106]: POST with custom headers is a non-simple request, so a browser preflights it. The public
+  // answer mirrors the upload item OPTIONS; a Dart client never sends a preflight (issue #104).
+  @Options(':id/truncate')
+  @Authenticated({ public: true })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiHeader({ ...apiInteropVersion, required: false, description: 'When present, the options answer is 200.' })
+  @ApiOkResponse({
+    description:
+      'The supported upload options and limits for this upload, when the request carries an interop version.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
+  @ApiNoContentResponse({
+    description: 'The supported upload options and limits for this upload.',
+    headers: {
+      'Accept-Patch': { description: 'The patch media type accepted by the server', schema: { type: 'string' } },
+      'Upload-Limit': apiUploadLimitResponse,
+    },
+  })
+  getUploadTruncateOptions(@Req() req: Request, @Res() res: Response, @Param() _: UUIDParamDto) {
     return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
   }
 }

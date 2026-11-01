@@ -69,6 +69,8 @@ const SHARED_LINK_ROUTES = new Set([
   'POST search/metadata',
   'POST shared-links/login',
   'POST upload',
+  // RUFH-FIX [step 106]: the checksum-recovery truncate route accepts shared links with upload access (issue #104)
+  'POST upload/:id/truncate',
 ]);
 
 const isAdminPermission = (permission: AuthenticatedOptions['permission']) =>

@@ -55,6 +55,10 @@ describe(AssetUploadController.name, () => {
       res.send();
       return Promise.resolve();
     });
+    service.truncateUpload.mockImplementation((_, res, __, ___) => {
+      res.status(204).send();
+      return Promise.resolve();
+    });
     service.getUploadStatus.mockImplementation((_, res, __, ___) => {
       res.send();
       return Promise.resolve();
@@ -467,6 +471,50 @@ describe(AssetUploadController.name, () => {
     });
   });
 
+  describe('POST /upload/:id/truncate', () => {
+    const uploadId = factory.uuid();
+    const truncateHeaders = { 'Upload-Offset': '64', 'X-Immich-Upload-Expected-Offset': '100' };
+
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).post(`/upload/${uploadId}/truncate`);
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require Upload-Offset header', async () => {
+      const { status, body } = await request(ctx.getHttpServer())
+        .post(`/upload/${uploadId}/truncate`)
+        .set('X-Immich-Upload-Expected-Offset', '100');
+
+      expect(status).toBe(400);
+      expectValidationIssue(body, ['upload-offset'], 'Invalid input: expected number, received NaN');
+    });
+
+    it('should require X-Immich-Upload-Expected-Offset header', async () => {
+      const { status, body } = await request(ctx.getHttpServer())
+        .post(`/upload/${uploadId}/truncate`)
+        .set('Upload-Offset', '64');
+
+      expect(status).toBe(400);
+      expectValidationIssue(body, ['x-immich-upload-expected-offset'], 'Invalid input: expected number, received NaN');
+    });
+
+    it('should pass the target and expected offsets to the service', async () => {
+      const { status } = await request(ctx.getHttpServer()).post(`/upload/${uploadId}/truncate`).set(truncateHeaders);
+
+      expect(status).toBe(204);
+      expect(service.truncateUpload).toHaveBeenCalledWith(undefined, expect.anything(), uploadId, {
+        target: 64,
+        expected: 100,
+      });
+    });
+
+    it('should validate UUID parameter', async () => {
+      const { status } = await request(ctx.getHttpServer()).post('/upload/invalid-uuid/truncate').set(truncateHeaders);
+
+      expect(status).toBe(400);
+    });
+  });
+
   describe('DELETE /upload/:id', () => {
     const uploadId = factory.uuid();
 
@@ -536,6 +584,35 @@ describe(AssetUploadController.name, () => {
 
     it('should validate UUID parameter', async () => {
       const { status } = await request(ctx.getHttpServer()).options('/upload/invalid-uuid');
+
+      expect(status).toBe(400);
+    });
+  });
+
+  describe('OPTIONS /upload/:id/truncate', () => {
+    const uploadId = factory.uuid();
+
+    it('should answer the supported options without authentication', async () => {
+      const { status, headers } = await request(ctx.getHttpServer()).options(`/upload/${uploadId}/truncate`);
+
+      expect(status).toBe(204);
+      expect(headers['accept-patch']).toBe('application/partial-upload');
+      expect(headers['upload-limit']).toBe('min-size=1, max-size=2');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), undefined);
+    });
+
+    it('should answer 200 when the request carries an interop version', async () => {
+      const { status, text } = await request(ctx.getHttpServer())
+        .options(`/upload/${uploadId}/truncate`)
+        .set('Upload-Draft-Interop-Version', '3');
+
+      expect(status).toBe(200);
+      expect(text).toBe('');
+      expect(service.getUploadOptions).toHaveBeenCalledWith(expect.anything(), '3');
+    });
+
+    it('should validate UUID parameter', async () => {
+      const { status } = await request(ctx.getHttpServer()).options('/upload/invalid-uuid/truncate');
 
       expect(status).toBe(400);
     });

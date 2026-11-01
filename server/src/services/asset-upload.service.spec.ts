@@ -1231,6 +1231,8 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 64);
       expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      // RUFH-FIX [step 106]: the route is bodyless, so it must not arm the idle request timer (issue #43, #104)
+      expect(armUploadRequestTimers).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '64');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Limit', expect.stringContaining('max-age='));
