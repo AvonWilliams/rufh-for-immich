@@ -314,6 +314,7 @@ class RufhUploadWorker {
                 file: file,
                 fileSize: fileSize,
                 resumeRecover: resumeRecover,
+                maxAppendSize: capability?.maxAppendSize,
                 counters: counters,
                 deviceAssetId: deviceAssetId,
                 onProgress: onProgress,
@@ -462,6 +463,7 @@ class RufhUploadWorker {
                 file: file,
                 fileSize: fileSize,
                 resumeRecover: resumeRecover,
+                maxAppendSize: capability?.maxAppendSize,
                 counters: counters,
                 deviceAssetId: deviceAssetId,
                 onProgress: onProgress,
@@ -516,6 +518,7 @@ class RufhUploadWorker {
     required File file,
     required int fileSize,
     required bool resumeRecover,
+    required int? maxAppendSize,
     required _AppendCounters counters,
     required String deviceAssetId,
     void Function(int bytes, int totalBytes)? onProgress,
@@ -549,6 +552,7 @@ class RufhUploadWorker {
       fileSize: fileSize,
       offset: offset,
       resumeRecover: resumeRecover,
+      maxAppendSize: maxAppendSize,
       counters: counters,
       deviceAssetId: deviceAssetId,
       onProgress: onProgress,
@@ -565,6 +569,7 @@ class RufhUploadWorker {
     required int fileSize,
     required int offset,
     required bool resumeRecover,
+    required int? maxAppendSize,
     required _AppendCounters counters,
     required String deviceAssetId,
     void Function(int bytes, int totalBytes)? onProgress,
@@ -687,24 +692,30 @@ class RufhUploadWorker {
           }
         }
 
-        // Send the tail [target, S) in a single completing PATCH. The truncate
-        // phase leaves `o` at the server-confirmed new size.
+        // Re-send the tail [target, S) in pieces no larger than the server's
+        // advertised cap. Only the final piece is completing, so a 460 still
+        // originates from exactly one piece per tier (plan §5.2 Rev 8).
         final target = o;
+        var pieceBytes = pieceSize(maxAppendSize);
+        var cursor = target;
         while (true) {
+          final end = cursor + pieceBytes - 1 < fileSize ? cursor + pieceBytes - 1 : fileSize - 1;
+          final isLast = end == fileSize - 1;
           final appended = await _client.append(
             uploadId: uploadId,
-            offset: target,
+            offset: cursor,
             file: file,
-            start: target,
-            end: fileSize - 1,
-            isLast: true,
+            start: cursor,
+            end: end,
+            isLast: isLast,
             resumeRecover: resumeRecover,
             abortTrigger: abortTrigger,
-            onProgress: onProgress == null ? null : (bytes, _) => onProgress(target + bytes, fileSize),
+            onProgress: onProgress == null ? null : (bytes, _) => onProgress(cursor + bytes, fileSize),
           );
           _logger.info(
             'upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId phase=append '
-            'tier=${tier + 1} target=$target status=${appended.status.name}',
+            'tier=${tier + 1} offset=$cursor pieceBytes=${end - cursor + 1} isLast=$isLast '
+            'status=${appended.status.name}',
           );
           switch (appended.status) {
             case RufhStatus.completed:
@@ -714,9 +725,18 @@ class RufhUploadWorker {
                 result: UploadResult.success(remoteAssetId: appended.assetId ?? uploadId),
               );
             case RufhStatus.appended:
-              // Accepted but not finalised: resume so the post-loop empty
-              // completing PATCH finishes the upload.
-              return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: appended.offset ?? fileSize);
+              // Every accepted piece resets the busy and stalled budgets.
+              counters.busy = 0;
+              counters.stalled = 0;
+              cursor = appended.offset ?? (end + 1);
+              if (cursor > counters.furthest) {
+                counters.furthest = cursor;
+              }
+              if (isLast) {
+                // Accepted but not finalised: resume so the post-loop empty
+                // completing PATCH finishes the upload.
+                return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: cursor);
+              }
             case RufhStatus.checksumMismatch:
               // The tail is still corrupt: keep O and advance to a deeper tier.
               o = appended.offset ?? o;
@@ -762,6 +782,18 @@ class RufhUploadWorker {
               }
               await _wait(appended.retryAfterSeconds, abortTrigger);
             case RufhStatus.failure:
+              if (appended.statusCode == 413) {
+                // A 413 means the cap shrank after the capability was read:
+                // re-chunk from the latest cached value when it is smaller,
+                // otherwise this tail can never fit and the tier is spent (the
+                // last tier clean-restarts). Never resume into the cycle.
+                final refreshed = pieceSize(UploadCapabilityService().cached()?.maxAppendSize);
+                if (refreshed < pieceBytes) {
+                  pieceBytes = refreshed;
+                  continue;
+                }
+                continue tierLoop;
+              }
               // A lost or dropped PATCH: ask the server how many bytes it kept.
               final head = await _getOffset(uploadId, abortTrigger);
               if (head.status == RufhStatus.completed) {
@@ -769,22 +801,19 @@ class RufhUploadWorker {
                 return _recoverySuccess(uploadId);
               }
               if (head.status == RufhStatus.appended) {
-                final resumed = head.offset ?? target;
-                if (resumed > counters.furthest) {
-                  counters.furthest = resumed;
+                final resumed = head.offset ?? cursor;
+                if (resumed > target) {
+                  // Genuine partial progress: let the main loop send the rest.
+                  counters.busy = 0;
                   counters.stalled = 0;
-                } else {
-                  counters.stalled++;
+                  if (resumed > counters.furthest) {
+                    counters.furthest = resumed;
+                  }
+                  return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: resumed);
                 }
-                if (counters.stalled >= _maxStalledAppends) {
-                  return _cleanRestart(
-                    key: key,
-                    uploadId: uploadId,
-                    reason: 'append-stalled',
-                    abortTrigger: abortTrigger,
-                  );
-                }
-                return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: resumed);
+                // No progress at this tier: advance instead of re-entering the
+                // main loop at the same tier.
+                continue tierLoop;
               }
               if (head.status == RufhStatus.notFound) {
                 return _cleanRestart(key: key, uploadId: uploadId, reason: 'append-gone', abortTrigger: abortTrigger);

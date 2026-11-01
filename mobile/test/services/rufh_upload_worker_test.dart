@@ -2723,7 +2723,7 @@ void main() {
     final client = MockClient((request) async {
       if (request.method == 'HEAD') {
         heads++;
-        final offset = heads == 1 ? '0' : '950';
+        final offset = heads == 1 ? '0' : '995';
         return http.Response('', 204, headers: {'upload-offset': offset, 'upload-complete': '?0'});
       }
       if (request.method == 'PATCH') {
@@ -2753,8 +2753,62 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, true);
-    expect(appendOffsets, [0, 990, 950]);
-    expect(appendLengths, [1000, 10, 50]);
+    // 995 > the 990 target: the lost PATCH kept 5 bytes, so resume.
+    expect(appendOffsets, [0, 990, 995]);
+    expect(appendLengths, [1000, 10, 5]);
+
+    await dir.delete(recursive: true);
+  });
+
+  test('advances the tier when a lost ladder PATCH left no progress', () async {
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+
+    var heads = 0;
+    final truncates = <int>[];
+    final appendOffsets = <int>[];
+    final appendLengths = <int>[];
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        heads++;
+        final offset = heads == 1 ? '0' : '990';
+        return http.Response('', 204, headers: {'upload-offset': offset, 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        appendOffsets.add(offset);
+        appendLengths.add(request.bodyBytes.length);
+        if (appendOffsets.length == 1) {
+          return http.Response('', 460, headers: {'upload-offset': '1000'});
+        }
+        if (appendOffsets.length == 2) {
+          throw http.ClientException('Connection reset');
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        final target = int.parse(request.headers['upload-offset']!);
+        truncates.add(target);
+        return http.Response('', 204, headers: {'upload-offset': '$target'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: const [10, 100],
+      headRetryDelay: Duration.zero,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    // The server still holds exactly the trimmed size, so the next tier runs
+    // instead of returning to the main loop at the same tier.
+    expect(truncates, [990, 890]);
+    expect(appendOffsets, [0, 990, 890]);
+    expect(appendLengths, [1000, 10, 110]);
 
     await dir.delete(recursive: true);
   });
@@ -3033,6 +3087,99 @@ void main() {
     expect(heads, 2); // initial re-sync + the post-loop HEAD
     expect(appendOffsets, [1000, 990]); // the empty completing PATCH, then the tail
     expect(truncates, [990]);
+
+    await dir.delete(recursive: true);
+  });
+
+  test('pieces the ladder tail to the advertised cap and restarts once after all tiers', () async {
+    const cap = 40;
+    const tiers = [100, 200, 300, 400, 500, 600, 700];
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: cap, resumeRecover: true);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    final lengths = <int>[];
+    final lastFlags = <bool>[];
+    final truncates = <int>[];
+    var deletes = 0;
+    var creates = 0;
+    var patches = 0;
+    var preRestartPieces = 0;
+    var currentOffset = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '$currentOffset', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        final length = request.bodyBytes.length;
+        final start = int.parse(request.headers['upload-offset']!);
+        final last = request.headers['upload-complete'] == '?1';
+        lengths.add(length);
+        lastFlags.add(last);
+        patches++;
+        if (length > cap) {
+          return http.Response('', 413);
+        }
+        if (deletes == 0) {
+          preRestartPieces++;
+        }
+        if (patches >= 500) {
+          // Stops the pre-fix cycle so its failure is reported, not a hang.
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        currentOffset = start + length;
+        if (deletes == 0 && last) {
+          // Only the completing piece is checksum-verified; the tail is corrupt
+          // at every tier, so each tier's final piece answers 460.
+          currentOffset = 1000;
+          return http.Response('', 460, headers: {'upload-offset': '1000'});
+        }
+        if (last) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$currentOffset'});
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        final target = int.parse(request.headers['upload-offset']!);
+        truncates.add(target);
+        currentOffset = target;
+        return http.Response('', 204, headers: {'upload-offset': '$target'});
+      }
+      if (request.method == 'DELETE') {
+        deletes++;
+        currentOffset = 0;
+        return http.Response('', 204);
+      }
+      if (request.method == 'POST') {
+        creates++;
+        currentOffset = 0;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: tiers,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    // Never ask the server to store more than it advertised.
+    expect(lengths.where((length) => length > cap), isEmpty);
+    expect(lastFlags.last, isTrue);
+    // The main-loop completing piece, one per tier, and the replacement's final.
+    expect(lastFlags.where((last) => last).length, tiers.length + 2);
+    // ceil(1000/40) main-loop pieces + ceil(tail/40) for every tier, and no
+    // resume cycle before the single clean restart.
+    expect(preRestartPieces, 25 + 72);
+    expect(truncates, [900, 800, 700, 600, 500, 400, 300]);
+    expect(deletes, 1);
+    // The run starts from a seeded reservation, so only the replacement creates.
+    expect(creates, 1);
 
     await dir.delete(recursive: true);
   });
