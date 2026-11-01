@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -173,6 +174,73 @@ void main() {
       expect(sut.cached()?.mode, UploadCapabilityMode.legacy);
       final raw = Store.tryGet(StoreKey.uploadCapability);
       expect(jsonDecode(raw!)['mode'], 'legacy');
+    });
+  });
+
+  group('revalidation', () {
+    Future<void> seedCapability({required bool resumeRecover}) => Store.put(
+      StoreKey.uploadCapability,
+      jsonEncode({'mode': 'rufh', 'maxAppendSize': 1048576, 'resumeRecover': resumeRecover}),
+    );
+
+    test('a cached resumeRecover=false is upgraded when a later probe advertises the token', () async {
+      await seedCapability(resumeRecover: false);
+      final sut = serviceWith(
+        clientReturning(204, headers: {'upload-limit': 'max-append-size=1048576, resume-recover=?1'}),
+      );
+
+      final capability = await sut.detect();
+
+      expect(capability.resumeRecover, isTrue);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a failed probe preserves a cached resumeRecover=true', () async {
+      await seedCapability(resumeRecover: true);
+      final sut = UploadCapabilityService(client: MockClient((_) async => throw const SocketException('down')));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.resumeRecover, isTrue);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a 5xx probe preserves the previous decision instead of downgrading to legacy', () async {
+      await seedCapability(resumeRecover: true);
+      final sut = serviceWith(clientReturning(503));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.resumeRecover, isTrue);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a timeout preserves the previous decision instead of downgrading to legacy', () async {
+      await seedCapability(resumeRecover: true);
+      final sut = UploadCapabilityService(client: MockClient((_) async => throw TimeoutException('slow')));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.resumeRecover, isTrue);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a failed probe with no cache stores nothing so the next startup retries', () async {
+      final sut = UploadCapabilityService(client: MockClient((_) async => throw const SocketException('down')));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.legacy);
+      expect(sut.cached(), isNull);
     });
   });
 }

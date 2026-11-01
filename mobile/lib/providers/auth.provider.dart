@@ -42,6 +42,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   final SecureStorageService _secureStorageService;
   final WidgetService _widgetService;
+  final UploadCapabilityService _capabilityService;
   final Ref _ref;
   final _log = Logger("AuthenticationNotifier");
 
@@ -54,18 +55,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     this._secureStorageService,
     this._widgetService,
-    this._ref,
-  ) : super(
-        const AuthState(
-          deviceId: "",
-          userId: "",
-          userEmail: "",
-          name: '',
-          profileImagePath: '',
-          isAdmin: false,
-          isAuthenticated: false,
-        ),
-      );
+    this._ref, {
+    UploadCapabilityService? capabilityService,
+  }) : _capabilityService = capabilityService ?? UploadCapabilityService(),
+       super(
+         const AuthState(
+           deviceId: "",
+           userId: "",
+           userEmail: "",
+           name: '',
+           profileImagePath: '',
+           isAdmin: false,
+           isAuthenticated: false,
+         ),
+       );
 
   Future<String> validateServerUrl(String url) {
     return _authService.validateServerUrl(url);
@@ -144,13 +147,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final customHeaders = headerMap.isEmpty ? null : jsonEncode(headerMap);
     await _widgetService.writeCredentials(serverEndpoint, accessToken, customHeaders);
 
-    // Probe the server's resumable-upload (RUFH) capability now that the
-    // credentials are attached. Only on a cache miss (first login, or a server
-    // switch that cleared the cache); detect() never throws and legacy is the
-    // safe default, so a failed probe still lets the standard path run.
-    if (UploadCapabilityService().cached() == null) {
-      await UploadCapabilityService().detect();
-    }
+    // RUFH-FIX [step 122]: probe the server's resumable-upload (RUFH)
+    // capability now that the credentials are attached. Revalidate on every
+    // startup/restore, not only on a cache miss, so a server upgrade (e.g. a
+    // new resume-recover token) is picked up without re-login. detect() never
+    // throws and keeps the previous decision when the probe fails, so an
+    // offline start neither breaks login nor downgrades a working cache.
+    await _capabilityService.detect();
 
     // Get the deviceid from the store if it exists, otherwise generate a new one
     final String deviceId = Store.tryGet(StoreKey.deviceId) ?? await FlutterUdid.consistentUdid;

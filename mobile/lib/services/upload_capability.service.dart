@@ -16,16 +16,31 @@ class UploadCapabilityService {
   final http.Client? _client;
   final Logger _logger = Logger('UploadCapabilityService');
 
+  static const Duration _probeTimeout = Duration(seconds: 7);
+
   http.Client get _httpClient => _client ?? NetworkRepository.client;
 
   /// Probes the server's `/upload` endpoint and persists the detected
-  /// capability. Never throws: any probe failure is treated as
-  /// [UploadCapabilityMode.legacy].
+  /// capability.
+  ///
+  /// Never throws. A failed probe (offline, timeout, 5xx) keeps the cached
+  /// decision instead of overwriting it, so a transient outage cannot
+  /// downgrade a known-good RUFH capability; the next startup retries.
   Future<UploadCapability> detect() async {
     final endpoint = Store.get(StoreKey.serverEndpoint, '');
     final capability = endpoint.isEmpty
         ? const UploadCapability(mode: UploadCapabilityMode.legacy)
         : await _probe(endpoint);
+    // RUFH-FIX [step 122]: a null probe means the server could not be reached
+    // or answered with an error; keep the previous decision.
+    if (capability == null) {
+      final previous = cached();
+      _logger.warning(
+        'upload.capability probe failed, keeping '
+        '${previous?.mode.name ?? UploadCapabilityMode.legacy.name}',
+      );
+      return previous ?? const UploadCapability(mode: UploadCapabilityMode.legacy);
+    }
     _logger.info(
       'upload.capability mode=${capability.mode.name} maxAppendSize=${capability.maxAppendSize} '
       'resumeRecover=${capability.resumeRecover}',
@@ -56,10 +71,16 @@ class UploadCapabilityService {
     );
   }
 
-  Future<UploadCapability> _probe(String endpoint) async {
+  /// Returns the probed capability, or `null` when the probe was inconclusive
+  /// (network error, timeout, 5xx).
+  Future<UploadCapability?> _probe(String endpoint) async {
     try {
       final request = http.Request('OPTIONS', Uri.parse('$endpoint/upload'));
-      final response = await _httpClient.send(request);
+      final response = await _httpClient.send(request).timeout(_probeTimeout);
+      // A 5xx is a server-side failure, not a statement that RUFH is absent.
+      if (response.statusCode >= 500) {
+        return null;
+      }
       final uploadLimit = response.headers['upload-limit'];
       if (response.statusCode == 204 && uploadLimit != null) {
         return UploadCapability(
@@ -69,7 +90,8 @@ class UploadCapabilityService {
         );
       }
     } catch (_) {
-      // Probe failure (network error, unexpected response) -> legacy.
+      // Probe failure (network error, timeout, unexpected response).
+      return null;
     }
     return const UploadCapability(mode: UploadCapabilityMode.legacy);
   }
