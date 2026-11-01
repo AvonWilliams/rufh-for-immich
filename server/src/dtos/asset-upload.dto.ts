@@ -152,6 +152,22 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
 
 export class ResumeUploadDto extends createZodDto(ResumeUploadSchema) {}
 
+// RUFH-FIX [step 104]: the bodyless truncate route requires both offsets (issue #104). A negative target is a
+// syntactically valid integer and reaches the service, which answers the distinct `target-out-of-range` problem; a
+// negative expected offset is invalid at the edge.
+const TruncateUploadSchema = z
+  .object({
+    [Header.UploadOffset]: z.coerce.number().int(),
+    [ImmichHeader.UploadExpectedOffset]: z.coerce.number().int().min(0),
+  })
+  .transform((headers) => ({
+    target: headers[Header.UploadOffset],
+    expected: headers[ImmichHeader.UploadExpectedOffset],
+  }))
+  .meta({ id: 'TruncateUploadDto' });
+
+export class TruncateUploadDto extends createZodDto(TruncateUploadSchema) {}
+
 const GetUploadStatusSchema = z
   .object({ [Header.InteropVersion]: z.coerce.number().int().min(3) })
   .transform((headers) => ({ version: headers[Header.InteropVersion] }))

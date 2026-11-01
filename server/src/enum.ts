@@ -36,6 +36,8 @@ export enum ImmichHeader {
   AssetData = 'x-immich-asset-data',
   // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery on the completing PATCH (issue #103)
   UploadResume = 'x-immich-upload-resume',
+  // RUFH-FIX [step 104]: the client's expected offset, sent on the truncate route (issue #104)
+  UploadExpectedOffset = 'x-immich-upload-expected-offset',
 }
 
 export enum ImmichQuery {

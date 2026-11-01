@@ -1,5 +1,5 @@
 import { serializeDictionary } from 'structured-headers';
-import { ResumeUploadDto, StartUploadDto } from 'src/dtos/asset-upload.dto.js';
+import { ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 
 // RUFH-FIX [step 98]: the checksum-recovery opt-in is a structured boolean on the completing PATCH only (issue #103)
 const RESUME_HEADER = 'x-immich-upload-resume';
@@ -61,5 +61,49 @@ describe('StartUploadSchema', () => {
 
     expect(result.success).toBe(true);
     expect(result.data).not.toHaveProperty('resumeRecover');
+  });
+});
+
+// RUFH-FIX [step 104]: the truncate route requires both offsets; a missing or non-integer value is a 400 (issue #104)
+const truncateHeaders = () => ({ 'upload-offset': '1024', 'x-immich-upload-expected-offset': '2048' });
+
+describe('TruncateUploadSchema', () => {
+  it('should parse the target and the expected offsets', () => {
+    const result = TruncateUploadDto.schema.safeParse(truncateHeaders());
+
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({ target: 1024, expected: 2048 });
+  });
+
+  it('should require the target offset', () => {
+    const headers: Record<string, string> = truncateHeaders();
+    delete headers['upload-offset'];
+
+    expect(TruncateUploadDto.schema.safeParse(headers).success).toBe(false);
+  });
+
+  it('should require the expected offset', () => {
+    const headers: Record<string, string> = truncateHeaders();
+    delete headers['x-immich-upload-expected-offset'];
+
+    expect(TruncateUploadDto.schema.safeParse(headers).success).toBe(false);
+  });
+
+  it('should reject a non-integer offset', () => {
+    expect(TruncateUploadDto.schema.safeParse({ ...truncateHeaders(), 'upload-offset': '1.5' }).success).toBe(false);
+    const badExpected = { ...truncateHeaders(), 'x-immich-upload-expected-offset': 'abc' };
+    expect(TruncateUploadDto.schema.safeParse(badExpected).success).toBe(false);
+  });
+
+  // A negative target is syntactically an integer, so it reaches the service, which answers the distinct
+  // `target-out-of-range` problem. A negative expected offset is invalid at the edge.
+  it('should carry a negative target but reject a negative expected offset', () => {
+    const result = TruncateUploadDto.schema.safeParse({ ...truncateHeaders(), 'upload-offset': '-1' });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.target).toBe(-1);
+    expect(
+      TruncateUploadDto.schema.safeParse({ ...truncateHeaders(), 'x-immich-upload-expected-offset': '-1' }).success,
+    ).toBe(false);
   });
 });
