@@ -451,6 +451,40 @@ class RufhUploadWorker {
               await _uploads.deleteByLocalAssetId(key);
               return succeed(uploadId, done.assetId);
             }
+            if (done.status == RufhStatus.checksumMismatch) {
+              // RUFH-FIX [step 119]: the completing PATCH itself can be the one
+              // that finds the kept upload corrupt (B2). Enter the same
+              // recovery entry point the append loop uses.
+              final recovered = await _recoverFromChecksumMismatch(
+                done.offset,
+                key: key,
+                uploadId: uploadId,
+                file: file,
+                fileSize: fileSize,
+                resumeRecover: resumeRecover,
+                counters: counters,
+                deviceAssetId: deviceAssetId,
+                onProgress: onProgress,
+                abortTrigger: abortTrigger,
+              );
+              switch (recovered.outcome) {
+                case _RecoveryOutcome.success:
+                case _RecoveryOutcome.failed:
+                  return recovered.result!;
+                case _RecoveryOutcome.resume:
+                  continue;
+                case _RecoveryOutcome.restart:
+                  if (recovered.consumesRestart) {
+                    restarts++;
+                    if (restarts > _maxRestarts) {
+                      return UploadResult.error(statusCode: 460, errorMessage: 'Checksum mismatch');
+                    }
+                  }
+                  base64Sha1 = recovered.checksum ?? base64Sha1;
+                  row = null;
+                  continue;
+              }
+            }
           }
           return UploadResult.error(errorMessage: 'Upload did not complete (${head.status.name})');
         }

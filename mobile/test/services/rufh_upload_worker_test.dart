@@ -2991,4 +2991,49 @@ void main() {
 
     await dir.delete(recursive: true);
   });
+
+  test('recovers when the empty completing PATCH answers 460', () async {
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+
+    final truncates = <int>[];
+    final appendOffsets = <int>[];
+    var heads = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        heads++;
+        return http.Response('', 204, headers: {'upload-offset': '1000', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        appendOffsets.add(offset);
+        if (offset == 1000) {
+          // The completing PATCH finds the tail corrupt and the server keeps it.
+          return http.Response('', 460, headers: {'upload-offset': '1000'});
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        final target = int.parse(request.headers['upload-offset']!);
+        truncates.add(target);
+        return http.Response('', 204, headers: {'upload-offset': '$target'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: const [10],
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(heads, 2); // initial re-sync + the post-loop HEAD
+    expect(appendOffsets, [1000, 990]); // the empty completing PATCH, then the tail
+    expect(truncates, [990]);
+
+    await dir.delete(recursive: true);
+  });
 }
