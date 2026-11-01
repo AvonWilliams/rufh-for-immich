@@ -3,6 +3,7 @@ import { R_OK } from 'node:constants';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import fs from 'node:fs/promises';
 import { vitest } from 'vitest';
 import { CrawlOptionsDto } from 'src/dtos/library.dto.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -203,6 +204,11 @@ const tests: Test[] = [
     },
   },
 ];
+const newFileHandle = () => ({
+  truncate: vitest.fn().mockResolvedValue(undefined),
+  sync: vitest.fn().mockResolvedValue(undefined),
+  close: vitest.fn().mockResolvedValue(undefined),
+});
 
 describe(StorageRepository.name, () => {
   let sut: StorageRepository;
@@ -351,6 +357,67 @@ describe(StorageRepository.name, () => {
         getHandler('unlink')('/photos/unlink.jpg');
         getHandler('error')(new Error('watch error'));
       }).not.toThrow();
+    });
+  });
+
+  // RUFH-FIX [step 103]: the truncate route needs a shorten that is durable before it answers, and a no-op that
+  // still re-syncs (issue #104).
+  describe('truncateAndSync', () => {
+    afterEach(() => vitest.restoreAllMocks());
+
+    it('should open for update, truncate to the size, sync and close', async () => {
+      const handle = newFileHandle();
+      const open = vitest.spyOn(fs, 'open').mockResolvedValue(handle as any);
+
+      await sut.truncateAndSync('/data/upload/file.bin', 42);
+
+      expect(open).toHaveBeenCalledWith('/data/upload/file.bin', 'r+');
+      expect(handle.truncate).toHaveBeenCalledWith(42);
+      expect(handle.sync).toHaveBeenCalledTimes(1);
+      expect(handle.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('should close the handle and propagate a sync error', async () => {
+      const error = Object.assign(new Error('input/output error'), { code: 'EIO' });
+      const handle = newFileHandle();
+      handle.sync.mockRejectedValue(error);
+      vitest.spyOn(fs, 'open').mockResolvedValue(handle as any);
+
+      await expect(sut.truncateAndSync('/data/upload/file.bin', 42)).rejects.toBe(error);
+      expect(handle.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('should surface an open failure', async () => {
+      const error = Object.assign(new Error('not found'), { code: 'ENOENT' });
+      vitest.spyOn(fs, 'open').mockRejectedValue(error);
+
+      await expect(sut.truncateAndSync('/data/upload/missing.bin', 0)).rejects.toBe(error);
+    });
+  });
+
+  describe('syncFileHandle', () => {
+    afterEach(() => vitest.restoreAllMocks());
+
+    it('should open for update, sync and close without truncating', async () => {
+      const handle = newFileHandle();
+      const open = vitest.spyOn(fs, 'open').mockResolvedValue(handle as any);
+
+      await sut.syncFileHandle('/data/upload/file.bin');
+
+      expect(open).toHaveBeenCalledWith('/data/upload/file.bin', 'r+');
+      expect(handle.truncate).not.toHaveBeenCalled();
+      expect(handle.sync).toHaveBeenCalledTimes(1);
+      expect(handle.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('should close the handle and propagate a sync error', async () => {
+      const error = Object.assign(new Error('input/output error'), { code: 'EIO' });
+      const handle = newFileHandle();
+      handle.sync.mockRejectedValue(error);
+      vitest.spyOn(fs, 'open').mockResolvedValue(handle as any);
+
+      await expect(sut.syncFileHandle('/data/upload/file.bin')).rejects.toBe(error);
+      expect(handle.close).toHaveBeenCalledTimes(1);
     });
   });
 });

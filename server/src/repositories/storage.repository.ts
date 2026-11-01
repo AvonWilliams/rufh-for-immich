@@ -122,6 +122,29 @@ export class StorageRepository {
     return fs.truncate(filepath, size);
   }
 
+  // RUFH-FIX [step 103]: shorten a partial upload and make the result durable before the route answers (issue #104).
+  // This is separate from `truncate` above, which is for the startup round-down and does not sync.
+  async truncateAndSync(filepath: string, size: number): Promise<void> {
+    const handle = await fs.open(filepath, 'r+');
+    try {
+      await handle.truncate(size);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+
+  // RUFH-FIX [step 103]: the idempotent path (the target already equals the offset) re-syncs the file, so a retry
+  // after a lost or failed fsync is durable before the 204 answer (issue #104).
+  async syncFileHandle(filepath: string): Promise<void> {
+    const handle = await fs.open(filepath, 'r+');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+
   createZipStream(): ImmichZipStream {
     const archive = new ZipArchive({ store: true });
 

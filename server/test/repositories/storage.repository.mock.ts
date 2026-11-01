@@ -78,6 +78,8 @@ export const newStorageRepositoryMock = (): Mocked<RepositoryInterface<StorageRe
     copyFile: vitest.fn(),
     utimes: vitest.fn(),
     truncate: vitest.fn(),
+    truncateAndSync: vitest.fn().mockResolvedValue(undefined),
+    syncFileHandle: vitest.fn().mockResolvedValue(undefined),
     watch: vitest.fn().mockImplementation(makeMockWatcher({})),
     watchDir: vitest.fn().mockImplementation(() => ({ close: vitest.fn(), on: vitest.fn() })),
   };
