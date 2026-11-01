@@ -34,6 +34,8 @@ export enum ImmichHeader {
   HlsInitSegment = 'x-immich-hls-msn',
   HlsPosition = 'x-immich-hls-pos',
   AssetData = 'x-immich-asset-data',
+  // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery on the completing PATCH (issue #103)
+  UploadResume = 'x-immich-upload-resume',
 }
 
 export enum ImmichQuery {

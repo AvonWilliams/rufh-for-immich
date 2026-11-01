@@ -127,6 +127,8 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
   [Header.UploadOffset]: z.coerce.number().int().min(0),
   [Header.UploadComplete]: z.string().optional(),
   [Header.UploadIncomplete]: z.string().optional(),
+  // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery, on the completing PATCH only (issue #103)
+  [ImmichHeader.UploadResume]: z.string().optional(),
 })
   .superRefine((headers, ctx) => {
     if (headers[Header.InteropVersion] >= 6 && headers[Header.ContentType] !== 'application/partial-upload') {
@@ -144,6 +146,7 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
     uploadLength: headers[Header.UploadLength],
     uploadOffset: headers[Header.UploadOffset],
     uploadComplete: parseUploadComplete(headers, ctx, true),
+    resumeRecover: parseStructuredBoolean(headers[ImmichHeader.UploadResume], ImmichHeader.UploadResume, ctx),
   }))
   .meta({ id: 'ResumeUploadDto' });
 
@@ -163,7 +166,7 @@ export class UploadOkDto extends createZodDto(UploadOkSchema) {}
 const STRUCTURED_TRUE = '?1';
 const STRUCTURED_FALSE = '?0';
 
-function parseStructuredBoolean(value: string | undefined, header: Header, ctx: z.RefinementCtx) {
+function parseStructuredBoolean(value: string | undefined, header: Header | ImmichHeader, ctx: z.RefinementCtx) {
   if (value === STRUCTURED_TRUE) {
     return true;
   }
