@@ -184,6 +184,12 @@ const AdminConfigSchemaWithVisibility = z
             // two chunks and stops once the body has arrived. RUFH-FIX step 85: a request that keeps sending data is
             // never cut, however long it takes (issue #95). RUFH routes only.
             requestIdleTimeoutMs: z.int().min(1).describe('Max time between body chunks in ms'),
+            // RUFH-FIX [step 97]: opt-in recovery on a checksum mismatch at completion (issue #103). Optional with a
+            // default so a stored config row written before the field existed still loads.
+            resumeRecover: configBool
+              .optional()
+              .default(true)
+              .describe('Keep the upload on a checksum mismatch so the client can re-send the tail'),
           })
           .meta({ id: 'AdminConfigUploadBackupDto' })
           .optional()
@@ -191,6 +197,7 @@ const AdminConfigSchemaWithVisibility = z
             maxAgeHours: 72,
             maxAppendSize: 104_857_600,
             requestIdleTimeoutMs: 30_000,
+            resumeRecover: true,
           }),
       })
       .meta({ id: 'AdminConfigBackupsDto' }),
@@ -618,6 +625,8 @@ export const defaults = Object.freeze<SystemConfig>({
       maxAgeHours: 72,
       maxAppendSize: 104_857_600,
       requestIdleTimeoutMs: 30_000,
+      // RUFH-FIX [step 97]: checksum-mismatch recovery is on unless an administrator turns it off (issue #103)
+      resumeRecover: true,
     },
   },
   ffmpeg: {
