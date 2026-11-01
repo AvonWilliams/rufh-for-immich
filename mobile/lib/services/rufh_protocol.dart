@@ -20,6 +20,13 @@ const String hContentType = 'content-type';
 const String hLocation = 'location';
 const String hRetryAfter = 'retry-after';
 
+// RUFH-FIX [step 112]: checksum-mismatch recovery opt-in. An append PATCH sends
+// this structured-boolean true only when the server advertises the matching
+// `resume-recover=?1` capability; the server then keeps a checksum-mismatched
+// upload instead of deleting it. Absent, the server keeps today's delete.
+const String hUploadResume = 'x-immich-upload-resume';
+const String vUploadResumeOptIn = '?1';
+
 /// Largest single PATCH the client will send. Bounded by the server's advertised
 /// `max-append-size` (S1 default 100 MiB): 85 MiB leaves headroom under the
 /// tunnel's 100 MB body cap while keeping the number of requests low. Part size

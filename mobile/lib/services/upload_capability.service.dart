@@ -26,7 +26,10 @@ class UploadCapabilityService {
     final capability = endpoint.isEmpty
         ? const UploadCapability(mode: UploadCapabilityMode.legacy)
         : await _probe(endpoint);
-    _logger.info('upload.capability mode=${capability.mode.name} maxAppendSize=${capability.maxAppendSize}');
+    _logger.info(
+      'upload.capability mode=${capability.mode.name} maxAppendSize=${capability.maxAppendSize} '
+      'resumeRecover=${capability.resumeRecover}',
+    );
     await Store.put(StoreKey.uploadCapability, jsonEncode(capability.toJson()));
     return capability;
   }
@@ -59,7 +62,11 @@ class UploadCapabilityService {
       final response = await _httpClient.send(request);
       final uploadLimit = response.headers['upload-limit'];
       if (response.statusCode == 204 && uploadLimit != null) {
-        return UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: _parseMaxAppendSize(uploadLimit));
+        return UploadCapability(
+          mode: UploadCapabilityMode.rufh,
+          maxAppendSize: _parseMaxAppendSize(uploadLimit),
+          resumeRecover: _parseResumeRecover(uploadLimit),
+        );
       }
     } catch (_) {
       // Probe failure (network error, unexpected response) -> legacy.
@@ -82,5 +89,24 @@ class UploadCapabilityService {
       }
     }
     return null;
+  }
+
+  // RUFH-FIX [step 112]: only the structured-boolean true enables recovery; an
+  // absent, old-style or malformed value means false and never fails detection.
+  /// Parses the `resume-recover` directive out of an `Upload-Limit` header
+  /// value such as `min-size=1, max-age=3600, resume-recover=?1`.
+  bool _parseResumeRecover(String headerValue) {
+    for (final part in headerValue.split(',')) {
+      final segment = part.trim();
+      final separator = segment.indexOf('=');
+      if (separator == -1) {
+        continue;
+      }
+      final key = segment.substring(0, separator).trim();
+      if (key == 'resume-recover') {
+        return segment.substring(separator + 1).trim() == '?1';
+      }
+    }
+    return false;
   }
 }

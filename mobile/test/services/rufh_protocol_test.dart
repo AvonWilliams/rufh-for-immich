@@ -2,6 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
 
 void main() {
+  group('resume-recover opt-in', () {
+    test('pins the wire header name and structured-boolean value', () {
+      expect(hUploadResume, 'x-immich-upload-resume');
+      expect(vUploadResumeOptIn, '?1');
+    });
+  });
+
   group('pieceSize', () {
     test('defaults to 85 MiB without a server cap', () {
       expect(rufhDefaultPieceSize, 85 * 1024 * 1024);

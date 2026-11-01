@@ -60,6 +60,39 @@ void main() {
       expect(sut.cached()?.maxAppendSize, 1048576);
     });
 
+    test('204 with resume-recover=?1 is rufh with resumeRecover true', () async {
+      final sut = serviceWith(
+        clientReturning(
+          204,
+          headers: {'upload-limit': 'min-size=1, max-age=3600, max-append-size=1048576, resume-recover=?1'},
+        ),
+      );
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.resumeRecover, isTrue);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('resumeRecover is false when the token is absent or malformed', () async {
+      for (final limit in [
+        'min-size=1, max-age=3600, max-append-size=1048576', // absent
+        'min-size=1, max-age=3600', // old-style limits string
+        'min-size=1, max-age=3600, resume-recover=1', // malformed value
+        'min-size=1, max-age=3600, resume-recover=?2', // malformed value
+        'min-size=1, max-age=3600, resume-recover=', // empty value
+      ]) {
+        final sut = serviceWith(clientReturning(204, headers: {'upload-limit': limit}));
+
+        final capability = await sut.detect();
+
+        expect(capability.mode, UploadCapabilityMode.rufh, reason: limit);
+        expect(capability.resumeRecover, isFalse, reason: limit);
+        expect(sut.cached()?.resumeRecover, isFalse, reason: limit);
+      }
+    });
+
     test('404 is legacy', () async {
       final sut = serviceWith(clientReturning(404));
 
@@ -109,6 +142,25 @@ void main() {
       final sut = UploadCapabilityService(client: MockClient((_) async => http.Response('', 404)));
 
       expect(sut.cached(), isNull);
+    });
+
+    test('round-trips resumeRecover through the persisted capability', () {
+      const capability = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 1024, resumeRecover: true);
+
+      final decoded = UploadCapability.fromJson(jsonDecode(jsonEncode(capability.toJson())) as Map<String, dynamic>);
+
+      expect(decoded.mode, UploadCapabilityMode.rufh);
+      expect(decoded.maxAppendSize, 1024);
+      expect(decoded.resumeRecover, isTrue);
+    });
+
+    test('a stored capability written before resumeRecover existed means false', () async {
+      await Store.put(StoreKey.uploadCapability, jsonEncode({'mode': 'rufh', 'maxAppendSize': 1048576}));
+      final sut = UploadCapabilityService(client: MockClient((_) async => http.Response('', 404)));
+
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+      expect(sut.cached()?.resumeRecover, isFalse);
     });
   });
 
