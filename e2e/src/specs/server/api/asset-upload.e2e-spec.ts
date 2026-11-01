@@ -921,6 +921,17 @@ describe('/upload', () => {
 
   // RUFH-FIX [step 100]: keep-on-460 is opt-in and applies only to the completing PATCH (issue #103)
   describe('checksum mismatch recovery', () => {
+    // RUFH-FIX [step 101]: a fresh quota user, because the shared quotaUser is already at its limit by this point
+    let recoveryQuotaUser: LoginResponseDto;
+
+    beforeAll(async () => {
+      recoveryQuotaUser = await utils.userSetup(admin.accessToken, {
+        ...createUserDto.userQuota,
+        email: 'recovery-quota@immich.cloud',
+        quotaSizeInBytes: 4096,
+      });
+    });
+
     const startIncomplete = async (owner: LoginResponseDto, total: Buffer, firstPart: Buffer) => {
       const response = await request(app)
         .post('/upload')
@@ -998,11 +1009,11 @@ describe('/upload', () => {
       const content = randomBytes(1024);
       // the declared checksum is that of different bytes, so this request completes with a mismatch
       const declaredChecksum = createHash('sha1').update(randomBytes(1024)).digest('base64');
-      const quotaBefore = (await getMyUser({ headers: asBearerAuth(quotaUser.accessToken) })).quotaUsageInBytes;
+      const quotaBefore = (await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) })).quotaUsageInBytes;
 
       const { status, headers } = await request(app)
         .post('/upload')
-        .set('Authorization', `Bearer ${quotaUser.accessToken}`)
+        .set('Authorization', `Bearer ${recoveryQuotaUser.accessToken}`)
         .set('Upload-Draft-Interop-Version', '8')
         .set('X-Immich-Asset-Data', assetData)
         .set('Repr-Digest', `sha=:${declaredChecksum}:`)
@@ -1014,9 +1025,11 @@ describe('/upload', () => {
       expect(status).toBe(460);
       expect(headers['location']).toBeUndefined();
 
-      // the row and its quota reservation are gone: the legacy delete still releases the reservation
-      const quotaAfter = (await getMyUser({ headers: asBearerAuth(quotaUser.accessToken) })).quotaUsageInBytes;
-      expect(quotaAfter).toBe(quotaBefore);
+      // the row and its quota reservation are gone: the legacy delete still releases the reservation. Polled, because
+      // the 460 is sent before `onCancel` finishes, so the first read can still see the reservation.
+      await expect
+        .poll(async () => (await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) })).quotaUsageInBytes)
+        .toBe(quotaBefore);
     });
   });
 
@@ -1209,7 +1222,8 @@ describe('/upload', () => {
       const maxAge = Number(/max-age=(\d+)/.exec(headers['upload-limit'])![1]);
       expect(maxAge).toBeGreaterThan(uploadMaxAgeSeconds - 60);
       expect(maxAge).toBeLessThanOrEqual(uploadMaxAgeSeconds);
-      expect(headers['upload-limit']).toMatch(/^min-size=1, max-age=\d+, max-append-size=\d+$/);
+      // RUFH-FIX [step 101]: the capability token is appended when backup.upload.resumeRecover is on (issue #103)
+      expect(headers['upload-limit']).toMatch(/^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1$/);
       expect(headers['cache-control']).toBe('no-store');
     });
 
