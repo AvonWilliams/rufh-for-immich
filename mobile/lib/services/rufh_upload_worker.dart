@@ -20,8 +20,12 @@ import 'package:logging/logging.dart';
 /// [UploadResult] the legacy call sites already consume, so the switch-over is
 /// a drop-in.
 class RufhUploadWorker {
-  RufhUploadWorker({required this._uploads, RufhClient? client, this.headRetryDelay = const Duration(seconds: 5)})
-    : _client = client ?? RufhClient();
+  RufhUploadWorker({
+    required this._uploads,
+    RufhClient? client,
+    this.headRetryDelay = const Duration(seconds: 5),
+    this.recoveryRollbackTiers = defaultRecoveryRollbackTiers,
+  }) : _client = client ?? RufhClient();
 
   final RufhUploadRepository _uploads;
   final RufhClient _client;
@@ -30,6 +34,21 @@ class RufhUploadWorker {
   /// Wait between retries of a HEAD that itself failed (network still down
   /// right after a dropped PATCH). Injectable so tests run without the delay.
   final Duration headRetryDelay;
+
+  /// Rollback sizes tried, in order, when a checksum-mismatched upload is
+  /// kept. Injectable only so a test can exercise every tier with small files;
+  /// a test pins these production values (RUFH-FIX [step 118]).
+  static const List<int> defaultRecoveryRollbackTiers = [
+    64 * 1024,
+    256 * 1024,
+    1024 * 1024,
+    4 * 1024 * 1024,
+    16 * 1024 * 1024,
+    64 * 1024 * 1024,
+    256 * 1024 * 1024,
+  ];
+
+  final List<int> recoveryRollbackTiers;
 
   /// Number of full restarts (fresh create) allowed before giving up, to bound
   /// the state machine against an upload that keeps disappearing.
@@ -87,10 +106,12 @@ class RufhUploadWorker {
 
       // repr-digest and the resume guard both use the file's SHA-1. Prefer the
       // caller's cached checksum (background hash) and only re-hash when absent.
-      final base64Sha1 = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashFileSha1(file);
-      if (base64Sha1 == null) {
+      final initialChecksum = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashFileSha1(file);
+      if (initialChecksum == null) {
         return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
       }
+      // Mutable: R1 re-hashes a source that changed mid-run and recreates.
+      var base64Sha1 = initialChecksum;
 
       final assetData = RufhAssetData(
         deviceAssetId: deviceAssetId,
@@ -206,10 +227,9 @@ class RufhUploadWorker {
 
         onProgress?.call(offset, fileSize);
 
-        // Append loop.
-        var stalledAppends = 0;
-        var busyAppends = 0;
-        var furthest = offset;
+        // Append loop. The no-progress and busy counters are shared with the
+        // checksum-mismatch recovery, so they live in one holder.
+        final counters = _AppendCounters(offset);
         appendLoop:
         while (offset < fileSize) {
           final end = offset + piece - 1 < fileSize ? offset + piece - 1 : fileSize - 1;
@@ -234,10 +254,10 @@ class RufhUploadWorker {
               offset = end + 1;
               // Progress clears the busy budget: only consecutive 503s with no
               // accepted append in between count towards the bound (issue #33).
-              busyAppends = 0;
-              if (offset > furthest) {
-                furthest = offset;
-                stalledAppends = 0;
+              counters.busy = 0;
+              if (offset > counters.furthest) {
+                counters.furthest = offset;
+                counters.stalled = 0;
               }
             case RufhStatus.completed:
               await _uploads.deleteByLocalAssetId(key);
@@ -253,13 +273,13 @@ class RufhUploadWorker {
                 // HEAD never moves past the furthest offset must not loop
                 // forever (issue #19).
                 final resumed = head.offset ?? offset;
-                if (resumed > furthest) {
-                  furthest = resumed;
-                  stalledAppends = 0;
+                if (resumed > counters.furthest) {
+                  counters.furthest = resumed;
+                  counters.stalled = 0;
                 } else {
-                  stalledAppends++;
+                  counters.stalled++;
                 }
-                if (stalledAppends >= _maxStalledAppends) {
+                if (counters.stalled >= _maxStalledAppends) {
                   return UploadResult.error(statusCode: 409, errorMessage: 'Upload offset kept being rejected');
                 }
                 offset = resumed;
@@ -283,14 +303,42 @@ class RufhUploadWorker {
                 );
               }
             case RufhStatus.checksumMismatch:
-              // The server already removed the upload: restart from create.
-              await _uploads.deleteByLocalAssetId(key);
-              row = null;
-              restarts++;
-              if (restarts > _maxRestarts) {
-                return UploadResult.error(statusCode: 460, errorMessage: 'Checksum mismatch');
+              // RUFH-FIX [step 118]: keep-on-460 leaves the upload and its row
+              // in place, so recover it: re-validate the source, roll back the
+              // damaged tail in bounded steps, or cleanly restart when it
+              // cannot be rescued.
+              final recovered = await _recoverFromChecksumMismatch(
+                result.offset,
+                key: key,
+                uploadId: uploadId,
+                file: file,
+                fileSize: fileSize,
+                resumeRecover: resumeRecover,
+                counters: counters,
+                deviceAssetId: deviceAssetId,
+                onProgress: onProgress,
+                abortTrigger: abortTrigger,
+              );
+              switch (recovered.outcome) {
+                case _RecoveryOutcome.success:
+                case _RecoveryOutcome.failed:
+                  return recovered.result!;
+                case _RecoveryOutcome.resume:
+                  offset = recovered.offset ?? offset;
+                  continue appendLoop;
+                case _RecoveryOutcome.restart:
+                  // R1 discarded a changed source without spending a restart;
+                  // every other clean restart costs exactly one.
+                  if (recovered.consumesRestart) {
+                    restarts++;
+                    if (restarts > _maxRestarts) {
+                      return UploadResult.error(statusCode: 460, errorMessage: 'Checksum mismatch');
+                    }
+                  }
+                  base64Sha1 = recovered.checksum ?? base64Sha1;
+                  row = null;
+                  break appendLoop;
               }
-              break appendLoop;
             case RufhStatus.notFound:
               await _uploads.deleteByLocalAssetId(key);
               row = null;
@@ -316,7 +364,7 @@ class RufhUploadWorker {
               // a server or proxy that keeps answering 503 would otherwise
               // wedge this worker slot (issue #30). Fail the item and keep the
               // reservation so a later run HEAD-resumes.
-              if (++busyAppends >= _maxStalledAppends) {
+              if (++counters.busy >= _maxStalledAppends) {
                 return UploadResult.error(
                   statusCode: result.statusCode,
                   errorMessage: result.detail ?? 'Upload busy (${result.status.name})',
@@ -343,13 +391,13 @@ class RufhUploadWorker {
                 final resumed = head.offset ?? offset;
                 // Progress only counts past the furthest offset, so an offset
                 // that swings back and forth cannot reset the count forever.
-                if (resumed > furthest) {
-                  furthest = resumed;
-                  stalledAppends = 0;
+                if (resumed > counters.furthest) {
+                  counters.furthest = resumed;
+                  counters.stalled = 0;
                 } else {
-                  stalledAppends++;
+                  counters.stalled++;
                 }
-                if (stalledAppends < _maxStalledAppends) {
+                if (counters.stalled < _maxStalledAppends) {
                   offset = resumed;
                   break;
                 }
@@ -421,6 +469,368 @@ class RufhUploadWorker {
       _logger.warning('Error uploading $logContext', error, stackTrace);
       return UploadResult.error(errorMessage: error.toString());
     }
+  }
+
+  /// RUFH-FIX [step 118]: checksum-mismatch recovery, one entry point for every
+  /// 460 site. Re-validate the source first (R1), then roll the damaged tail
+  /// back in bounded steps, or cleanly restart when the upload cannot be
+  /// rescued. Returns the next step for the run loop.
+  Future<_RecoveryResult> _recoverFromChecksumMismatch(
+    int? offset, {
+    required String key,
+    required String uploadId,
+    required File file,
+    required int fileSize,
+    required bool resumeRecover,
+    required _AppendCounters counters,
+    required String deviceAssetId,
+    void Function(int bytes, int totalBytes)? onProgress,
+    required Future<void>? abortTrigger,
+  }) async {
+    // R1: a source that no longer matches the reservation can never pass the
+    // server's final SHA-1 gate. Discard and recreate with the new hash; this
+    // touches none of the append counters and costs no restart.
+    final row = await _uploads.getByLocalAssetId(key);
+    if (row != null && !await _unchanged(row, fileSize, file)) {
+      _logger.info('upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId outcome=source-changed');
+      await _discard(key, row, abortTrigger);
+      final fresh = await _hashFileSha1(file);
+      if (fresh == null) {
+        return _RecoveryResult(
+          outcome: _RecoveryOutcome.failed,
+          result: UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId'),
+        );
+      }
+      return _RecoveryResult(outcome: _RecoveryOutcome.restart, checksum: fresh);
+    }
+    if (offset == null) {
+      // A proxy stripped Upload-Offset: the client never acts on an offset it
+      // cannot trust, so the kept upload is cancelled and replaced.
+      return _cleanRestart(key: key, uploadId: uploadId, reason: 'no-offset', abortTrigger: abortTrigger);
+    }
+    return _runRollbackLadder(
+      key: key,
+      uploadId: uploadId,
+      file: file,
+      fileSize: fileSize,
+      offset: offset,
+      resumeRecover: resumeRecover,
+      counters: counters,
+      deviceAssetId: deviceAssetId,
+      onProgress: onProgress,
+      abortTrigger: abortTrigger,
+    );
+  }
+
+  /// Rolls the kept upload back tier by tier and resends the tail. `o` is only
+  /// ever updated from a 460/409/HEAD response (the authoritative offset).
+  Future<_RecoveryResult> _runRollbackLadder({
+    required String key,
+    required String uploadId,
+    required File file,
+    required int fileSize,
+    required int offset,
+    required bool resumeRecover,
+    required _AppendCounters counters,
+    required String deviceAssetId,
+    void Function(int bytes, int totalBytes)? onProgress,
+    required Future<void>? abortTrigger,
+  }) async {
+    var o = offset;
+    tierLoop:
+    for (var tier = 0; tier < recoveryRollbackTiers.length; tier++) {
+      final rollback = recoveryRollbackTiers[tier];
+      var staleRetries = 0;
+      var serverFailures = 0;
+
+      tierRetry:
+      while (true) {
+        // Shorten the upload to this tier's target.
+        truncatePhase:
+        while (true) {
+          final target = _rollbackTarget(o, fileSize, rollback);
+          if (target == o) {
+            // Nothing left to roll back at this tier: confirm the offset with the
+            // server, then send the remaining bytes.
+            final head = await _getOffset(uploadId, abortTrigger);
+            switch (head.status) {
+              case RufhStatus.completed:
+                await _uploads.deleteByLocalAssetId(key);
+                return _recoverySuccess(uploadId);
+              case RufhStatus.appended:
+                final confirmed = head.offset ?? o;
+                if (confirmed == o) {
+                  break truncatePhase;
+                }
+                o = confirmed;
+                continue truncatePhase;
+              case RufhStatus.notFound:
+                return _cleanRestart(key: key, uploadId: uploadId, reason: 'confirm-gone', abortTrigger: abortTrigger);
+              default:
+                return _recoveryError(head);
+            }
+          }
+
+          _logger.info(
+            'upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId phase=truncate '
+            'tier=${tier + 1} rollback=$rollback target=$target offset=$o',
+          );
+          final truncated = await _client.truncate(
+            uploadId: uploadId,
+            target: target,
+            expected: o,
+            abortTrigger: abortTrigger,
+          );
+          switch (truncated.status) {
+            case RufhStatus.truncated:
+              o = truncated.offset ?? target;
+              counters.busy = 0;
+              counters.stalled = 0;
+              break truncatePhase;
+            case RufhStatus.offsetMismatch:
+              if (truncated.offset == null) {
+                return _cleanRestart(
+                  key: key,
+                  uploadId: uploadId,
+                  reason: 'truncate-409-no-offset',
+                  abortTrigger: abortTrigger,
+                );
+              }
+              o = truncated.offset!;
+              if (++staleRetries > 2) {
+                // Budget spent: one final HEAD re-sync, then advance to the next
+                // tier with the refreshed offset.
+                final head = await _getOffset(uploadId, abortTrigger);
+                switch (head.status) {
+                  case RufhStatus.completed:
+                    await _uploads.deleteByLocalAssetId(key);
+                    return _recoverySuccess(uploadId);
+                  case RufhStatus.appended:
+                    o = head.offset ?? o;
+                    continue tierLoop;
+                  case RufhStatus.notFound:
+                    return _cleanRestart(
+                      key: key,
+                      uploadId: uploadId,
+                      reason: 'truncate-stale-gone',
+                      abortTrigger: abortTrigger,
+                    );
+                  default:
+                    return _recoveryError(head);
+                }
+              }
+            case RufhStatus.alreadyCompleted:
+              // The upload completed while the tail was being rolled back.
+              await _uploads.deleteByLocalAssetId(key);
+              return _recoverySuccess(uploadId);
+            case RufhStatus.notFound:
+              return _cleanRestart(key: key, uploadId: uploadId, reason: 'truncate-404', abortTrigger: abortTrigger);
+            case RufhStatus.targetOutOfRange:
+              return _cleanRestart(key: key, uploadId: uploadId, reason: 'truncate-400', abortTrigger: abortTrigger);
+            case RufhStatus.busy:
+              if (++counters.busy >= _maxStalledAppends) {
+                return _cleanRestart(key: key, uploadId: uploadId, reason: 'truncate-busy', abortTrigger: abortTrigger);
+              }
+              await _wait(truncated.retryAfterSeconds, abortTrigger);
+            case RufhStatus.failure:
+              // A 5xx or a dropped connection: retry the truncate once, then give
+              // up on the kept upload.
+              if (++serverFailures >= 2) {
+                return _cleanRestart(
+                  key: key,
+                  uploadId: uploadId,
+                  reason: 'truncate-failed',
+                  abortTrigger: abortTrigger,
+                );
+              }
+            default:
+              return _cleanRestart(
+                key: key,
+                uploadId: uploadId,
+                reason: 'truncate-unexpected',
+                abortTrigger: abortTrigger,
+              );
+          }
+        }
+
+        // Send the tail [target, S) in a single completing PATCH. The truncate
+        // phase leaves `o` at the server-confirmed new size.
+        final target = o;
+        while (true) {
+          final appended = await _client.append(
+            uploadId: uploadId,
+            offset: target,
+            file: file,
+            start: target,
+            end: fileSize - 1,
+            isLast: true,
+            resumeRecover: resumeRecover,
+            abortTrigger: abortTrigger,
+            onProgress: onProgress == null ? null : (bytes, _) => onProgress(target + bytes, fileSize),
+          );
+          _logger.info(
+            'upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId phase=append '
+            'tier=${tier + 1} target=$target status=${appended.status.name}',
+          );
+          switch (appended.status) {
+            case RufhStatus.completed:
+              await _uploads.deleteByLocalAssetId(key);
+              return _RecoveryResult(
+                outcome: _RecoveryOutcome.success,
+                result: UploadResult.success(remoteAssetId: appended.assetId ?? uploadId),
+              );
+            case RufhStatus.appended:
+              // Accepted but not finalised: resume so the post-loop empty
+              // completing PATCH finishes the upload.
+              return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: appended.offset ?? fileSize);
+            case RufhStatus.checksumMismatch:
+              // The tail is still corrupt: keep O and advance to a deeper tier.
+              o = appended.offset ?? o;
+              continue tierLoop;
+            case RufhStatus.offsetMismatch:
+              final head = await _getOffset(uploadId, abortTrigger);
+              switch (head.status) {
+                case RufhStatus.completed:
+                  await _uploads.deleteByLocalAssetId(key);
+                  return _recoverySuccess(uploadId);
+                case RufhStatus.appended:
+                  final confirmed = head.offset ?? o;
+                  if (confirmed > counters.furthest) {
+                    counters.furthest = confirmed;
+                    counters.stalled = 0;
+                  } else {
+                    counters.stalled++;
+                  }
+                  if (counters.stalled >= _maxStalledAppends) {
+                    return _cleanRestart(
+                      key: key,
+                      uploadId: uploadId,
+                      reason: 'append-stalled',
+                      abortTrigger: abortTrigger,
+                    );
+                  }
+                  o = confirmed;
+                  // Re-evaluate this tier from the server's offset.
+                  continue tierRetry;
+                case RufhStatus.notFound:
+                  return _cleanRestart(
+                    key: key,
+                    uploadId: uploadId,
+                    reason: 'append-409-gone',
+                    abortTrigger: abortTrigger,
+                  );
+                default:
+                  return _recoveryError(head);
+              }
+            case RufhStatus.busy:
+              if (++counters.busy >= _maxStalledAppends) {
+                return _cleanRestart(key: key, uploadId: uploadId, reason: 'append-busy', abortTrigger: abortTrigger);
+              }
+              await _wait(appended.retryAfterSeconds, abortTrigger);
+            case RufhStatus.failure:
+              // A lost or dropped PATCH: ask the server how many bytes it kept.
+              final head = await _getOffset(uploadId, abortTrigger);
+              if (head.status == RufhStatus.completed) {
+                await _uploads.deleteByLocalAssetId(key);
+                return _recoverySuccess(uploadId);
+              }
+              if (head.status == RufhStatus.appended) {
+                final resumed = head.offset ?? target;
+                if (resumed > counters.furthest) {
+                  counters.furthest = resumed;
+                  counters.stalled = 0;
+                } else {
+                  counters.stalled++;
+                }
+                if (counters.stalled >= _maxStalledAppends) {
+                  return _cleanRestart(
+                    key: key,
+                    uploadId: uploadId,
+                    reason: 'append-stalled',
+                    abortTrigger: abortTrigger,
+                  );
+                }
+                return _RecoveryResult(outcome: _RecoveryOutcome.resume, offset: resumed);
+              }
+              if (head.status == RufhStatus.notFound) {
+                return _cleanRestart(key: key, uploadId: uploadId, reason: 'append-gone', abortTrigger: abortTrigger);
+              }
+              return _recoveryError(head);
+            case RufhStatus.notFound:
+              return _cleanRestart(key: key, uploadId: uploadId, reason: 'append-404', abortTrigger: abortTrigger);
+            case RufhStatus.quotaExceeded:
+              return _RecoveryResult(
+                outcome: _RecoveryOutcome.failed,
+                result: UploadResult.error(
+                  statusCode: 400,
+                  errorMessage: 'Quota has been exceeded!',
+                  isQuotaExceeded: true,
+                ),
+              );
+            default:
+              return _recoveryError(appended);
+          }
+        }
+      }
+    }
+    // Every tier still 460: replace the upload rather than give up outright.
+    return _cleanRestart(key: key, uploadId: uploadId, reason: 'tiers-exhausted', abortTrigger: abortTrigger);
+  }
+
+  /// Cancels the kept upload, then either replaces it (one restart) or reports
+  /// a terminal result. Only `removed` permits a create: an unconfirmed cancel
+  /// may have left the reservation in place.
+  Future<_RecoveryResult> _cleanRestart({
+    required String key,
+    required String uploadId,
+    required String reason,
+    required Future<void>? abortTrigger,
+  }) async {
+    _logger.info('upload.recover uploadId=$uploadId phase=clean-restart reason=$reason');
+    var cancelled = await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+    if (cancelled == RufhCancelResult.unknown) {
+      cancelled = await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+    }
+    switch (cancelled) {
+      case RufhCancelResult.removed:
+        await _uploads.deleteByLocalAssetId(key);
+        return const _RecoveryResult(outcome: _RecoveryOutcome.restart, consumesRestart: true);
+      case RufhCancelResult.alreadyCompleted:
+        // The upload completed after the 460: the asset exists, no create.
+        await _uploads.deleteByLocalAssetId(key);
+        return _recoverySuccess(uploadId);
+      case RufhCancelResult.unknown:
+        // Surface the failure and stop: never create while the old reservation
+        // may survive on the server.
+        return _RecoveryResult(
+          outcome: _RecoveryOutcome.failed,
+          result: UploadResult.error(
+            statusCode: 460,
+            errorMessage: 'Checksum mismatch: the kept upload could not be cancelled',
+          ),
+        );
+    }
+  }
+
+  _RecoveryResult _recoverySuccess(String uploadId) => _RecoveryResult(
+    outcome: _RecoveryOutcome.success,
+    result: UploadResult.success(remoteAssetId: uploadId),
+  );
+
+  _RecoveryResult _recoveryError(RufhResult result) => _RecoveryResult(
+    outcome: _RecoveryOutcome.failed,
+    result: UploadResult.error(
+      statusCode: result.statusCode,
+      errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
+    ),
+  );
+
+  /// The rollback target for one tier: never below zero and never above the
+  /// declared length, even when a response reports a larger offset.
+  static int _rollbackTarget(int offset, int fileSize, int rollback) {
+    final base = offset < fileSize ? offset : fileSize;
+    final target = base - rollback;
+    return target > 0 ? target : 0;
   }
 
   /// Creates the upload, retrying a 503 busy answer a bounded number of times.
@@ -535,4 +945,31 @@ class RufhUploadWorker {
     // trigger and throws RequestAbortedException.
     await Future.any([Future.delayed(duration), abortTrigger]);
   }
+}
+
+/// Mutable per-run append counters, shared by the append loop and the
+/// checksum-mismatch recovery (RUFH-FIX [step 118]).
+class _AppendCounters {
+  _AppendCounters(this.furthest);
+
+  /// Highest offset the run has reached; no-progress answers are measured
+  /// against it.
+  int furthest;
+  int stalled = 0;
+  int busy = 0;
+}
+
+enum _RecoveryOutcome { success, restart, resume, failed }
+
+/// Next step for the run loop after a checksum-mismatch 460.
+class _RecoveryResult {
+  const _RecoveryResult({required this.outcome, this.result, this.offset, this.checksum, this.consumesRestart = false});
+
+  final _RecoveryOutcome outcome;
+  final UploadResult? result;
+  final int? offset;
+
+  /// Set only by R1: the fresh hash the replacement create must declare.
+  final String? checksum;
+  final bool consumesRestart;
 }
