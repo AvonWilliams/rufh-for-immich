@@ -16,10 +16,12 @@ enum RufhStatus {
   incomplete, // 409, an upload already exists -> resume at offset
   appended, // 204, PATCH not final
   completed, // 200 {id} / HEAD upload-complete ?1
-  offsetMismatch, // 409, PATCH at wrong offset -> expected offset
+  offsetMismatch, // 409, PATCH/truncate at wrong offset -> expected offset
   checksumMismatch, // 460, upload removed -> restart
   notFound, // 404
   alreadyCompleted, // 400 completed-upload
+  truncated, // truncate 204, upload shortened to the requested offset
+  targetOutOfRange, // truncate 400 other than completed-upload; restart cleanly
   inconsistentLength, // 400 inconsistent-upload-length
   quotaExceeded, // 400 quota-exceeded type, or the legacy quota message
   busy, // 503, Retry-After
@@ -341,6 +343,75 @@ class RufhClient {
     } on TimeoutException {
       timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: 'HEAD timed out after ${headTimeout.inSeconds}s');
+    } on http.ClientException catch (error) {
+      timeout.dispose();
+      return RufhResult(RufhStatus.failure, detail: error.toString());
+    }
+  }
+
+  /// Shortens a kept partial upload to [target]. [expected] is the caller's
+  /// current offset; the server answers 409 with the authoritative offset when
+  /// the two disagree. Bodyless and bounded by [headTimeout], like [cancel].
+  Future<RufhResult> truncate({
+    required String uploadId,
+    required int target,
+    required int expected,
+    Future<void>? abortTrigger,
+  }) async {
+    final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
+    final request =
+        http.AbortableRequest('POST', Uri.parse('$_endpoint/upload/$uploadId/truncate'), abortTrigger: timeout.trigger)
+          ..headers['content-length'] = '0'
+          ..headers[hInteropVersion] = '$rufhInteropVersion'
+          ..headers[hUploadOffset] = '$target'
+          ..headers[hUploadExpectedOffset] = '$expected';
+
+    try {
+      final response = await _client.send(request).timeout(headTimeout);
+      timeout.dispose();
+      final status = response.statusCode;
+      final headers = response.headers;
+
+      switch (status) {
+        case 204:
+          await response.stream.drain();
+          return RufhResult(RufhStatus.truncated, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
+        case 409:
+          // The header is the authoritative offset at response time; the client
+          // never substitutes a locally computed value (issue #40).
+          await response.stream.drain();
+          return RufhResult(RufhStatus.offsetMismatch, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
+        case 400:
+          final type = _problemType(await response.stream.bytesToString());
+          if (type == 'completed-upload') {
+            return const RufhResult(RufhStatus.alreadyCompleted, statusCode: 400);
+          }
+          // RUFH-FIX [step 115]: any other 400 (the server's target-out-of-range
+          // or an unexpected contract violation) restarts cleanly, never retries.
+          return RufhResult(RufhStatus.targetOutOfRange, statusCode: 400, detail: type);
+        case 404:
+          await response.stream.drain();
+          return const RufhResult(RufhStatus.notFound, statusCode: 404);
+        case 503:
+          await response.stream.drain();
+          return RufhResult(
+            RufhStatus.busy,
+            retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
+            statusCode: status,
+          );
+        default:
+          await response.stream.drain();
+          return RufhResult(RufhStatus.failure, statusCode: status);
+      }
+    } on http.RequestAbortedException {
+      timeout.dispose();
+      if (timeout.timedOut) {
+        return RufhResult(RufhStatus.failure, detail: 'Truncate timed out after ${headTimeout.inSeconds}s');
+      }
+      rethrow;
+    } on TimeoutException {
+      timeout.dispose();
+      return RufhResult(RufhStatus.failure, detail: 'Truncate timed out after ${headTimeout.inSeconds}s');
     } on http.ClientException catch (error) {
       timeout.dispose();
       return RufhResult(RufhStatus.failure, detail: error.toString());

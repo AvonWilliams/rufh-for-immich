@@ -13,6 +13,9 @@ const String rufhPatchContentType = 'application/partial-upload';
 const String hInteropVersion = 'upload-draft-interop-version';
 const String hUploadLength = 'upload-length';
 const String hUploadOffset = 'upload-offset';
+// RUFH-FIX [step 115]: the caller's current offset on a truncate request. The
+// server answers 409 when it disagrees with the file's actual size (issue #40).
+const String hUploadExpectedOffset = 'x-immich-upload-expected-offset';
 const String hUploadComplete = 'upload-complete';
 const String hReprDigest = 'repr-digest';
 const String hAssetData = 'x-immich-asset-data';

@@ -436,6 +436,109 @@ void main() {
     });
   });
 
+  group('truncate', () {
+    test('sends the bodyless truncate request with both offsets', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '100'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.truncate(uploadId: 'uuid-1', target: 100, expected: 120);
+
+      expect(result.status, RufhStatus.truncated);
+      expect(result.offset, 100);
+      expect(captured.method, 'POST');
+      expect(captured.url.path, endsWith('/upload/uuid-1/truncate'));
+      expect(captured.url.queryParameters, isEmpty);
+      expect(captured.headers['content-length'], '0');
+      expect(captured.headers['upload-offset'], '100');
+      expect(captured.headers['x-immich-upload-expected-offset'], '120');
+      expect(captured.headers['upload-draft-interop-version'], '6');
+      expect(captured.bodyBytes, isEmpty);
+    });
+
+    test('maps 409 to offsetMismatch with the authoritative offset', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(409, headers: {'upload-offset': '150'}),
+      ).truncate(uploadId: 'uuid-1', target: 100, expected: 120);
+
+      expect(result.status, RufhStatus.offsetMismatch);
+      expect(result.offset, 150);
+      expect(result.statusCode, 409);
+    });
+
+    test('distinguishes a completed-upload 400 from any other 400', () async {
+      final completed = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+        ),
+      ).truncate(uploadId: 'uuid-1', target: 100, expected: 120);
+      expect(completed.status, RufhStatus.alreadyCompleted);
+
+      final outOfRange = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#target-out-of-range'}),
+        ),
+      ).truncate(uploadId: 'uuid-1', target: 200, expected: 120);
+      expect(outOfRange.status, RufhStatus.targetOutOfRange);
+
+      final other = await RufhClient(
+        httpClient: clientReturning(400, body: jsonEncode({'title': 'Bad request'})),
+      ).truncate(uploadId: 'uuid-1', target: 100, expected: 120);
+      expect(other.status, RufhStatus.targetOutOfRange);
+    });
+
+    test('maps 404, 503, 500 and a network error', () async {
+      expect(
+        (await RufhClient(httpClient: clientReturning(404)).truncate(uploadId: 'u', target: 0, expected: 0)).status,
+        RufhStatus.notFound,
+      );
+
+      final busy = await RufhClient(
+        httpClient: clientReturning(503, headers: {'retry-after': '7'}),
+      ).truncate(uploadId: 'u', target: 0, expected: 0);
+      expect(busy.status, RufhStatus.busy);
+      expect(busy.retryAfterSeconds, 7);
+
+      final failure = await RufhClient(
+        httpClient: clientReturning(500),
+      ).truncate(uploadId: 'u', target: 0, expected: 0);
+      expect(failure.status, RufhStatus.failure);
+      expect(failure.statusCode, 500);
+
+      final network = await RufhClient(
+        httpClient: MockClient((_) async => throw http.ClientException('down')),
+      ).truncate(uploadId: 'u', target: 0, expected: 0);
+      expect(network.status, RufhStatus.failure);
+      expect(network.detail, contains('down'));
+    });
+
+    test('a stalled truncate aborts at headTimeout as failure', () async {
+      Future<void>? capturedTrigger;
+      final client = MockClient.streaming((request, bodyStream) async {
+        capturedTrigger = (request as http.Abortable).abortTrigger;
+        await bodyStream.drain();
+        // Never answers: only the client timeout can end the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: client, headTimeout: const Duration(milliseconds: 10));
+
+      final result = await sut.truncate(uploadId: 'uuid-1', target: 100, expected: 120);
+
+      expect(result.status, RufhStatus.failure);
+      expect(result.detail, contains('timed out'));
+      expect(capturedTrigger, isNotNull);
+      await capturedTrigger;
+    }, timeout: const Timeout(Duration(seconds: 5)));
+  });
+
   group('cancel', () {
     test('204 completes without throwing', () async {
       final client = clientReturning(204);
