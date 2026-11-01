@@ -69,6 +69,8 @@ export type AdminConfigUploadBackupDto = {
     maxAppendSize: number;
     /** Max time between body chunks in ms */
     requestIdleTimeoutMs: number;
+    /** Keep the upload on a checksum mismatch so the client can re-send the tail */
+    resumeRecover?: boolean;
 };
 export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */
@@ -7910,7 +7912,7 @@ export function getUploadItemOptions({ id, uploadDraftInteropVersion }: {
         })
     }));
 }
-export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, uploadOffset, body }: {
+export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, uploadOffset, xImmichUploadResume, body }: {
     contentLength: string;
     id: string;
     key?: string;
@@ -7920,6 +7922,7 @@ export function resumeUpload({ contentLength, id, key, slug, uploadComplete, upl
     uploadIncomplete?: string;
     uploadLength?: string;
     uploadOffset: string;
+    xImmichUploadResume?: string;
     body: Blob;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -7952,7 +7955,39 @@ export function resumeUpload({ contentLength, id, key, slug, uploadComplete, upl
             "upload-draft-interop-version": uploadDraftInteropVersion,
             "upload-incomplete": uploadIncomplete,
             "upload-length": uploadLength,
-            "upload-offset": uploadOffset
+            "upload-offset": uploadOffset,
+            "x-immich-upload-resume": xImmichUploadResume
+        })
+    }));
+}
+export function getUploadTruncateOptions({ id, uploadDraftInteropVersion }: {
+    id: string;
+    uploadDraftInteropVersion?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}/truncate`, {
+        ...opts,
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion
+        })
+    }));
+}
+export function truncateUpload({ id, key, slug, uploadOffset, xImmichUploadExpectedOffset }: {
+    id: string;
+    key?: string;
+    slug?: string;
+    uploadOffset: string;
+    xImmichUploadExpectedOffset: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}/truncate${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-offset": uploadOffset,
+            "x-immich-upload-expected-offset": xImmichUploadExpectedOffset
         })
     }));
 }
