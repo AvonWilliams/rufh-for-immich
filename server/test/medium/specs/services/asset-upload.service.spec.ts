@@ -2,6 +2,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -362,7 +363,11 @@ describe(AssetUploadService.name, () => {
       version: 8,
     };
 
-    const duringCompletion = async (send: (test: Context, auth: AuthDto, id: string, res: any) => Promise<void>) => {
+    const duringCompletion = async (
+      send: (test: Context, auth: AuthDto, id: string, res: any) => Promise<void>,
+      // RUFH-FIX [step 107]: the truncate route does not signal a running request (issue #104)
+      { signalsRunningRequest = true } = {},
+    ) => {
       const test = setup();
       const { user } = await test.ctx.newUser();
       const auth = factory.auth({ user: { id: user.id } });
@@ -382,7 +387,12 @@ describe(AssetUploadService.name, () => {
       serverSend.mockClear();
       const res = createRes();
       const waiting = send(test, auth, id, res);
-      await vitest.waitFor(() => expect(serverSend).toHaveBeenCalledTimes(1));
+      if (signalsRunningRequest) {
+        await vitest.waitFor(() => expect(serverSend).toHaveBeenCalledTimes(1));
+      } else {
+        // no signal to wait for, so give the request time to reach the lock
+        await sleep(100);
+      }
       expect(completingRes.status).not.toHaveBeenCalled();
 
       finishHash();
@@ -420,6 +430,64 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
     });
+
+    // RUFH-FIX [step 107]: the truncate route takes the same lock, so it cannot cut a file while it is being
+    // completed (issue #104)
+    it('should let a truncate wait and then answer completed-upload', async () => {
+      const res = await duringCompletion(
+        ({ sut }, auth, id, res) => sut.truncateUpload(auth, res, id, { target: 0, expected: SIZE } as any),
+        { signalsRunningRequest: false },
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+    });
+  });
+
+  // RUFH-FIX [step 107]: a PATCH that arrives during a truncate waits for the lock and then reads the shortened file,
+  // so it cannot append at an offset computed from the old size (issue #104)
+  it('should serialize a truncate against a concurrent PATCH', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+    const serverSend = test.ctx.getMock(WebsocketRepository).serverSend;
+    test.storage.stat.mockResolvedValue({ size: SIZE } as any);
+
+    // the truncate is inside the lock and does not finish until the test says so
+    let finishTruncate!: () => void;
+    test.storage.truncateAndSync.mockReturnValue(new Promise<void>((resolve) => (finishTruncate = resolve)));
+    const truncatingRes = createRes();
+    const truncating = test.sut.truncateUpload(auth, truncatingRes, id, {
+      target: SIZE / 2,
+      expected: SIZE,
+    } as any);
+    await vitest.waitFor(() => expect(test.storage.truncateAndSync).toHaveBeenCalled());
+
+    // the PATCH finds no running request to abort and asks for the lock
+    serverSend.mockClear();
+    const appendingRes = createRes();
+    const appending = test.sut.resumeUpload(auth, newRequest(), appendingRes, id, {
+      uploadOffset: SIZE / 2,
+      contentLength: 0,
+      uploadComplete: false,
+      uploadLength: undefined,
+      version: 8,
+    } as any);
+    await vitest.waitFor(() => expect(serverSend).toHaveBeenCalledTimes(1));
+    expect(truncatingRes.status).not.toHaveBeenCalled();
+    expect(appendingRes.status).not.toHaveBeenCalled();
+
+    // the upload is now shorter; the waiting PATCH must read the shortened size, not the old one
+    test.storage.stat.mockResolvedValue({ size: SIZE / 2 } as any);
+    finishTruncate();
+    await Promise.all([truncating, appending]);
+
+    expect(truncatingRes.status).toHaveBeenCalledWith(204);
+    expect(truncatingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
+    expect(appendingRes.status).toHaveBeenCalledWith(204);
+    expect(appendingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
   });
 
   it('should report a completed resumable upload as a duplicate to a later legacy upload', async () => {
