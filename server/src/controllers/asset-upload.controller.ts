@@ -166,6 +166,14 @@ export class AssetUploadController {
   @ApiHeader(apiContentLength)
   @ApiHeader(apiUploadLength)
   @ApiHeader(apiUploadIncomplete)
+  // RUFH-FIX [step 109]: declare the opt-in recovery header so the generated spec and SDKs expose it (issue #103).
+  // It is only honoured on the completing PATCH; absent means the pre-recovery behaviour.
+  @ApiHeader({
+    name: ImmichHeader.UploadResume,
+    description:
+      'Structured boolean. When `?1` and the request completes the upload, a checksum mismatch keeps the upload instead of discarding it and the `Upload-Limit` answer carries `resume-recover=?1`.',
+    required: false,
+  })
   @ApiConsumes('application/partial-upload')
   @ApiBody({
     description: 'The file bytes to append at the given offset',
