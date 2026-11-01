@@ -63,7 +63,12 @@ class RufhUploadWorker {
     // distinct keys or the still would discard the video's reservation.
     final key = reservationKey ?? deviceAssetId;
     final serverEndpoint = Store.get(StoreKey.serverEndpoint);
-    final piece = pieceSize(UploadCapabilityService().cached()?.maxAppendSize);
+    // RUFH-FIX [step 117]: the cached capability is read once per upload and
+    // passed to every append, so the server keeps a checksum-mismatched upload
+    // instead of deleting it.
+    final capability = UploadCapabilityService().cached();
+    final piece = pieceSize(capability?.maxAppendSize);
+    final resumeRecover = capability?.resumeRecover ?? false;
 
     try {
       // ignore: avoid_slow_async_io
@@ -126,7 +131,8 @@ class RufhUploadWorker {
               // that reports the whole file re-POSTs forever (issue #17).
               row = await _uploads.getByLocalAssetId(key);
               _logger.info(
-                'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize status=${created.status.name}',
+                'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize '
+                'status=${created.status.name} resumeRecover=$resumeRecover',
               );
             case RufhStatus.completed:
               _logger.info(
@@ -214,6 +220,7 @@ class RufhUploadWorker {
             start: offset,
             end: end,
             isLast: end == fileSize - 1,
+            resumeRecover: resumeRecover,
             abortTrigger: abortTrigger,
             onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
           );
@@ -389,6 +396,7 @@ class RufhUploadWorker {
               start: fileSize,
               end: fileSize - 1,
               isLast: true,
+              resumeRecover: resumeRecover,
               abortTrigger: abortTrigger,
             );
             if (done.status == RufhStatus.completed) {

@@ -1839,4 +1839,113 @@ void main() {
 
     await tempDir.delete(recursive: true);
   });
+
+  test('sends the resume-recover opt-in on the append loop PATCH', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, resumeRecover: true);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    String? resumeHeader;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        resumeHeader = request.headers['x-immich-upload-resume'];
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(resumeHeader, '?1');
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('sends the resume-recover opt-in on the empty completing PATCH', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, resumeRecover: true);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: await _sha1Of(file),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    String? resumeHeader;
+    final client = MockClient.streaming((request, body) async {
+      if (request.method == 'HEAD') {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          204,
+          headers: {'upload-offset': '100', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        resumeHeader = request.headers['x-immich-upload-resume'];
+        return http.StreamedResponse(Stream.value(utf8.encode(jsonEncode({'id': 'asset-1'}))), 200);
+      }
+      return http.StreamedResponse(const Stream.empty(), 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true);
+    expect(resumeHeader, '?1');
+
+    await tempDir.delete(recursive: true);
+  });
 }
