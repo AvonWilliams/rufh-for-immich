@@ -52,7 +52,9 @@ describe('/upload', () => {
       throw new Error('the server config has no upload section');
     }
     uploadMaxAgeSeconds = uploadConfig.maxAgeHours * 3600;
-    uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}`;
+    // RUFH-FIX [step 99]: the capability token is appended when backup.upload.resumeRecover is on, which is the
+    // default (issue #103)
+    uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}, resume-recover=?1`;
   });
 
   afterAll(() => {

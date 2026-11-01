@@ -743,7 +743,9 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
 
       expect(res.socket.write).toHaveBeenCalledWith(
-        expect.stringContaining('Upload-Limit: min-size=1, max-age=255600, max-append-size=104857600\r\n'),
+        expect.stringContaining(
+          'Upload-Limit: min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1\r\n',
+        ),
       );
     });
 
@@ -1179,7 +1181,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=255600, max-append-size=104857600',
+        'min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1',
       );
     });
 
@@ -1203,7 +1205,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=259200, max-append-size=104857600',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
       );
     });
 
@@ -1214,6 +1216,31 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.setHeader).toHaveBeenCalledWith('Accept-Patch', 'application/partial-upload');
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Upload-Limit',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
+      );
+    });
+
+    // RUFH-FIX [step 99]: the capability token tells a client that checksum-mismatch recovery is available
+    // (issue #103)
+    it('should advertise resume-recover when the config allows it', async () => {
+      const res = createRes();
+
+      await sut.getUploadOptions(res);
+
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Upload-Limit',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
+      );
+    });
+
+    it('should omit resume-recover when the config disallows it', async () => {
+      const res = createRes();
+      mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { resumeRecover: false } } } as any);
+
+      await sut.getUploadOptions(res);
+
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
         'min-size=1, max-age=259200, max-append-size=104857600',

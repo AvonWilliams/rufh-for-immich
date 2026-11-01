@@ -1051,6 +1051,9 @@ export class AssetUploadService extends BaseService {
     const maxAge = lastActivityAt
       ? Math.max(0, upload.maxAgeHours * 3600 - Math.floor((now.getTime() - lastActivityAt.getTime()) / 1000))
       : upload.maxAgeHours * 3600;
-    return `min-size=1, max-age=${maxAge}, max-append-size=${upload.maxAppendSize}`;
+    // RUFH-FIX [step 99]: the capability token tells a client that checksum-mismatch recovery is available
+    // (issue #103). Every other token stays byte-identical, so a client that does not know this one ignores it.
+    const recover = upload.resumeRecover ? ', resume-recover=?1' : '';
+    return `min-size=1, max-age=${maxAge}, max-append-size=${upload.maxAppendSize}${recover}`;
   }
 }
