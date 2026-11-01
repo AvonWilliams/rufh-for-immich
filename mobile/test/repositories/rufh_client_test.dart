@@ -565,6 +565,43 @@ void main() {
       expect(capturedTrigger, isNotNull);
       await capturedTrigger;
     }, timeout: const Timeout(Duration(seconds: 5)));
+
+    test('classifies 204 and 404 as removed', () async {
+      expect(await RufhClient(httpClient: clientReturning(204)).cancel(uploadId: 'u'), RufhCancelResult.removed);
+      expect(await RufhClient(httpClient: clientReturning(404)).cancel(uploadId: 'u'), RufhCancelResult.removed);
+    });
+
+    test('classifies 400 completed-upload as alreadyCompleted, other 400s as unknown', () async {
+      final completed = await RufhClient(
+        httpClient: clientReturning(
+          400,
+          headers: {'content-type': 'application/problem+json'},
+          body: jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+        ),
+      ).cancel(uploadId: 'u');
+      expect(completed, RufhCancelResult.alreadyCompleted);
+
+      final other = await RufhClient(
+        httpClient: clientReturning(400, body: jsonEncode({'title': 'Bad request'})),
+      ).cancel(uploadId: 'u');
+      expect(other, RufhCancelResult.unknown);
+    });
+
+    test('classifies 500, a network error and a timeout as unknown', () async {
+      expect(await RufhClient(httpClient: clientReturning(500)).cancel(uploadId: 'u'), RufhCancelResult.unknown);
+
+      final network = MockClient((_) async => throw http.ClientException('down'));
+      expect(await RufhClient(httpClient: network).cancel(uploadId: 'u'), RufhCancelResult.unknown);
+
+      final stalled = MockClient.streaming((request, bodyStream) async {
+        await bodyStream.drain();
+        // Never answers: only the client timeout can end the call.
+        await Completer<void>().future;
+        throw StateError('unreachable');
+      });
+      final sut = RufhClient(httpClient: stalled, headTimeout: const Duration(milliseconds: 10));
+      expect(await sut.cancel(uploadId: 'u'), RufhCancelResult.unknown);
+    }, timeout: const Timeout(Duration(seconds: 5)));
   });
 
   group('append', () {

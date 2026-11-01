@@ -29,6 +29,15 @@ enum RufhStatus {
   failure, // anything else / network error
 }
 
+/// Outcome of [RufhClient.cancel]. A clean restart creates a replacement only
+/// when the server reservation is `removed`; `alreadyCompleted` is terminal
+/// success, and `unknown` must not create (the old reservation may survive).
+enum RufhCancelResult {
+  removed, // 204 / 404: the reservation is gone
+  alreadyCompleted, // 400 completed-upload: the asset exists
+  unknown, // any other answer, network error or timeout
+}
+
 class RufhResult {
   const RufhResult(
     this.status, {
@@ -418,12 +427,13 @@ class RufhClient {
     }
   }
 
-  /// Releases the server's reservation. Best-effort: a missing upload (404) or
-  /// an already-completed one (400) is the desired end state, and the server
-  /// cleans up stale uploads via `max-age` on its own. Bounded by
-  /// [headTimeout] (issue #27): the server makes a DELETE wait for the same
-  /// upload lock as a HEAD, and a timeout is logged like a network error.
-  Future<void> cancel({required String uploadId, Future<void>? abortTrigger}) async {
+  /// Releases the server's reservation and reports whether it is safe to
+  /// create a replacement. A missing upload (404) and an already-completed one
+  /// (400 `completed-upload`) are both sound end states, but only `removed`
+  /// permits a clean restart. Bounded by [headTimeout] (issue #27): the server
+  /// makes a DELETE wait for the same upload lock as a HEAD, and a timeout is
+  /// logged like a network error. A caller abort still rethrows, as before.
+  Future<RufhCancelResult> cancel({required String uploadId, Future<void>? abortTrigger}) async {
     final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
     final request = http.AbortableRequest(
       'DELETE',
@@ -433,19 +443,34 @@ class RufhClient {
     try {
       final response = await _client.send(request).timeout(headTimeout);
       timeout.dispose();
+      final status = response.statusCode;
+      if (status == 204 || status == 404) {
+        await response.stream.drain();
+        return RufhCancelResult.removed;
+      }
+      if (status == 400) {
+        // The problem type is authoritative; status code alone cannot tell an
+        // already-completed upload from any other rejected delete.
+        final type = _problemType(await response.stream.bytesToString());
+        return type == 'completed-upload' ? RufhCancelResult.alreadyCompleted : RufhCancelResult.unknown;
+      }
       await response.stream.drain();
+      return RufhCancelResult.unknown;
     } on http.RequestAbortedException {
       timeout.dispose();
       if (!timeout.timedOut) {
         rethrow;
       }
       _logger.warning('Cancel of upload $uploadId timed out after ${headTimeout.inSeconds}s');
+      return RufhCancelResult.unknown;
     } on TimeoutException {
       timeout.dispose();
       _logger.warning('Cancel of upload $uploadId timed out after ${headTimeout.inSeconds}s');
+      return RufhCancelResult.unknown;
     } on http.ClientException catch (error) {
       timeout.dispose();
       _logger.warning('Failed to cancel upload $uploadId', error);
+      return RufhCancelResult.unknown;
     }
   }
 
