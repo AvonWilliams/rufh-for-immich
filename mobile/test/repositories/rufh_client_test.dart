@@ -177,6 +177,24 @@ void main() {
       expect(neither.status, RufhStatus.failure);
     });
 
+    test('keeps the authoritative Upload-Offset of a 460 (recovery workstream 5)', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(460, headers: {'upload-offset': '4096', 'upload-complete': '?0'}),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.checksumMismatch);
+      expect(result.offset, 4096);
+    });
+
+    test('leaves the 460 offset null when a proxy strips Upload-Offset', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(460),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
+
+      expect(result.status, RufhStatus.checksumMismatch);
+      expect(result.offset, isNull);
+    });
+
     test('maps 460, 503 and 405', () async {
       expect(
         (await RufhClient(
@@ -538,6 +556,24 @@ void main() {
         ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: false)).status,
         RufhStatus.notFound,
       );
+    });
+
+    test('keeps the authoritative Upload-Offset of an append 460 (recovery workstream 5)', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(460, headers: {'upload-offset': '8192', 'upload-complete': '?0'}),
+      ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: true, resumeRecover: true);
+
+      expect(result.status, RufhStatus.checksumMismatch);
+      expect(result.offset, 8192);
+    });
+
+    test('leaves an append 460 offset null when a proxy strips Upload-Offset', () async {
+      final result = await RufhClient(
+        httpClient: clientReturning(460),
+      ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: true, resumeRecover: true);
+
+      expect(result.status, RufhStatus.checksumMismatch);
+      expect(result.offset, isNull);
     });
 
     test('sends the resume opt-in header on the completing PATCH when the capability is on', () async {

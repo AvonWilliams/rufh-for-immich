@@ -124,8 +124,11 @@ class RufhClient {
         case 400:
           return _map400(await response.stream.bytesToString());
         case 460:
+          // RUFH-FIX [step 114]: a kept checksum-mismatched upload answers with
+          // the authoritative size in Upload-Offset; a stripped header stays
+          // null so the worker never acts on a locally computed offset.
           await response.stream.drain();
-          return const RufhResult(RufhStatus.checksumMismatch, statusCode: 460);
+          return RufhResult(RufhStatus.checksumMismatch, statusCode: 460, offset: _parseInt(headers[hUploadOffset]));
         case 503:
           await response.stream.drain();
           return RufhResult(
@@ -261,8 +264,11 @@ class RufhClient {
         case 400:
           return _map400(await response.stream.bytesToString());
         case 460:
+          // RUFH-FIX [step 114]: a kept checksum-mismatched upload answers with
+          // the authoritative size in Upload-Offset; a stripped header stays
+          // null so the worker never acts on a locally computed offset.
           await response.stream.drain();
-          return const RufhResult(RufhStatus.checksumMismatch, statusCode: 460);
+          return RufhResult(RufhStatus.checksumMismatch, statusCode: 460, offset: _parseInt(headers[hUploadOffset]));
         case 404:
           await response.stream.drain();
           return const RufhResult(RufhStatus.notFound, statusCode: 404);
