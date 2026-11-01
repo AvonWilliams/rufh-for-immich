@@ -17124,7 +17124,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17141,7 +17141,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17284,7 +17284,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17483,7 +17483,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17564,7 +17564,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17581,7 +17581,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17821,7 +17821,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17838,7 +17838,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }
@@ -17909,7 +17909,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size)",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
                 "schema": {
                   "type": "string"
                 }

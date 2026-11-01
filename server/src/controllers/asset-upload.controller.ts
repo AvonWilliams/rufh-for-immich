@@ -67,7 +67,8 @@ const apiUploadIncomplete = {
 const apiLocation = { description: 'URL of the upload resource', schema: { type: 'string' } };
 const apiUploadOffsetResponse = { description: 'Current byte offset of the upload', schema: { type: 'string' } };
 const apiUploadLimitResponse = {
-  description: 'Server upload limits (min-size, max-age, max-append-size)',
+  description:
+    'Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery',
   schema: { type: 'string' },
 };
 const apiUploadLengthResponse = { description: 'Total length of the upload in bytes', schema: { type: 'string' } };
