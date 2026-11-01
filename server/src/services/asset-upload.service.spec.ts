@@ -812,6 +812,9 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      // RUFH-FIX [step 100]: keep-on-460 is scoped to the completing PATCH; a single-request complete POST has no
+      // resumable tail and keeps the legacy delete (issue #103)
+      expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
     });
 
     it('should answer completed-upload and remove the upload when completion hits the asset checksum constraint', async () => {
@@ -1043,6 +1046,56 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.job.queue).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 100]: a client that opted in keeps the file and the row on a checksum mismatch, so it can
+    // roll back a bounded tail instead of uploading the whole file again (issue #103)
+    describe('checksum mismatch recovery', () => {
+      const recoveringDto = { ...finalDto, resumeRecover: true };
+
+      beforeEach(() => {
+        mocks.assetUpload.get.mockResolvedValue(newUpload());
+        mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+        mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
+      });
+
+      it('should keep the file and the row and answer the authoritative offset', async () => {
+        const res = createRes();
+
+        await sut.resumeUpload(authStub.user1, newRequest(), res, id, recoveringDto as any);
+
+        expect(res.status).toHaveBeenCalledWith(460);
+        expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+        expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
+        expect(res.setHeader).toHaveBeenCalledWith('Upload-Limit', expect.stringContaining('resume-recover=?1'));
+        expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+        expect(res.send).toHaveBeenCalledWith('File on server does not match provided checksum');
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+      });
+
+      it('should delete when the completing PATCH did not opt in', async () => {
+        const res = createRes();
+
+        await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
+
+        expect(res.status).toHaveBeenCalledWith(460);
+        expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      });
+
+      it('should delete when the config disallows recovery', async () => {
+        const res = createRes();
+        mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { resumeRecover: false } } } as any);
+
+        await sut.resumeUpload(authStub.user1, newRequest(), res, id, recoveringDto as any);
+
+        expect(res.status).toHaveBeenCalledWith(460);
+        expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      });
     });
 
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {

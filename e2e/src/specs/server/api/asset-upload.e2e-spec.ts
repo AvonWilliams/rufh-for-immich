@@ -919,6 +919,107 @@ describe('/upload', () => {
     });
   });
 
+  // RUFH-FIX [step 100]: keep-on-460 is opt-in and applies only to the completing PATCH (issue #103)
+  describe('checksum mismatch recovery', () => {
+    const startIncomplete = async (owner: LoginResponseDto, total: Buffer, firstPart: Buffer) => {
+      const response = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(total).digest('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', total.length.toString())
+        .send(firstPart);
+
+      expect(response.status).toBe(201);
+      return response.headers['location'];
+    };
+
+    it('should keep the upload and answer the offset when the completing PATCH opted in', async () => {
+      const total = randomBytes(2048);
+      const corruptTail = Buffer.from(total.subarray(1024));
+      corruptTail[0] ^= 0xff;
+      const uploadResource = await startIncomplete(user, total, total.subarray(0, 1024));
+
+      const mismatch = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .set('X-Immich-Upload-Resume', '?1')
+        .send(corruptTail);
+
+      expect(mismatch.status).toBe(460);
+      expect(mismatch.headers['upload-offset']).toBe('2048');
+      expect(mismatch.headers['upload-complete']).toBe('?0');
+      expect(mismatch.headers['cache-control']).toBe('no-store');
+      expect(mismatch.text).toBe('File on server does not match provided checksum');
+
+      const headResponse = await request(baseUrl)
+        .head(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8');
+
+      expect(headResponse.status).toBe(204);
+      expect(headResponse.headers['upload-offset']).toBe('2048');
+      expect(headResponse.headers['upload-complete']).toBe('?0');
+    });
+
+    it('should delete the upload when the completing PATCH did not opt in', async () => {
+      const total = randomBytes(2048);
+      const corruptTail = Buffer.from(total.subarray(1024));
+      corruptTail[0] ^= 0xff;
+      const uploadResource = await startIncomplete(user, total, total.subarray(0, 1024));
+
+      const mismatch = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .send(corruptTail);
+
+      expect(mismatch.status).toBe(460);
+      expect(mismatch.headers['upload-offset']).toBeUndefined();
+
+      const headResponse = await request(baseUrl)
+        .head(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8');
+
+      expect(headResponse.status).toBe(404);
+    });
+
+    it('should delete the upload on a single-request complete POST', async () => {
+      const content = randomBytes(1024);
+      // the declared checksum is that of different bytes, so this request completes with a mismatch
+      const declaredChecksum = createHash('sha1').update(randomBytes(1024)).digest('base64');
+      const quotaBefore = (await getMyUser({ headers: asBearerAuth(quotaUser.accessToken) })).quotaUsageInBytes;
+
+      const { status, headers } = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${quotaUser.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${declaredChecksum}:`)
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'image/jpeg')
+        .set('Upload-Length', content.length.toString())
+        .send(content);
+
+      expect(status).toBe(460);
+      expect(headers['location']).toBeUndefined();
+
+      // the row and its quota reservation are gone: the legacy delete still releases the reservation
+      const quotaAfter = (await getMyUser({ headers: asBearerAuth(quotaUser.accessToken) })).quotaUsageInBytes;
+      expect(quotaAfter).toBe(quotaBefore);
+    });
+  });
+
   describe('cancelUpload', () => {
     let uploadResource: string;
 

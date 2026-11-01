@@ -343,7 +343,17 @@ export class AssetUploadService extends BaseService {
 
       const checksum = await this.cryptoRepository.hashFile(path);
       if (providedChecksum.compare(checksum) !== 0) {
-        return await this.sendChecksumMismatch(res, id, path, auth.user.id);
+        // RUFH-FIX [step 100]: keep the file and the row only when the completing PATCH opted in AND the config
+        // allows it (issue #103). Either false keeps the legacy delete. startUpload (single-request complete POST)
+        // never keeps, because this path is the only one with a resumable tail.
+        const keep = dto.resumeRecover === true && backup.upload.resumeRecover;
+        return await this.sendChecksumMismatch(
+          res,
+          id,
+          path,
+          auth.user.id,
+          keep ? { backup, lastActivityAt: completionData.updatedAt } : undefined,
+        );
       }
 
       if (
@@ -1015,9 +1025,31 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  private sendChecksumMismatch(res: Response, assetId: string, path: string, ownerId: string) {
+  private async sendChecksumMismatch(
+    res: Response,
+    assetId: string,
+    path: string,
+    ownerId: string,
+    keep?: { backup: SystemConfig['backup']; lastActivityAt?: Date },
+  ) {
     // RUFH-BUILD [S10]: count the 460 checksum-mismatch removal (issue #67).
     this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
+    if (keep) {
+      // RUFH-FIX [step 100]: the caller opted in, so the file and the row stay and the answer carries the
+      // authoritative offset (the size of the file on disk) for a bounded tail rollback (issue #103). There is no
+      // onCancel here; that is what would delete them.
+      const offset = await this.getCurrentOffset(path);
+      const now = await this.databaseRepository.now();
+      this.logger.warn(`Keeping upload asset ${assetId} after a checksum mismatch`);
+      res
+        .status(460)
+        .setHeader('Upload-Offset', offset.toString())
+        .setHeader('Upload-Complete', '?0')
+        .setHeader('Upload-Limit', this.getUploadLimits(keep.backup, keep.lastActivityAt, now))
+        .setHeader('Cache-Control', 'no-store')
+        .send('File on server does not match provided checksum');
+      return;
+    }
     this.logger.warn(`Removing upload asset ${assetId} due to checksum mismatch`);
     res.status(460).send('File on server does not match provided checksum');
     return this.onCancel(assetId, path, ownerId);
