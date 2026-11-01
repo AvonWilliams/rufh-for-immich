@@ -21,6 +21,7 @@ import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:immich_mobile/services/upload_capability.service.dart';
+import 'package:logging/logging.dart';
 
 const _endpoint = 'http://demo.immich.app/api';
 const _sha1 = 'qZk+NkcGgWq6PiVxeFDCbJzQ2J0=';
@@ -2047,6 +2048,92 @@ void main() {
       await dir.delete(recursive: true);
       await db.delete(db.rufhUploadEntity).go();
     }
+  });
+
+  test('logs one upload.done when a recovered append completes', () async {
+    final level = Logger.root.level;
+    addTearDown(() => Logger.root.level = level);
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) => messages.add(record.message));
+    addTearDown(subscription.cancel);
+
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        if (offset == 0) {
+          return http.Response('', 460, headers: {'upload-offset': '1000'});
+        }
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        final target = int.parse(request.headers['upload-offset']!);
+        return http.Response('', 204, headers: {'upload-offset': '$target'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: const [10],
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    final done = messages.where((message) => message.startsWith('upload.done')).toList();
+    expect(done, hasLength(1));
+    expect(done.single, 'upload.done deviceAssetId=local-1 uploadId=uuid-1 assetId=asset-1 bytes=1000');
+
+    await dir.delete(recursive: true);
+  });
+
+  test('logs one upload.done when recovery finds the upload already completed', () async {
+    final level = Logger.root.level;
+    addTearDown(() => Logger.root.level = level);
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) => messages.add(record.message));
+    addTearDown(subscription.cancel);
+
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response('', 460, headers: {'upload-offset': '1000'});
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        return http.Response(jsonEncode({'type': 'completed-upload'}), 400);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: const [10],
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'uuid-1');
+    final done = messages.where((message) => message.startsWith('upload.done')).toList();
+    expect(done, hasLength(1));
+    expect(done.single, 'upload.done deviceAssetId=local-1 uploadId=uuid-1 assetId=uuid-1 bytes=1000');
+
+    await dir.delete(recursive: true);
   });
 
   test('rolls back deeper when the first tier is still corrupt', () async {

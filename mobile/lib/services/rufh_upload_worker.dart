@@ -322,6 +322,11 @@ class RufhUploadWorker {
               );
               switch (recovered.outcome) {
                 case _RecoveryOutcome.success:
+                  // RUFH-FIX [step 121]: a recovered upload is a completed
+                  // upload, so it logs the same one `upload.done` line as the
+                  // normal path (issue #42). The recovery already deleted the
+                  // row, and `succeed` only logs and builds the result.
+                  return succeed(uploadId, recovered.result!.remoteAssetId);
                 case _RecoveryOutcome.failed:
                   return recovered.result!;
                 case _RecoveryOutcome.resume:
@@ -471,6 +476,9 @@ class RufhUploadWorker {
               );
               switch (recovered.outcome) {
                 case _RecoveryOutcome.success:
+                  // RUFH-FIX [step 121]: same completion marker as the normal
+                  // path for a recovered completing PATCH (issue #42).
+                  return succeed(uploadId, recovered.result!.remoteAssetId);
                 case _RecoveryOutcome.failed:
                   return recovered.result!;
                 case _RecoveryOutcome.resume:
