@@ -64,6 +64,13 @@ const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
 };
+// RUFH-FIX [step 105]: the distinct refusal for a truncate target outside the file (issue #104)
+const targetOutOfRangeProblem = (target: number, current: number) => ({
+  type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
+  title: 'truncate target is outside the upload',
+  target,
+  'current-offset': current,
+});
 // RUFH-FIX [#87]: the answer when a part is larger than the advertised `max-append-size`
 const maxAppendSizeProblem = {
   type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
@@ -1120,6 +1127,125 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(404);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+  });
+
+  // RUFH-FIX [step 105]: truncate is the recovery action after a kept 460 (issue #104)
+  describe('truncateUpload', () => {
+    const id = factory.uuid();
+
+    beforeEach(() => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+    });
+
+    it('should answer target-out-of-range for a negative target', async () => {
+      const res = createRes();
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: -1, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(targetOutOfRangeProblem(-1, 100));
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.storage.syncFileHandle).not.toHaveBeenCalled();
+    });
+
+    it('should answer target-out-of-range when the target is past the current offset', async () => {
+      const res = createRes();
+      mocks.storage.stat.mockResolvedValue({ size: 200 } as any);
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 201, expected: 200 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(targetOutOfRangeProblem(201, 200));
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+    });
+
+    it('should answer 409 with the authoritative offset when the expected offset is stale', async () => {
+      const res = createRes();
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 50 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+      expect(res.send).toHaveBeenCalledWith({
+        type: 'https://iana.org/assignments/http-problem-types#mismatching-upload-offset',
+        title: 'offset from request does not match offset of resource',
+        'expected-offset': 100,
+        'provided-offset': 50,
+      });
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+    });
+
+    it('should still sync and answer 204 when the target already equals the current offset', async () => {
+      const res = createRes();
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 100, expected: 100 } as any);
+
+      expect(mocks.storage.syncFileHandle).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Limit', expect.stringContaining('max-age='));
+      expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    });
+
+    it('should answer 500 and never 204 when the no-op sync fails', async () => {
+      const res = createRes();
+      mocks.storage.syncFileHandle.mockRejectedValue(new Error('input/output error'));
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 100, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.status).not.toHaveBeenCalledWith(204);
+    });
+
+    it('should answer 404 when there is no upload and no completed asset', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+    });
+
+    it('should answer completed-upload when there is no upload but an asset with the id', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+    });
+
+    it('should truncate, record the activity and answer 204', async () => {
+      const res = createRes();
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
+
+      expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 64);
+      expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '64');
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Limit', expect.stringContaining('max-age='));
+      expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    });
+
+    it('should answer 500 and not record the activity when the truncate sync fails', async () => {
+      const res = createRes();
+      mocks.storage.truncateAndSync.mockRejectedValue(new Error('input/output error'));
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.status).not.toHaveBeenCalledWith(204);
+      expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
     });
   });
 

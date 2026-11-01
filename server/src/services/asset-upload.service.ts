@@ -9,7 +9,7 @@ import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
-import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto } from 'src/dtos/asset-upload.dto.js';
+import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
 import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName, StorageFolder } from 'src/enum.js';
@@ -388,6 +388,70 @@ export class AssetUploadService extends BaseService {
       }
       await this.onCancel(assetId, upload.path, auth.user.id);
       res.status(204).send();
+    });
+  }
+
+  // RUFH-FIX [step 105]: shorten a kept partial upload to a byte boundary, so an opted-in client can discard a damaged
+  // tail and re-append it (issue #104). The caller states the offset it believes the upload is at; a stale value is
+  // answered with the authoritative offset instead of cutting bytes the caller did not see.
+  async truncateUpload(auth: AuthDto, res: Response, id: string, dto: TruncateUploadDto): Promise<void> {
+    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    requireUploadAccess(auth);
+    // RUFH-FIX [step 105]: every answer from this route is uncacheable (plan §3.3), set before any early return.
+    res.setHeader('Cache-Control', 'no-store');
+    this.logger.verboseFn(() => `Truncating upload ${id} to ${dto.target}`);
+    const { backup } = await this.getConfig({ withCache: true });
+    return this.databaseRepository.withUuidLock(id, async () => {
+      const upload = await this.assetUploadRepository.get(id, auth.user.id);
+      if (!upload) {
+        return this.sendNoUpload(auth, id, res);
+      }
+
+      const { path } = upload;
+      const { target, expected } = dto;
+      const current = await this.getCurrentOffset(path);
+      // RUFH-FIX [step 105]: a distinct problem type, so a recovering client can tell an out-of-range target from
+      // `completed-upload` (issue #104).
+      if (target < 0 || target > current) {
+        return this.sendTargetOutOfRange(res, target, current);
+      }
+
+      const now = await this.databaseRepository.now();
+      const sendTruncated = () => {
+        res
+          .status(204)
+          .setHeader('Upload-Offset', target.toString())
+          .setHeader('Upload-Limit', this.getUploadLimits(backup, upload.updatedAt, now))
+          .send();
+      };
+
+      // RUFH-FIX [step 105]: a retry whose target already equals the current offset still syncs, so a retry after a
+      // lost or failed fsync is durable before the 204. No `touch`: nothing changed.
+      if (target === current) {
+        try {
+          await this.storageRepository.syncFileHandle(path);
+        } catch (error: any) {
+          this.logger.error(`Failed to sync upload ${id}: ${error.message}`);
+          res.status(500).send();
+          return;
+        }
+        return sendTruncated();
+      }
+
+      if (expected !== current) {
+        return this.sendOffsetMismatch(res, current, expected);
+      }
+
+      try {
+        await this.storageRepository.truncateAndSync(path, target);
+      } catch (error: any) {
+        this.logger.error(`Failed to truncate upload ${id}: ${error.message}`);
+        res.status(500).send();
+        return;
+      }
+      // RUFH-FIX [step 21]: a truncate is activity, so the cleanup window moves with it (issue #104).
+      await this.assetUploadRepository.touch(id, auth.user.id);
+      return sendTruncated();
     });
   }
 
@@ -1014,6 +1078,17 @@ export class AssetUploadService extends BaseService {
       return this.sendAlreadyCompleted(res);
     }
     res.status(404).send('Asset not found');
+  }
+
+  // RUFH-FIX [step 105]: the requested truncate target is outside the file (negative or past its end). A distinct
+  // problem type tells a recovering client this is neither `completed-upload` nor an inconsistent length (issue #104).
+  private sendTargetOutOfRange(res: Response, target: number, current: number): void {
+    res.status(400).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
+      title: 'truncate target is outside the upload',
+      target,
+      'current-offset': current,
+    });
   }
 
   private sendOffsetMismatch(res: Response, expected: number, actual: number): void {
