@@ -997,12 +997,16 @@ describe('/upload', () => {
       expect(mismatch.status).toBe(460);
       expect(mismatch.headers['upload-offset']).toBeUndefined();
 
-      const headResponse = await request(baseUrl)
-        .head(uploadResource)
-        .set('Authorization', `Bearer ${user.accessToken}`)
-        .set('Upload-Draft-Interop-Version', '8');
-
-      expect(headResponse.status).toBe(404);
+      // Polled, because the 460 is sent before `onCancel` finishes, so the first HEAD can still see the row.
+      await expect
+        .poll(async () => {
+          const headResponse = await request(baseUrl)
+            .head(uploadResource)
+            .set('Authorization', `Bearer ${user.accessToken}`)
+            .set('Upload-Draft-Interop-Version', '8');
+          return headResponse.status;
+        })
+        .toBe(404);
     });
 
     it('should delete the upload on a single-request complete POST', async () => {

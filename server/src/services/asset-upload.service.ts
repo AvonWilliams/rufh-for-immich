@@ -1032,7 +1032,8 @@ export class AssetUploadService extends BaseService {
     ownerId: string,
     keep?: { backup: SystemConfig['backup']; lastActivityAt?: Date },
   ) {
-    // RUFH-BUILD [S10]: count the 460 checksum-mismatch removal (issue #67).
+    // RUFH-BUILD [S10]: count every 460 checksum mismatch, whether the upload is removed (legacy) or kept for
+    // recovery (issue #67, #103).
     this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
     if (keep) {
       // RUFH-FIX [step 100]: the caller opted in, so the file and the row stay and the answer carries the
