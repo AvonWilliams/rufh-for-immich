@@ -1,5 +1,5 @@
 import { AssetVisibility, getMyUser, LoginResponseDto } from '@immich/sdk';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
@@ -11,6 +11,35 @@ import { app, asBearerAuth, baseUrl, testAssetDir, utils } from 'src/utils.js';
 import { serializeDictionary } from 'structured-headers';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+// RUFH-FIX [step 108]: helpers for the recovery truncate route (issue #104)
+async function startIncompleteUpload(owner: LoginResponseDto, total: Buffer, firstPart: Buffer, assetData: string) {
+  const response = await request(app)
+    .post('/upload')
+    .set('Authorization', `Bearer ${owner.accessToken}`)
+    .set('Upload-Draft-Interop-Version', '8')
+    .set('X-Immich-Asset-Data', assetData)
+    .set('Repr-Digest', `sha=:${createHash('sha1').update(total).digest('base64')}:`)
+    .set('Upload-Complete', '?0')
+    .set('Upload-Length', total.length.toString())
+    .send(firstPart);
+
+  expect(response.status).toBe(201);
+  return response.headers['location'];
+}
+
+const truncateUpload = (token: string, uploadResource: string, target: number, expected: number) =>
+  request(baseUrl)
+    .post(`${uploadResource}/truncate`)
+    .set('Authorization', `Bearer ${token}`)
+    .set('Upload-Offset', target.toString())
+    .set('X-Immich-Upload-Expected-Offset', expected.toString());
+
+const headUpload = (token: string, uploadResource: string) =>
+  request(baseUrl)
+    .head(uploadResource)
+    .set('Authorization', `Bearer ${token}`)
+    .set('Upload-Draft-Interop-Version', '8');
 
 function makeAssetData(overrides?: Partial<Record<string, unknown>>) {
   return serializeDictionary({
@@ -1034,6 +1063,167 @@ describe('/upload', () => {
       await expect
         .poll(async () => (await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) })).quotaUsageInBytes)
         .toBe(quotaBefore);
+    });
+  });
+
+  // RUFH-FIX [step 108]: the recovery truncate route (issue #104)
+  describe('truncateUpload', () => {
+    it('should answer 409 with the authoritative offset on a stale expected offset, then accept the retry', async () => {
+      const firstPart = randomBytes(1024);
+      const total = Buffer.concat([firstPart, randomBytes(1024)]);
+      const uploadResource = await startIncompleteUpload(user, total, firstPart, assetData);
+
+      const stale = await truncateUpload(user.accessToken, uploadResource, 512, 1023);
+
+      expect(stale.status).toBe(409);
+      expect(stale.headers['upload-offset']).toBe('1024');
+      expect(stale.headers['cache-control']).toBe('no-store');
+      expect(stale.body).toEqual(
+        expect.objectContaining({
+          type: 'https://iana.org/assignments/http-problem-types#mismatching-upload-offset',
+          'expected-offset': 1024,
+          'provided-offset': 1023,
+        }),
+      );
+
+      const retry = await truncateUpload(user.accessToken, uploadResource, 512, 1024);
+
+      expect(retry.status).toBe(204);
+      expect(retry.text).toBe('');
+      expect(retry.headers['upload-offset']).toBe('512');
+      expect(retry.headers['upload-limit']).toMatch(
+        /^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1$/,
+      );
+      expect(retry.headers['cache-control']).toBe('no-store');
+
+      const after = await headUpload(user.accessToken, uploadResource);
+      expect(after.status).toBe(204);
+      expect(after.headers['upload-offset']).toBe('512');
+    });
+
+    it('should answer 204 when the target already equals the current offset', async () => {
+      const firstPart = randomBytes(1024);
+      const uploadResource = await startIncompleteUpload(user, firstPart, firstPart, assetData);
+
+      const response = await truncateUpload(user.accessToken, uploadResource, 1024, 1024);
+
+      expect(response.status).toBe(204);
+      expect(response.headers['upload-offset']).toBe('1024');
+
+      const after = await headUpload(user.accessToken, uploadResource);
+      expect(after.status).toBe(204);
+      expect(after.headers['upload-offset']).toBe('1024');
+    });
+
+    it('should truncate to zero', async () => {
+      const firstPart = randomBytes(1024);
+      const uploadResource = await startIncompleteUpload(user, firstPart, firstPart, assetData);
+
+      const response = await truncateUpload(user.accessToken, uploadResource, 0, 1024);
+
+      expect(response.status).toBe(204);
+      expect(response.headers['upload-offset']).toBe('0');
+
+      const after = await headUpload(user.accessToken, uploadResource);
+      expect(after.status).toBe(204);
+      expect(after.headers['upload-offset']).toBe('0');
+    });
+
+    it('should let the client re-append a clean tail after a kept mismatch', async () => {
+      const total = randomBytes(2048);
+      const corruptTail = Buffer.from(total.subarray(1024));
+      corruptTail[0] ^= 0xff;
+      const uploadResource = await startIncompleteUpload(user, total, total.subarray(0, 1024), assetData);
+
+      const mismatch = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .set('X-Immich-Upload-Resume', '?1')
+        .send(corruptTail);
+
+      expect(mismatch.status).toBe(460);
+      expect(mismatch.headers['upload-offset']).toBe('2048');
+
+      const truncated = await truncateUpload(user.accessToken, uploadResource, 1024, 2048);
+      expect(truncated.status).toBe(204);
+      expect(truncated.headers['upload-offset']).toBe('1024');
+
+      const retry = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .set('X-Immich-Upload-Resume', '?1')
+        .send(total.subarray(1024));
+
+      expect(retry.status).toBe(200);
+      expect(retry.body).toEqual({ id: expect.any(String) });
+
+      const downloaded = await utils.downloadAsset(user.accessToken, retry.body.id);
+      expect(total.compare(await downloaded.bytes())).toBe(0);
+    });
+
+    it('should answer 404 for an upload that does not exist', async () => {
+      const response = await request(baseUrl)
+        .post(`/api/upload/${randomUUID()}/truncate`)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Offset', '0')
+        .set('X-Immich-Upload-Expected-Offset', '0');
+
+      expect(response.status).toBe(404);
+      expect(response.headers['cache-control']).toBe('no-store');
+    });
+
+    it('should answer 400 when the target is past the current offset', async () => {
+      const firstPart = randomBytes(1024);
+      const uploadResource = await startIncompleteUpload(user, firstPart, firstPart, assetData);
+
+      const response = await truncateUpload(user.accessToken, uploadResource, 1025, 1024);
+
+      expect(response.status).toBe(400);
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
+          target: 1025,
+          'current-offset': 1024,
+        }),
+      );
+    });
+
+    it('should answer 400 completed-upload when the id belongs to an asset', async () => {
+      const content = randomBytes(1024);
+      const upload = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'image/jpeg')
+        .set('Upload-Length', content.length.toString())
+        .send(content);
+
+      expect(upload.status).toBe(200);
+
+      const response = await request(baseUrl)
+        .post(`/api/upload/${upload.body.id}/truncate`)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Offset', '0')
+        .set('X-Immich-Upload-Expected-Offset', '0');
+
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          type: 'https://iana.org/assignments/http-problem-types#completed-upload',
+        }),
+      );
     });
   });
 
