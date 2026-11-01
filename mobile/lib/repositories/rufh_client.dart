@@ -210,6 +210,9 @@ class RufhClient {
     required int start,
     required int end, // inclusive
     required bool isLast,
+    // RUFH-FIX [step 113]: opt in to keeping a checksum-mismatched upload.
+    // Defaults to false so every existing caller behaves exactly as before.
+    bool resumeRecover = false,
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
@@ -224,6 +227,9 @@ class RufhClient {
       ..[hInteropVersion] = '$rufhInteropVersion'
       ..[hUploadOffset] = '$offset'
       ..[hUploadComplete] = isLast ? '?1' : '?0';
+    if (resumeRecover) {
+      request.headers[hUploadResume] = vUploadResumeOptIn;
+    }
 
     // Stream the range into the sink, then close it. openRead's end is
     // exclusive, so pass end + 1 to cover the inclusive range. The close is

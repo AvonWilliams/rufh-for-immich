@@ -76,6 +76,8 @@ void main() {
       expect(captured.headers['upload-complete'], '?0');
       expect(captured.headers['repr-digest'], 'sha=:qZk+NkcGgWq6PiVxeFDCbJzQ2J0=:');
       expect(captured.headers['x-immich-asset-data'], contains('device-asset-id="abc123"'));
+      // Create never keeps an upload, so it must never advertise the opt-in.
+      expect(captured.headers.containsKey('x-immich-upload-resume'), isFalse);
     });
 
     test('maps 409 to incomplete with offset', () async {
@@ -536,6 +538,49 @@ void main() {
         ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: false)).status,
         RufhStatus.notFound,
       );
+    });
+
+    test('sends the resume opt-in header on the completing PATCH when the capability is on', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '100'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 99, isLast: true, resumeRecover: true);
+
+      expect(captured.headers['upload-complete'], '?1');
+      expect(captured.headers['x-immich-upload-resume'], '?1');
+    });
+
+    test('sends the resume opt-in header on every append, not only the completing one', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '10'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false, resumeRecover: true);
+
+      expect(captured.headers['upload-complete'], '?0');
+      expect(captured.headers['x-immich-upload-resume'], '?1');
+    });
+
+    test('omits the resume opt-in header when the capability is off', () async {
+      late http.Request captured;
+      final client = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204, headers: {'upload-offset': '10'});
+      });
+      final sut = RufhClient(httpClient: client);
+
+      await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: false);
+      expect(captured.headers.containsKey('x-immich-upload-resume'), isFalse);
+
+      await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 9, isLast: true, resumeRecover: false);
+      expect(captured.headers.containsKey('x-immich-upload-resume'), isFalse);
     });
 
     test('maps a transport error to failure, so the worker resyncs (app #35)', () async {
