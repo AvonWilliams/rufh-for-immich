@@ -16,7 +16,10 @@ class UploadCapabilityService {
   final http.Client? _client;
   final Logger _logger = Logger('UploadCapabilityService');
 
-  static const Duration _probeTimeout = Duration(seconds: 7);
+  // RUFH-FIX [step 123]: the probe sits in the awaited startup path, so it is
+  // bounded to 2 s; an inconclusive probe keeps the previous decision and the
+  // next startup retries.
+  static const Duration _probeTimeout = Duration(seconds: 2);
 
   http.Client get _httpClient => _client ?? NetworkRepository.client;
 
