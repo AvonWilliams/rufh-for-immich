@@ -1982,8 +1982,25 @@ describe(AssetUploadService.name, () => {
         isFavorite: false,
         livePhotoVideoId: undefined,
         iCloudId: '',
+        sharedLinkId: null,
+        startedByLink: false,
       });
       expect(mocks.asset.create).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 114]: a start through a shared link records the link (issue #112, fix (a))
+    it('should record the shared link that starts an upload', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+
+      await sut.onStart(authStub.adminSharedLink, mockDto);
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ownerId: authStub.adminSharedLink.user.id,
+          sharedLinkId: authStub.adminSharedLink.sharedLink.id,
+          startedByLink: true,
+        }),
+      );
     });
 
     it('should throw BadRequestException for unsupported file types', async () => {

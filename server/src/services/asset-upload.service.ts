@@ -663,6 +663,9 @@ export class AssetUploadService extends BaseService {
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
           visibility: assetData.visibility,
+          // RUFH-FIX [step 114]: the shared link that starts the upload, if any (issue #112, fix (a))
+          sharedLinkId: auth.sharedLink?.id ?? null,
+          startedByLink: !!auth.sharedLink,
         });
         // RUFH-BUILD [quota-reserve-at-start]: create reserves the declared size atomically against the quota (issue
         // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.
