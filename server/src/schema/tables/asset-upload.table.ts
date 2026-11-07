@@ -2,13 +2,13 @@ import {
   Column,
   CreateDateColumn,
   ForeignKeyColumn,
-  type Generated,
-  type Int8,
   PrimaryGeneratedColumn,
   Table,
-  type Timestamp,
   Unique,
   UpdateDateColumn,
+  type Generated,
+  type Int8,
+  type Timestamp,
 } from '@immich/sql-tools';
 import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
 import { AssetVisibility } from 'src/enum.js';
