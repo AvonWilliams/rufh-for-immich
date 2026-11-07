@@ -13,6 +13,7 @@ import {
 import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
 import { AssetVisibility } from 'src/enum.js';
 import { asset_visibility_enum } from 'src/schema/enums.js';
+import { SharedLinkTable } from 'src/schema/tables/shared-link.table.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 
@@ -73,6 +74,15 @@ export class AssetUploadTable {
   // default as `asset.visibility`, so a client that sends none gets the timeline, as before.
   @Column({ enum: asset_visibility_enum, default: AssetVisibility.Timeline })
   visibility!: Generated<AssetVisibility>;
+
+  // RUFH-FIX [step 113]: the shared link that started the upload (issue #112, fix (a)). `SET NULL`, not `CASCADE`: a
+  // cascade would drop the row without releasing its reservation or deleting its file, and `RESTRICT` would block the
+  // deletion of a link. `startedByLink` keeps the fact after the link is gone, so the cleanup can find and cancel it.
+  @ForeignKeyColumn(() => SharedLinkTable, { onDelete: 'SET NULL', onUpdate: 'CASCADE', nullable: true, index: true })
+  sharedLinkId!: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  startedByLink!: Generated<boolean>;
 
   @CreateDateColumn()
   createdAt!: Generated<Timestamp>;

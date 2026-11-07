@@ -172,6 +172,45 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
+  // RUFH-FIX [step 113]: an upload records the shared link that started it, and survives the link's deletion with the
+  // link cleared and the flag kept, so the cleanup can still find and cancel it (issue #112, fix (a)).
+  describe('shared link', () => {
+    it('should keep the upload and clear its link when the shared link is deleted', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const sharedLink = await ctx.database
+        .insertInto('shared_link')
+        .values({ userId: user.id, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      const upload = { ...newUpload(user.id), sharedLinkId: sharedLink.id, startedByLink: true };
+      await sut.create(upload);
+
+      await ctx.database.deleteFrom('shared_link').where('id', '=', sharedLink.id).execute();
+
+      const row = await ctx.database
+        .selectFrom('asset_upload')
+        .select(['sharedLinkId', 'startedByLink'])
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({ sharedLinkId: null, startedByLink: true });
+    });
+
+    it('should not mark an upload started without a shared link', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      await sut.create(upload);
+
+      const row = await ctx.database
+        .selectFrom('asset_upload')
+        .select(['sharedLinkId', 'startedByLink'])
+        .where('id', '=', upload.id)
+        .executeTakeFirstOrThrow();
+      expect(row).toEqual({ sharedLinkId: null, startedByLink: false });
+    });
+  });
+
   describe('complete', () => {
     it('should turn the upload into an asset and keep the reserved quota', async () => {
       const { ctx, sut } = setup();
