@@ -96,6 +96,13 @@ describe(AssetUploadService.name, () => {
     mocks.assetUpload.touch.mockResolvedValue();
     // RUFH-BUILD [S10]: onCancel reads the row to release its declared bytes (issue #67), so `get` is a default here.
     mocks.assetUpload.get.mockResolvedValue(newUpload());
+    // RUFH-FIX [step 117]: the jobs read the link an upload was started through; the default is an owner upload
+    mocks.assetUpload.getLink.mockResolvedValue({
+      sharedLinkId: null,
+      startedByLink: false,
+      albumId: null,
+      linkUsable: false,
+    });
     // RUFH-FIX [#24]: start and abort times come from the database clock (DatabaseRepository.now), one call per
     // handler. The mock returns an increasing time so an abort that arrives after a request is newer than it.
     let clock = Date.now();
@@ -2862,6 +2869,97 @@ describe(AssetUploadService.name, () => {
   // RUFH-BUILD [S7]: finaliseUpload finishes a whole file left over by a crash during the final re-hash. Unlike
   // removeStaleUpload it has no staleness filter and never deletes a file that is not whole (the startup round-down
   // already handled the torn tail); a not-whole file is skipped, left for the client to finish.
+  // RUFH-FIX [step 117]: the jobs complete a guest's upload only through a link that can still take it (#107, #112)
+  describe('guest uploads completed by a job', () => {
+    const assetId = factory.uuid();
+    const ownerId = authStub.user1.user.id;
+    const linkId = factory.uuid();
+    const albumId = factory.uuid();
+    const run = {
+      cleanup: () => sut.removeStaleUpload({ id: assetId, ownerId }),
+      finalise: () => sut.finaliseUpload({ id: assetId, ownerId }),
+    };
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.getForCleanupJob.mockResolvedValue(newUpload());
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+    });
+
+    it.each(['cleanup', 'finalise'] as const)(
+      'should cancel a whole guest upload in %s when its link is gone',
+      async (job) => {
+        mocks.assetUpload.getLink.mockResolvedValue({
+          sharedLinkId: null,
+          startedByLink: true,
+          albumId: null,
+          linkUsable: false,
+        });
+
+        await expect(run[job]()).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.assetUpload.getLink).toHaveBeenCalledWith(assetId, ownerId);
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, ownerId);
+      },
+    );
+
+    it.each(['cleanup', 'finalise'] as const)(
+      'should cancel a whole guest upload in %s when its link can no longer take uploads',
+      async (job) => {
+        mocks.assetUpload.getLink.mockResolvedValue({
+          sharedLinkId: linkId,
+          startedByLink: true,
+          albumId,
+          linkUsable: false,
+        });
+
+        await expect(run[job]()).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, ownerId);
+      },
+    );
+
+    it.each(['cleanup', 'finalise'] as const)(
+      'should complete a whole guest upload in %s through its usable link',
+      async (job) => {
+        mocks.assetUpload.getLink.mockResolvedValue({
+          sharedLinkId: linkId,
+          startedByLink: true,
+          albumId,
+          linkUsable: true,
+        });
+
+        await expect(run[job]()).resolves.toBe(JobStatus.Success);
+
+        expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, ownerId, {
+          id: linkId,
+          albumId,
+        });
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['cleanup', 'finalise'] as const)('should complete an owner upload in %s without a link', async (job) => {
+      mocks.assetUpload.getLink.mockResolvedValue({
+        sharedLinkId: null,
+        startedByLink: false,
+        albumId: null,
+        linkUsable: false,
+      });
+
+      await expect(run[job]()).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, ownerId, undefined);
+      expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+    });
+  });
+
   describe('finaliseUpload', () => {
     const assetId = factory.uuid();
 

@@ -214,6 +214,43 @@ const legacyDto = () => ({ fileModifiedAt: new Date(), fileCreatedAt: new Date()
 const bulkCheck = ({ legacy }: Context, auth: AuthDto, checksum: Buffer) =>
   legacy.bulkUploadCheck(auth, { assets: [{ id: 'local-1', checksum: checksum.toString('hex') }] });
 
+// RUFH-FIX [step 117]: a stale, whole upload that a shared link started, and the link itself (issues #107, #112)
+const newGuestUpload = async (test: Context, ownerId: string, sharedLinkId: string) => {
+  const id = randomUUID();
+  const checksum = randomBytes(20);
+  await test.ctx.get(AssetUploadRepository).create({
+    id,
+    ownerId,
+    checksum,
+    size: SIZE,
+    path: `/data/upload/${ownerId}/ab/cd/${id}.jpg`,
+    originalFileName: 'photo.jpg',
+    fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+    fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+    createdAt: new Date('2020-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2020-01-01T00:00:00.000Z'),
+    sharedLinkId,
+    startedByLink: true,
+  });
+  test.storage.stat.mockResolvedValue({ size: SIZE } as any);
+  test.crypto.hashFile.mockResolvedValue(checksum);
+  return id;
+};
+const newLink = async (test: Context, userId: string, albumId: string | null = null) => {
+  const link = await test.ctx.database
+    .insertInto('shared_link')
+    .values({
+      userId,
+      key: randomBytes(16),
+      type: albumId ? SharedLinkType.Album : SharedLinkType.Individual,
+      allowUpload: true,
+      albumId,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return link.id;
+};
+
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
   StorageCore.setMediaLocation('/data');
@@ -751,6 +788,107 @@ describe(AssetUploadService.name, () => {
       { id: whole, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
     ]);
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+
+  // RUFH-FIX [step 117]: a job completes a guest's upload only through a link that can still take it (#107, #112)
+  describe('a whole upload that a shared-link guest left unfinished', () => {
+    const jobs = {
+      cleanup: (test: Context, id: string, ownerId: string) => test.sut.removeStaleUpload({ id, ownerId }),
+      finalise: (test: Context, id: string, ownerId: string) => test.sut.finaliseUpload({ id, ownerId }),
+    };
+    const breakLink = {
+      deleted: (test: Context, linkId: string) =>
+        test.ctx.database.deleteFrom('shared_link').where('id', '=', linkId).execute(),
+      expired: (test: Context, linkId: string) =>
+        test.ctx.database
+          .updateTable('shared_link')
+          .set({ expiresAt: new Date('2020-01-01T00:00:00.000Z') })
+          .where('id', '=', linkId)
+          .execute(),
+      'upload-disabled': (test: Context, linkId: string) =>
+        test.ctx.database.updateTable('shared_link').set({ allowUpload: false }).where('id', '=', linkId).execute(),
+    };
+
+    // cleanup with a deleted link is not here: the delete clears `sharedLinkId` (ON DELETE SET NULL), that update
+    // fires the `updatedAt` trigger, and the row is then too fresh for the stale filter. The sweep that takes such a
+    // row whatever its age is the next step.
+    it.each([
+      ['cleanup', 'expired'],
+      ['cleanup', 'upload-disabled'],
+      ['finalise', 'deleted'],
+      ['finalise', 'expired'],
+      ['finalise', 'upload-disabled'],
+    ] as const)('should be cancelled by %s when its link is %s', async (job, state) => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const linkId = await newLink(test, user.id);
+      const id = await newGuestUpload(test, user.id, linkId);
+      await breakLink[state](test, linkId);
+
+      await expect(jobs[job](test, id, user.id)).resolves.toBe(JobStatus.Success);
+
+      await expect(getUploads(test, user.id)).resolves.toEqual([]);
+      await expect(getAssets(test, user.id)).resolves.toEqual([]);
+      await expect(getQuota(test, user.id)).resolves.toBe(0);
+      expect(test.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${id}.jpg`));
+    });
+
+    it.each(['cleanup', 'finalise'] as const)(
+      'should be cancelled by %s when the album of its link is deleted',
+      async (job) => {
+        const test = setup();
+        const { user } = await test.ctx.newUser();
+        const { album } = await test.ctx.newAlbum({ ownerId: user.id });
+        const linkId = await newLink(test, user.id, album.id);
+        const id = await newGuestUpload(test, user.id, linkId);
+        await test.ctx.database
+          .updateTable('album')
+          .set({ deletedAt: new Date() })
+          .where('id', '=', album.id)
+          .execute();
+
+        await expect(jobs[job](test, id, user.id)).resolves.toBe(JobStatus.Success);
+
+        await expect(getUploads(test, user.id)).resolves.toEqual([]);
+        await expect(getAssets(test, user.id)).resolves.toEqual([]);
+        await expect(getQuota(test, user.id)).resolves.toBe(0);
+      },
+    );
+
+    it.each(['cleanup', 'finalise'] as const)('should be completed by %s onto its usable link', async (job) => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const linkId = await newLink(test, user.id);
+      const id = await newGuestUpload(test, user.id, linkId);
+
+      await expect(jobs[job](test, id, user.id)).resolves.toBe(JobStatus.Success);
+
+      await expect(getAssets(test, user.id)).resolves.toEqual([
+        { id, status: AssetStatus.Active, visibility: AssetVisibility.Timeline },
+      ]);
+      await expect(
+        test.ctx.database
+          .selectFrom('shared_link_asset')
+          .select('assetId')
+          .where('sharedLinkId', '=', linkId)
+          .execute(),
+      ).resolves.toEqual([{ assetId: id }]);
+      await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+    });
+
+    it.each(['cleanup', 'finalise'] as const)('should be completed by %s into the album of its link', async (job) => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const { album } = await test.ctx.newAlbum({ ownerId: user.id });
+      const linkId = await newLink(test, user.id, album.id);
+      const id = await newGuestUpload(test, user.id, linkId);
+
+      await expect(jobs[job](test, id, user.id)).resolves.toBe(JobStatus.Success);
+
+      await expect(
+        test.ctx.database.selectFrom('album_asset').select('assetId').where('albumId', '=', album.id).execute(),
+      ).resolves.toEqual([{ assetId: id }]);
+    });
   });
 });
 

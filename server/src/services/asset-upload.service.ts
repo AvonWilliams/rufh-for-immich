@@ -33,7 +33,8 @@ type CompletionData = {
   path: string;
   fileModifiedAt: Date;
   ownerId: string;
-  sharedLink?: AuthSharedLink;
+  // RUFH-FIX [step 117]: only the id and the album are used; a job has those from the stored link, not a request
+  sharedLink?: Pick<AuthSharedLink, 'id' | 'albumId'>;
   // RUFH-BUILD [S10]: the declared length, so the partial-bytes gauge can be released on completion (issue #67).
   size: number;
 };
@@ -571,7 +572,7 @@ export class AssetUploadService extends BaseService {
         // cannot be repaired by retrying the same job, so the upload is cancelled and its reservation released. Other
         // errors still fail the job, as above.
         try {
-          await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+          await this.completeFromJob({ id, path, fileModifiedAt, ownerId, size });
         } catch (error) {
           if (!(error instanceof BadRequestException)) {
             throw error;
@@ -583,6 +584,25 @@ export class AssetUploadService extends BaseService {
       await this.onCancel(id, path, ownerId);
       return JobStatus.Success;
     });
+  }
+
+  // RUFH-FIX [step 117]: a job has no request and no link in hand, so it reads the link the upload was started through.
+  // A guest upload completes only when that link is still usable, and then with the link, so the asset lands in the
+  // link's album or on the link as it would have on the request path; otherwise it is cancelled and its reservation
+  // released, so a revoked, expired or upload-disabled link can no longer put a file into the owner's library (issues
+  // #107, #112). An owner upload (no link, not started by one) completes as before.
+  private async completeFromJob(data: Omit<CompletionData, 'sharedLink'>): Promise<void> {
+    const link = await this.assetUploadRepository.getLink(data.id, data.ownerId);
+    if (!link?.startedByLink) {
+      await this.onComplete(data);
+      return;
+    }
+    if (!link.linkUsable || !link.sharedLinkId) {
+      this.logger.warn(`Cancelling upload ${data.id}: its shared link is gone, expired or no longer allows uploads`);
+      await this.onCancel(data.id, data.path, data.ownerId);
+      return;
+    }
+    await this.onComplete({ ...data, sharedLink: { id: link.sharedLinkId, albumId: link.albumId } });
   }
 
   // RUFH-BUILD [S7]: finishes a whole file left over by a crash during the final re-hash (issue #66). The startup
@@ -614,7 +634,7 @@ export class AssetUploadService extends BaseService {
       }
       // RUFH-FIX [#88]: same rule as removeStaleUpload
       try {
-        await this.onComplete({ id, path, fileModifiedAt, ownerId, size });
+        await this.completeFromJob({ id, path, fileModifiedAt, ownerId, size });
       } catch (error) {
         if (!(error instanceof BadRequestException)) {
           throw error;
@@ -1042,7 +1062,7 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX step 59: same as AssetMediaService.addToSharedLink (kept private there; copied so that no upstream file
   // changes). A link with an album gets the asset in the album and an AlbumUpdate event, a link without one gets it
   // directly.
-  private async addToSharedLink(sharedLink: AuthSharedLink, assetId: string) {
+  private async addToSharedLink(sharedLink: Pick<AuthSharedLink, 'id' | 'albumId'>, assetId: string) {
     if (!sharedLink.albumId) {
       await this.sharedLinkRepository.addAssets(sharedLink.id, [assetId]);
       return;

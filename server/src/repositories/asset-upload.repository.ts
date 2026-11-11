@@ -83,6 +83,32 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
+  // RUFH-FIX [step 117]: the shared link an upload was started through, and whether that link can still take an
+  // upload: it exists, has not expired (database clock), still allows uploads and, for an album link, its album is not
+  // deleted (issues #107, #112). The cleanup and finalise jobs complete a guest's upload only through a usable link and
+  // cancel it otherwise; `startedByLink` keeps the guest origin after the link row is gone (its FK sets the id null).
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getLink(id: string, ownerId: string) {
+    return this.db
+      .selectFrom('asset_upload')
+      .leftJoin('shared_link', 'shared_link.id', 'asset_upload.sharedLinkId')
+      .leftJoin('album', 'album.id', 'shared_link.albumId')
+      .select([
+        'asset_upload.sharedLinkId',
+        'asset_upload.startedByLink',
+        'shared_link.albumId',
+        sql<boolean>`(
+          "shared_link"."id" is not null
+          and ("shared_link"."expiresAt" is null or "shared_link"."expiresAt" > now())
+          and "shared_link"."allowUpload"
+          and ("shared_link"."albumId" is null or ("album"."id" is not null and "album"."deletedAt" is null))
+        )`.as('linkUsable'),
+      ])
+      .where('asset_upload.id', '=', id)
+      .where('asset_upload.ownerId', '=', ownerId)
+      .executeTakeFirst();
+  }
+
   @GenerateSql({
     params: [DummyValue.UUID, AssetType.Image, DummyValue.UUID, { albumId: DummyValue.UUID, id: DummyValue.UUID }],
   })
