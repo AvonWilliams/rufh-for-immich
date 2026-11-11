@@ -15,6 +15,22 @@ where
   "id" = $1
   and "ownerId" = $2
 
+-- AssetUploadRepository.get (scoped to a shared link)
+select
+  "path",
+  "size",
+  "checksum",
+  "fileModifiedAt",
+  "createdAt",
+  "updatedAt",
+  "livePhotoVideoId"
+from
+  "asset_upload"
+where
+  "id" = $1
+  and "ownerId" = $2
+  and "sharedLinkId" = $3
+
 -- AssetUploadRepository.getForCleanupJob
 select
   "path",
@@ -26,7 +42,33 @@ from
 where
   "id" = $1
   and "ownerId" = $2
-  and "updatedAt" < now() - make_interval(hours => $3)
+  and (
+    "updatedAt" < now() - make_interval(hours => $3)
+    or (
+      "asset_upload"."startedByLink"
+      and not exists (
+        select
+          1
+        from
+          "shared_link"
+          left join "album" on "album"."id" = "shared_link"."albumId"
+        where
+          "shared_link"."id" = "asset_upload"."sharedLinkId"
+          and (
+            "shared_link"."expiresAt" is null
+            or "shared_link"."expiresAt" > now()
+          )
+          and "shared_link"."allowUpload"
+          and (
+            "shared_link"."albumId" is null
+            or (
+              "album"."id" is not null
+              and "album"."deletedAt" is null
+            )
+          )
+      )
+    )
+  )
 
 -- AssetUploadRepository.getByChecksum
 select
@@ -38,6 +80,51 @@ from
 where
   "ownerId" = $1
   and "checksum" = $2
+
+-- AssetUploadRepository.getByChecksum (scoped to a shared link)
+select
+  "id",
+  "path",
+  "updatedAt"
+from
+  "asset_upload"
+where
+  "ownerId" = $1
+  and "checksum" = $2
+  and "sharedLinkId" = $3
+
+-- AssetUploadRepository.getLink
+select
+  "asset_upload"."sharedLinkId",
+  "asset_upload"."startedByLink",
+  "shared_link"."albumId",
+  exists (
+    select
+      1
+    from
+      "shared_link"
+      left join "album" on "album"."id" = "shared_link"."albumId"
+    where
+      "shared_link"."id" = "asset_upload"."sharedLinkId"
+      and (
+        "shared_link"."expiresAt" is null
+        or "shared_link"."expiresAt" > now()
+      )
+      and "shared_link"."allowUpload"
+      and (
+        "shared_link"."albumId" is null
+        or (
+          "album"."id" is not null
+          and "album"."deletedAt" is null
+        )
+      )
+  ) as "linkUsable"
+from
+  "asset_upload"
+  left join "shared_link" on "shared_link"."id" = "asset_upload"."sharedLinkId"
+where
+  "asset_upload"."id" = $1
+  and "asset_upload"."ownerId" = $2
 
 -- AssetUploadRepository.complete
 begin
@@ -74,7 +161,33 @@ select
 from
   "asset_upload"
 where
-  "updatedAt" < now() - make_interval(hours => $1)
+  (
+    "updatedAt" < now() - make_interval(hours => $1)
+    or (
+      "asset_upload"."startedByLink"
+      and not exists (
+        select
+          1
+        from
+          "shared_link"
+          left join "album" on "album"."id" = "shared_link"."albumId"
+        where
+          "shared_link"."id" = "asset_upload"."sharedLinkId"
+          and (
+            "shared_link"."expiresAt" is null
+            or "shared_link"."expiresAt" > now()
+          )
+          and "shared_link"."allowUpload"
+          and (
+            "shared_link"."albumId" is null
+            or (
+              "album"."id" is not null
+              and "album"."deletedAt" is null
+            )
+          )
+      )
+    )
+  )
 
 -- AssetUploadRepository.streamAll
 select
