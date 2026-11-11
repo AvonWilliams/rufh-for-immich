@@ -12,6 +12,7 @@ import {
   ApiResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
 import {
@@ -136,13 +137,19 @@ export class AssetUploadController {
       'Upload-Complete': apiUploadCompleteResponse,
     },
   })
+  // RUFH-FIX [step 120]: the two refusals of steps 116 and 119 (issue #112)
   @ApiConflictResponse({
-    description: 'An unfinished upload already exists for this file.',
+    description:
+      'An unfinished upload already exists for this file. Through a shared link that did not start that upload, the answer has no Location and no Upload-Offset.',
     headers: { Location: apiLocation, 'Upload-Offset': apiUploadOffsetResponse },
   })
   @ApiBadRequestResponse({
     description:
       'Inconsistent length values, or the upload is already completed. A quota refusal carries the quota-exceeded problem body.',
+  })
+  @ApiTooManyRequestsResponse({
+    description:
+      'The user or the shared link already holds the maximum number of unfinished uploads or reserved bytes; the problem body has the type too-many-unfinished-uploads. Nothing was written.',
   })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
   @ApiResponse({ status: 413, description: 'The request body is larger than the advertised max-append-size.' })

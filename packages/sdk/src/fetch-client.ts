@@ -7849,6 +7849,8 @@ export function startUpload({ contentLength, key, reprDigest, slug, uploadComple
     } | {
         status: 413;
     } | {
+        status: 429;
+    } | {
         status: 460;
     } | {
         status: 503;
