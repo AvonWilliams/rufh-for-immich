@@ -25,7 +25,7 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
-import { UploadMismatches } from 'src/utils/upload-mismatch.js';
+import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
@@ -380,16 +380,13 @@ export class AssetUploadService extends BaseService {
         // never keeps, because this path is the only one with a resumable tail.
         // RUFH-FIX [step 124]: a kept mismatch is remembered at the size of the file, so a repeated completion of the
         // unchanged file is answered without hashing it again (issue #108)
-        if (keepMismatch) {
-          this.mismatches.record(id, newLength);
-        }
-        return await this.sendChecksumMismatch(
-          res,
-          id,
-          path,
-          auth.user.id,
-          keepMismatch ? { backup, lastActivityAt: completionData.updatedAt } : undefined,
-        );
+        // RUFH-FIX [step 125]: and counted. Past UPLOAD_MAX_KEPT_MISMATCHES the upload is removed as without recovery,
+        // which bounds the cycle "truncate, append, complete" that changes the file each time (issue #108).
+        const keep =
+          keepMismatch && this.mismatches.record(id, newLength) <= UPLOAD_MAX_KEPT_MISMATCHES
+            ? { backup, lastActivityAt: completionData.updatedAt }
+            : undefined;
+        return await this.sendChecksumMismatch(res, id, path, auth.user.id, keep);
       }
 
       if (

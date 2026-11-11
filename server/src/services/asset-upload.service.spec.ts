@@ -7,6 +7,7 @@ import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { holdUploadRequest } from 'src/utils/upload-abort.js';
+import { UPLOAD_MAX_KEPT_MISMATCHES } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
@@ -1311,6 +1312,27 @@ describe(AssetUploadService.name, () => {
         await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
 
         expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
+      });
+
+      // RUFH-FIX [step 125]: the cycle "truncate, append, complete" is bounded: past the limit the upload is removed as
+      // without recovery (issue #108)
+      it('should remove the upload at the mismatch after the last one it may keep', async () => {
+        const answers: number[] = [];
+        for (let round = 0; round <= UPLOAD_MAX_KEPT_MISMATCHES; round++) {
+          const res = createRes();
+          await sut.resumeUpload(authStub.user1, newRequest(), res, id, recoveringDto as any);
+          answers.push(res.setHeader.mock.calls.some(([name]: [string]) => name === 'Upload-Offset') ? 1 : 0);
+          if (round === UPLOAD_MAX_KEPT_MISMATCHES) {
+            continue;
+          }
+          expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+          await sut.truncateUpload(authStub.user1, createRes(), id, { target: 99, expected: 100 } as any);
+        }
+
+        expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(UPLOAD_MAX_KEPT_MISMATCHES + 1);
+        expect(answers).toEqual([...Array.from({ length: UPLOAD_MAX_KEPT_MISMATCHES }, () => 1), 0]);
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       });
 
       it('should hash every time when the completing PATCH did not opt in', async () => {
