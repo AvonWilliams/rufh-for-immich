@@ -6,6 +6,23 @@ import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 
 import { DB } from 'src/schema/index.js';
 import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
 
+// RUFH-FIX [steps 117, 118]: whether the shared link an upload was started through can still take an upload: the link
+// exists, has not expired (database clock), still allows uploads and, for an album link, its album is not deleted. A
+// row whose link was deleted has `sharedLinkId` null (ON DELETE SET NULL), so nothing matches and the answer is false.
+const linkUsable = sql<boolean>`exists (
+  select 1
+  from "shared_link"
+  left join "album" on "album"."id" = "shared_link"."albumId"
+  where "shared_link"."id" = "asset_upload"."sharedLinkId"
+    and ("shared_link"."expiresAt" is null or "shared_link"."expiresAt" > now())
+    and "shared_link"."allowUpload"
+    and ("shared_link"."albumId" is null or ("album"."id" is not null and "album"."deletedAt" is null))
+)`;
+// RUFH-FIX [step 118]: an upload a guest started whose link can no longer take it. The cleanup takes such a row
+// whatever its age: its reservation is released at the next nightly run, not `maxAgeHours` after the link went away
+// (deleting a link updates the row, which stamps `updatedAt` and would otherwise make it fresh again) (issue #112).
+const revokedGuestUpload = sql<SqlBool>`("asset_upload"."startedByLink" and not ${linkUsable})`;
+
 // RUFH-FIX [step 15]: reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
 // has arrived. `complete` is the only place that turns an upload into an asset: it does so in one transaction, so
 // the asset, its size and its links appear together or not at all.
@@ -59,13 +76,18 @@ export class AssetUploadRepository {
   // cannot read or act on another user's upload (defense in depth; the service already checks ownership).
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.NUMBER] })
   getForCleanupJob(id: string, ownerId: string, maxAgeHours: number) {
-    return this.db
-      .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt'])
-      .where('id', '=', id)
-      .where('ownerId', '=', ownerId)
-      .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
-      .executeTakeFirst();
+    return (
+      this.db
+        .selectFrom('asset_upload')
+        .select(['path', 'size', 'checksum', 'fileModifiedAt'])
+        .where('id', '=', id)
+        .where('ownerId', '=', ownerId)
+        // RUFH-FIX [step 118]: stale, or started by a guest whose link can no longer take it (issue #112)
+        .where((eb) =>
+          eb.or([eb('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`), revokedGuestUpload]),
+        )
+        .executeTakeFirst()
+    );
   }
 
   // RUFH-FIX [step 115]: the same shared-link scope as `get` (issues #14, #112)
@@ -92,17 +114,11 @@ export class AssetUploadRepository {
     return this.db
       .selectFrom('asset_upload')
       .leftJoin('shared_link', 'shared_link.id', 'asset_upload.sharedLinkId')
-      .leftJoin('album', 'album.id', 'shared_link.albumId')
       .select([
         'asset_upload.sharedLinkId',
         'asset_upload.startedByLink',
         'shared_link.albumId',
-        sql<boolean>`(
-          "shared_link"."id" is not null
-          and ("shared_link"."expiresAt" is null or "shared_link"."expiresAt" > now())
-          and "shared_link"."allowUpload"
-          and ("shared_link"."albumId" is null or ("album"."id" is not null and "album"."deletedAt" is null))
-        )`.as('linkUsable'),
+        linkUsable.as('linkUsable'),
       ])
       .where('asset_upload.id', '=', id)
       .where('asset_upload.ownerId', '=', ownerId)
@@ -242,11 +258,16 @@ export class AssetUploadRepository {
   // getForCleanupJob), so a clock difference between hosts cannot mark a live upload as stale.
   @GenerateSql({ params: [DummyValue.NUMBER], stream: true })
   streamStale(maxAgeHours: number) {
-    return this.db
-      .selectFrom('asset_upload')
-      .select(['id', 'ownerId'])
-      .where('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`)
-      .stream();
+    return (
+      this.db
+        .selectFrom('asset_upload')
+        .select(['id', 'ownerId'])
+        // RUFH-FIX [step 118]: also the uploads of a revoked, expired or upload-disabled link, whatever their age
+        .where((eb) =>
+          eb.or([eb('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`), revokedGuestUpload]),
+        )
+        .stream()
+    );
   }
 
   // RUFH-BUILD [S7]: iterate every unfinished upload at startup. The round-down (issue #66) uses it to recover a

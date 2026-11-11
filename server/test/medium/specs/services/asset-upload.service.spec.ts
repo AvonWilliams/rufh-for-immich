@@ -809,10 +809,10 @@ describe(AssetUploadService.name, () => {
         test.ctx.database.updateTable('shared_link').set({ allowUpload: false }).where('id', '=', linkId).execute(),
     };
 
-    // cleanup with a deleted link is not here: the delete clears `sharedLinkId` (ON DELETE SET NULL), that update
-    // fires the `updatedAt` trigger, and the row is then too fresh for the stale filter. The sweep that takes such a
-    // row whatever its age is the next step.
+    // RUFH-FIX [step 118]: cleanup with a deleted link: the delete clears `sharedLinkId` (ON DELETE SET NULL), that
+    // update fires the `updatedAt` trigger and the row is fresh again; the cleanup takes it all the same
     it.each([
+      ['cleanup', 'deleted'],
       ['cleanup', 'expired'],
       ['cleanup', 'upload-disabled'],
       ['finalise', 'deleted'],
@@ -854,6 +854,38 @@ describe(AssetUploadService.name, () => {
         await expect(getQuota(test, user.id)).resolves.toBe(0);
       },
     );
+
+    // RUFH-FIX [step 118]: the nightly sweep finds a fresh upload of a revoked link and releases it (issue #112)
+    it('should be queued and cancelled by the nightly cleanup once its link is revoked, though it is fresh', async () => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const owner = factory.auth({ user: { id: user.id } });
+      const revokedLink = await newLink(test, user.id);
+      const validLink = await newLink(test, user.id);
+      const guestOf = (id: string) => factory.auth({ user: { id: user.id }, sharedLink: { id, allowUpload: true } });
+      const revoked = await startUpload(test, guestOf(revokedLink), randomBytes(20));
+      const valid = await startUpload(test, guestOf(validLink), randomBytes(20));
+      const own = await startUpload(test, owner, randomBytes(20));
+      await expect(getQuota(test, user.id)).resolves.toBe(3 * SIZE);
+
+      await test.ctx.database.deleteFrom('shared_link').where('id', '=', revokedLink).execute();
+      await test.sut.removeStaleUploads();
+      const queued = test.ctx
+        .getMock(JobRepository)
+        .queueAll.mock.calls.flatMap(([jobs]) => jobs)
+        .filter(({ data }) => (data as { ownerId: string }).ownerId === user.id);
+      expect(queued).toEqual([{ name: JobName.PartialAssetCleanup, data: { id: revoked, ownerId: user.id } }]);
+
+      test.storage.stat.mockResolvedValue({ size: 100 } as any);
+      await expect(test.sut.removeStaleUpload({ id: revoked, ownerId: user.id })).resolves.toBe(JobStatus.Success);
+      await expect(test.sut.removeStaleUpload({ id: valid, ownerId: user.id })).resolves.toBe(JobStatus.Skipped);
+      await expect(test.sut.removeStaleUpload({ id: own, ownerId: user.id })).resolves.toBe(JobStatus.Skipped);
+
+      const left = await getUploads(test, user.id);
+      expect(left.map(({ id }) => id).toSorted()).toEqual([valid, own].toSorted());
+      await expect(getQuota(test, user.id)).resolves.toBe(2 * SIZE);
+      expect(test.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${revoked}.jpg`));
+    });
 
     it.each(['cleanup', 'finalise'] as const)('should be completed by %s onto its usable link', async (job) => {
       const test = setup();

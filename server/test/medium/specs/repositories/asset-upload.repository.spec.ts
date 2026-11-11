@@ -194,6 +194,9 @@ describe(AssetUploadRepository.name, () => {
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
       expect(row).toEqual({ sharedLinkId: null, startedByLink: true });
+
+      // RUFH-FIX [step 118]: an upload of a deleted link is now listed by `streamStale`, whose tests count every row
+      await sut.remove(upload.id, user.id);
     });
 
     // RUFH-FIX [step 115]: a guest reaches only the uploads its own link started; the owner reaches all of them
@@ -529,6 +532,59 @@ describe(AssetUploadRepository.name, () => {
       // every stale upload, not just this user's) also sees it and its exact-length assertion fails.
       await sut.remove(stale.id, user.id);
       await sut.remove(fresh.id, user.id);
+    });
+  });
+
+  // RUFH-FIX [step 118]: the cleanup takes a guest's upload whose link can no longer take it, whatever its age
+  describe('uploads of a link that can no longer take them', () => {
+    it('should list and return a fresh guest upload once its link is deleted, expired or upload-disabled', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const newLink = () =>
+        ctx.database
+          .insertInto('shared_link')
+          .values({ userId: user.id, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+      const [deleted, expired, disabled, valid] = [await newLink(), await newLink(), await newLink(), await newLink()];
+      const newGuestUpload = async (sharedLinkId: string) => {
+        const upload = { ...newUpload(user.id), sharedLinkId, startedByLink: true };
+        await sut.create(upload);
+        return upload.id;
+      };
+      const ofDeleted = await newGuestUpload(deleted.id);
+      const ofExpired = await newGuestUpload(expired.id);
+      const ofDisabled = await newGuestUpload(disabled.id);
+      const ofValid = await newGuestUpload(valid.id);
+      const byOwner = newUpload(user.id);
+      await sut.create(byOwner);
+
+      await ctx.database.deleteFrom('shared_link').where('id', '=', deleted.id).execute();
+      await ctx.database
+        .updateTable('shared_link')
+        .set({ expiresAt: hoursAgo(1) })
+        .where('id', '=', expired.id)
+        .execute();
+      await ctx.database.updateTable('shared_link').set({ allowUpload: false }).where('id', '=', disabled.id).execute();
+
+      const listed: string[] = [];
+      for await (const { id, ownerId } of sut.streamStale(72)) {
+        if (ownerId === user.id) {
+          listed.push(id);
+        }
+      }
+      expect(listed.toSorted()).toEqual([ofDeleted, ofExpired, ofDisabled].toSorted());
+
+      for (const id of [ofDeleted, ofExpired, ofDisabled]) {
+        await expect(sut.getForCleanupJob(id, user.id, 72)).resolves.toBeDefined();
+      }
+      await expect(sut.getForCleanupJob(ofValid, user.id, 72)).resolves.toBeUndefined();
+      await expect(sut.getForCleanupJob(byOwner.id, user.id, 72)).resolves.toBeUndefined();
+
+      // nothing of this test may outlive it: the `streamStale` tests below count every listed upload (see #56)
+      for (const id of [ofDeleted, ofExpired, ofDisabled, ofValid, byOwner.id]) {
+        await sut.remove(id, user.id);
+      }
     });
   });
 
