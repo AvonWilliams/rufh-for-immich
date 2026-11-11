@@ -576,8 +576,10 @@ describe('/upload', () => {
         .send(imageContent);
 
       // RUFH-FIX [#88]: the completion refuses the link, like the multipart upload, instead of dropping it silently
+      // RUFH-FIX [step 129]: since step 128 the start refuses it, with the legacy access check and its wording
+      // (issue #106)
       expect(imageResponse.status).toBe(400);
-      expect(imageResponse.body).toEqual(errorDto.badRequest('Not found or no asset.update permission'));
+      expect(imageResponse.body).toEqual(errorDto.badRequest('Not found or no asset.update access'));
 
       const videoAsset = await utils.getAssetInfo(admin.accessToken, videoAssetId);
       expect(videoAsset).toEqual(expect.objectContaining({ visibility: AssetVisibility.Timeline }));
