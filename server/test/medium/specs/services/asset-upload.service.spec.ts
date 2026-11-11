@@ -61,6 +61,8 @@ const setup = (database = defaultDatabase) => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database,
     real: [
+      // RUFH-FIX [step 128]: the live-photo access check reads the real access queries (issue #106)
+      AccessRepository,
       AssetUploadRepository,
       AssetRepository,
       ConfigRepository,
@@ -250,6 +252,36 @@ const newLink = async (test: Context, userId: string, albumId: string | null = n
     .returning('id')
     .executeTakeFirstOrThrow();
   return link.id;
+};
+
+// RUFH-FIX [step 128]: helpers for the live-photo access tests (issue #106)
+const startWithVideo = (test: Context, auth: AuthDto, livePhotoVideoId: string) =>
+  test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), createRes(), {
+    assetData: {
+      filename: 'photo.jpg',
+      deviceAssetId: 'device-asset-1',
+      deviceId: 'device-1',
+      fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+      fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+      livePhotoVideoId,
+    },
+    checksum: randomBytes(20),
+    uploadLength: SIZE,
+    uploadComplete: false,
+    contentLength: 100,
+    version: 8,
+  } as any);
+const getVisibility = async (test: Context, id: string) => {
+  const asset = await test.ctx.database
+    .selectFrom('asset')
+    .select('visibility')
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  return asset.visibility;
+};
+const newAlbumLink = async (test: Context, userId: string, assetIds: string[]) => {
+  const { album } = await test.ctx.newAlbum({ ownerId: userId }, assetIds);
+  return newLink(test, userId, album.id);
 };
 
 beforeAll(async () => {
@@ -678,6 +710,99 @@ describe(AssetUploadService.name, () => {
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
     expect(test.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+  });
+
+  // RUFH-FIX [step 128]: the legacy live-photo access rules, at the start of a resumable upload (issue #106)
+  describe('live photo access', () => {
+    it('should refuse a guest linking an owner video outside its link', async () => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const { asset: video } = await test.ctx.newAsset({ ownerId: user.id, type: AssetType.Video });
+      const linkId = await newAlbumLink(test, user.id, []);
+      const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: linkId, allowUpload: true } });
+
+      await expect(startWithVideo(test, guest, video.id)).rejects.toThrow('Not found or no asset.update permission');
+
+      await expect(getUploads(test, user.id)).resolves.toEqual([]);
+      await expect(getVisibility(test, video.id)).resolves.toBe(AssetVisibility.Timeline);
+    });
+
+    it('should refuse a guest linking a Locked owner video, even one its link reaches', async () => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const { asset: still } = await test.ctx.newAsset({ ownerId: user.id });
+      const { asset: video } = await test.ctx.newAsset({
+        ownerId: user.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Locked,
+      });
+      await test.ctx.database
+        .updateTable('asset')
+        .set({ livePhotoVideoId: video.id })
+        .where('id', '=', still.id)
+        .execute();
+      // the link reaches the Locked video as the motion part of a still in its album
+      const linkId = await newAlbumLink(test, user.id, [still.id]);
+      const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: linkId, allowUpload: true } });
+
+      await expect(startWithVideo(test, guest, video.id)).rejects.toThrow('Not found or no asset.update permission');
+
+      await expect(getUploads(test, user.id)).resolves.toEqual([]);
+      await expect(getVisibility(test, video.id)).resolves.toBe(AssetVisibility.Locked);
+    });
+
+    it('should let a guest link an owner video that is in its link, and hide it at completion', async () => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const { asset: video } = await test.ctx.newAsset({ ownerId: user.id, type: AssetType.Video });
+      const linkId = await newAlbumLink(test, user.id, [video.id]);
+      const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: linkId, allowUpload: true } });
+      const checksum = randomBytes(20);
+      const res = createRes();
+      await test.sut.startUpload(guest, newRequest(Buffer.alloc(100)), res, {
+        assetData: {
+          filename: 'photo.jpg',
+          deviceAssetId: 'device-asset-1',
+          deviceId: 'device-1',
+          fileCreatedAt: new Date('2025-01-02T03:04:05.000Z'),
+          fileModifiedAt: new Date('2025-01-03T03:04:05.000Z'),
+          livePhotoVideoId: video.id,
+        },
+        checksum,
+        uploadLength: SIZE,
+        uploadComplete: false,
+        contentLength: 100,
+        version: 8,
+      } as any);
+      expect(res.status).toHaveBeenCalledWith(201);
+      const id = (res.set.mock.calls.find(([name]: [string]) => name === 'Location')[1] as string).replace(
+        '/api/upload/',
+        '',
+      );
+
+      const done = await finishUpload(test, guest, id, checksum);
+
+      expect(done.status).toHaveBeenCalledWith(200);
+      await expect(getVisibility(test, video.id)).resolves.toBe(AssetVisibility.Hidden);
+    });
+
+    it('should let only an elevated session link its own Locked video', async () => {
+      const test = setup();
+      const { user } = await test.ctx.newUser();
+      const { asset: video } = await test.ctx.newAsset({
+        ownerId: user.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Locked,
+      });
+      const plain = factory.auth({ user: { id: user.id }, session: { hasElevatedPermission: false } });
+      const elevated = factory.auth({ user: { id: user.id }, session: { hasElevatedPermission: true } });
+
+      await expect(startWithVideo(test, plain, video.id)).rejects.toThrow('Not found or no asset.update access');
+      await expect(getUploads(test, user.id)).resolves.toEqual([]);
+
+      await startWithVideo(test, elevated, video.id);
+      await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+    });
   });
 
   // RUFH-FIX [step 124]: a repeated empty completion of an unchanged kept file is not hashed again (issue #108)

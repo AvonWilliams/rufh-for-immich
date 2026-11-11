@@ -2391,12 +2391,65 @@ describe(AssetUploadService.name, () => {
       };
 
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
+      // RUFH-FIX [step 128]: linking a motion video needs asset.update on it, as in the legacy upload (issue #106)
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([livePhotoVideoId]));
 
       await sut.onStart(authStub.user1, dtoWithICloud);
 
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(
         expect.objectContaining({ iCloudId: 'icloud-123', livePhotoVideoId }),
       );
+    });
+
+    // RUFH-FIX [step 128]: the legacy live-photo access branch runs at the start, while the caller's auth is present
+    // (issue #106)
+    describe('live photo access at the start', () => {
+      const videoId = factory.uuid();
+      const withVideo = { ...mockDto, assetData: { ...mockDto.assetData, livePhotoVideoId: videoId } };
+      const guest = authStub.adminSharedLink;
+
+      it('should refuse a session without asset.update access to the video', async () => {
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+
+        await expect(sut.onStart(authStub.user1, withVideo)).rejects.toThrow(BadRequestException);
+
+        expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(
+          authStub.user1.user.id,
+          new Set([videoId]),
+          undefined,
+        );
+        expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      });
+
+      it('should refuse a guest whose link does not reach the video', async () => {
+        mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([videoId]));
+
+        await expect(sut.onStart(guest, withVideo)).rejects.toThrow('Not found or no asset.update permission');
+
+        expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      });
+
+      it("should refuse a guest when the video is not the owner's, or is Locked", async () => {
+        mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([videoId]));
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
+
+        await expect(sut.onStart(guest, withVideo)).rejects.toThrow(BadRequestException);
+
+        // never elevated for a guest: a Locked video is out of reach
+        expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(guest.user.id, new Set([videoId]), false);
+        expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      });
+
+      it('should let a guest link a video its link reaches', async () => {
+        mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([videoId]));
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([videoId]));
+
+        await sut.onStart(guest, withVideo);
+
+        expect(mocks.access.asset.checkSharedLinkAccess).toHaveBeenCalledWith(guest.sharedLink.id, new Set([videoId]));
+        expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ livePhotoVideoId: videoId }));
+      });
     });
 
     it('should set isFavorite when true', async () => {
@@ -2456,6 +2509,73 @@ describe(AssetUploadService.name, () => {
           sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
         ).rejects.toThrow('Live photo video not found');
         expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
+
+      // RUFH-FIX [step 128]: a guest upload is checked against its link again at completion, which also covers the
+      // jobs and an upload started before the start check existed (issue #106)
+      it('should reject a guest completion whose link no longer reaches the motion video', async () => {
+        mocks.asset.getById.mockResolvedValue({
+          id: videoId,
+          ownerId: authStub.user1.user.id,
+          type: AssetType.Video,
+        } as any);
+        mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([videoId]));
+        const sharedLink = { id: factory.uuid(), albumId: null };
+
+        await expect(
+          sut.onComplete({
+            id: assetId,
+            path,
+            fileModifiedAt,
+            ownerId: authStub.user1.user.id,
+            size: 1024,
+            sharedLink,
+          }),
+        ).rejects.toThrow('Not found or no asset.update permission');
+
+        expect(mocks.access.asset.checkSharedLinkAccess).toHaveBeenCalledWith(sharedLink.id, new Set([videoId]));
+        expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(
+          authStub.user1.user.id,
+          new Set([videoId]),
+          false,
+        );
+        expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
+      });
+
+      it('should complete a guest live photo whose link reaches the motion video', async () => {
+        mocks.asset.getById.mockResolvedValue({
+          id: videoId,
+          ownerId: authStub.user1.user.id,
+          type: AssetType.Video,
+        } as any);
+        mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([videoId]));
+        mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([videoId]));
+        const sharedLink = { id: factory.uuid(), albumId: null };
+
+        await sut.onComplete({
+          id: assetId,
+          path,
+          fileModifiedAt,
+          ownerId: authStub.user1.user.id,
+          size: 1024,
+          sharedLink,
+        });
+
+        expect(mocks.assetUpload.complete).toHaveBeenCalled();
+      });
+
+      it('should not consult the link access for an owner completion', async () => {
+        mocks.asset.getById.mockResolvedValue({
+          id: videoId,
+          ownerId: authStub.user1.user.id,
+          type: AssetType.Video,
+        } as any);
+
+        await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
+
+        expect(mocks.access.asset.checkSharedLinkAccess).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.complete).toHaveBeenCalled();
       });
 
       it('should reject a motion video that belongs to another user', async () => {

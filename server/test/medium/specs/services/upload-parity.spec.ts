@@ -62,6 +62,8 @@ const setup = () => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database: defaultDatabase,
     real: [
+      // RUFH-FIX [step 128]: both paths now check live-photo access with the same real queries (issue #106)
+      AccessRepository,
       AssetUploadRepository,
       AssetRepository,
       ConfigRepository,

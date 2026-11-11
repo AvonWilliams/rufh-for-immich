@@ -691,6 +691,16 @@ export class AssetUploadService extends BaseService {
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
+    // RUFH-FIX [step 128]: the legacy live-photo access branch (asset-media.service `uploadAsset`), run here because
+    // the start is the only moment the caller's auth is present: the completion may run in a job, long after the
+    // request (issue #106). Before, only the existence, the owner and the type of the video were checked, at
+    // completion, so a guest could link an owner video outside its link, or a Locked one, and then play it through the
+    // link as the motion part of its still. Checked before anything is written. An elevated session is not checked
+    // again at completion, so a session that expires during a long upload does not fail it.
+    if (assetData.livePhotoVideoId) {
+      await this.requireLivePhotoAccess(auth, assetData.livePhotoVideoId);
+    }
+
     // RUFH-FIX [step 17]: the two tables are not linked by a constraint, so ask first whether the file is already an
     // asset. `path` is not used in that case. An asset that appears later is caught when the upload completes.
     const existingAssetId = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
@@ -798,6 +808,12 @@ export class AssetUploadService extends BaseService {
       }
       if (motion.type !== AssetType.Video) {
         throw new BadRequestException('Live photo video must be a video');
+      }
+      // RUFH-FIX [step 128]: a guest upload is checked against its link again: the link must still reach the video
+      // and the video must not be Locked. This covers the jobs, which complete with the stored link, and an upload
+      // started before the start check existed (issue #106).
+      if (sharedLink) {
+        await this.requireLinkLivePhotoAccess(sharedLink.id, ownerId, upload.livePhotoVideoId);
       }
     }
     const type = mimeTypes.assetType(path);
@@ -1150,6 +1166,28 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [#42]: a second resumable start for the same file points the client at the existing unfinished upload:
   // its address (Location) and how far it got (Upload-Offset). 409 Conflict, because the state of the resource (an
   // upload already exists) conflicts with starting a new one.
+  // RUFH-FIX [step 128]: who may link a video as the motion part of a live photo, as in the legacy upload: through a
+  // shared link, a video the link reaches and the link owner owns, never a Locked one; otherwise `asset.update` on the
+  // video, which allows a Locked video only to an elevated session (issue #106)
+  private async requireLivePhotoAccess(auth: AuthDto, livePhotoVideoId: string): Promise<void> {
+    if (!auth.sharedLink) {
+      await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [livePhotoVideoId] });
+      return;
+    }
+    await this.requireLinkLivePhotoAccess(auth.sharedLink.id, auth.user.id, livePhotoVideoId);
+  }
+
+  private async requireLinkLivePhotoAccess(sharedLinkId: string, ownerId: string, livePhotoVideoId: string) {
+    const ids = new Set([livePhotoVideoId]);
+    const [throughLink, owned] = await Promise.all([
+      this.accessRepository.asset.checkSharedLinkAccess(sharedLinkId, ids),
+      this.accessRepository.asset.checkOwnerAccess(ownerId, ids, false),
+    ]);
+    if (!throughLink.intersection(owned).has(livePhotoVideoId)) {
+      throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
+    }
+  }
+
   // RUFH-FIX [step 116]: the same conflict as sendIncompleteUpload, for a shared-link guest whose link did not start
   // the colliding upload: 409 with the same problem type, but no `Location` and no `Upload-Offset` (issues #14, #112).
   // Before, the scoped lookup of step 115 found nothing three times and the start failed with 500. Alternatives not
