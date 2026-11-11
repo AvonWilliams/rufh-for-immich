@@ -1,4 +1,4 @@
-import { AssetVisibility, getMyUser, LoginResponseDto } from '@immich/sdk';
+import { AssetVisibility, getMyUser, LoginResponseDto, SharedLinkType } from '@immich/sdk';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
@@ -40,6 +40,33 @@ const headUpload = (token: string, uploadResource: string) =>
     .head(uploadResource)
     .set('Authorization', `Bearer ${token}`)
     .set('Upload-Draft-Interop-Version', '8');
+
+// RUFH-FIX [step 121]: the same requests through a shared link, which carries the link key instead
+// of a user access token (issues #112, #14).
+const startThroughLink = (key: string, total: Buffer, firstPart: Buffer, assetData: string) =>
+  request(app)
+    .post(`/upload?key=${key}`)
+    .set('Upload-Draft-Interop-Version', '8')
+    .set('X-Immich-Asset-Data', assetData)
+    .set('Repr-Digest', `sha=:${createHash('sha1').update(total).digest('base64')}:`)
+    .set('Upload-Complete', '?0')
+    .set('Upload-Length', total.length.toString())
+    .send(firstPart);
+
+const headThroughLink = (key: string, uploadResource: string) =>
+  request(baseUrl).head(`${uploadResource}?key=${key}`).set('Upload-Draft-Interop-Version', '8');
+
+// An album link, because an individual link with no assets is rejected at creation.
+const createUploadLink = async (accessToken: string, email: string) => {
+  const owner = await utils.userSetup(accessToken, { ...createUserDto.user1, email });
+  const album = await utils.createAlbum(owner.accessToken, { albumName: 'step 121' });
+  const link = await utils.createSharedLink(owner.accessToken, {
+    type: SharedLinkType.Album,
+    albumId: album.id,
+    allowUpload: true,
+  });
+  return { owner, link };
+};
 
 function makeAssetData(overrides?: Partial<Record<string, unknown>>) {
   return serializeDictionary({
@@ -1502,6 +1529,143 @@ describe('/upload', () => {
       expect(status).toBe(204);
       expect(headers['accept-patch']).toBe('application/partial-upload');
       expect(headers['upload-limit']).toEqual(uploadLimits);
+    });
+  });
+
+  // RUFH-FIX [step 121]: a guest reaches only the uploads its link started, a guest collision with
+  // an owner upload carries no address, and one link cannot hold more than ten unfinished uploads
+  // (issues #112, #14). Each test makes its own user, so the per-user and per-link caps cannot
+  // leak between tests.
+  describe('shared link scope and caps', () => {
+    it('should not let a guest reach an owner upload', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-scope-owner@immich.cloud');
+      const total = randomBytes(2048);
+      const uploadResource = await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
+
+      const guestHead = await headThroughLink(link.key, uploadResource);
+      expect(guestHead.status).toBe(404);
+
+      const guestPatch = await request(baseUrl)
+        .patch(`${uploadResource}?key=${link.key}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .send(total.subarray(1024));
+      expect(guestPatch.status).toBe(404);
+
+      const guestDelete = await request(baseUrl).delete(`${uploadResource}?key=${link.key}`);
+      expect(guestDelete.status).toBe(404);
+
+      const guestTruncate = await request(baseUrl)
+        .post(`${uploadResource}/truncate?key=${link.key}`)
+        .set('Upload-Offset', '512')
+        .set('X-Immich-Upload-Expected-Offset', '1024');
+      expect(guestTruncate.status).toBe(404);
+
+      const ownerHead = await headUpload(owner.accessToken, uploadResource);
+      expect(ownerHead.status).toBe(204);
+      expect(ownerHead.headers['upload-offset']).toBe('1024');
+    });
+
+    it('should let a guest reach its own upload', async () => {
+      const { link } = await createUploadLink(admin.accessToken, 'step121-scope-guest@immich.cloud');
+      const total = randomBytes(2048);
+      const start = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
+      expect(start.status).toBe(201);
+      const uploadResource = start.headers['location'];
+
+      const head = await headThroughLink(link.key, uploadResource);
+      expect(head.status).toBe(204);
+      expect(head.headers['upload-offset']).toBe('1024');
+
+      const cancel = await request(baseUrl).delete(`${uploadResource}?key=${link.key}`);
+      expect(cancel.status).toBe(204);
+    });
+
+    it('should hide the owner upload from a guest that starts the same checksum', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-collision-owner@immich.cloud');
+      const total = randomBytes(2048);
+      await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
+
+      const guest = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
+
+      expect(guest.status).toBe(409);
+      expect(guest.headers['content-type']).toBe('application/problem+json; charset=utf-8');
+      expect(guest.body).toEqual({
+        type: 'https://iana.org/assignments/http-problem-types#incomplete-upload',
+        title: 'an unfinished upload already exists for this file',
+      });
+      expect(guest.headers['location']).toBeUndefined();
+      expect(guest.headers['upload-offset']).toBeUndefined();
+    });
+
+    it('should point an owner at the guest upload with the same checksum', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-collision-guest@immich.cloud');
+      const total = randomBytes(2048);
+      const guestStart = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
+      expect(guestStart.status).toBe(201);
+      const guestLocation = guestStart.headers['location'];
+
+      const ownerStart = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(total).digest('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', total.length.toString())
+        .send(total.subarray(0, 1024));
+
+      expect(ownerStart.status).toBe(409);
+      expect(ownerStart.headers['location']).toBe(guestLocation);
+      expect(ownerStart.headers['upload-offset']).toBe('1024');
+    });
+
+    it('should refuse an eleventh unfinished upload through one link', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-caps@immich.cloud');
+
+      for (let index = 0; index < 10; index++) {
+        const total = randomBytes(32);
+        const start = await startThroughLink(link.key, total, total.subarray(0, 16), assetData);
+        expect(start.status).toBe(201);
+      }
+
+      const eleventhTotal = randomBytes(32);
+      const eleventh = await startThroughLink(link.key, eleventhTotal, eleventhTotal.subarray(0, 16), assetData);
+
+      expect(eleventh.status).toBe(429);
+      expect(eleventh.headers['content-type']).toBe('application/problem+json; charset=utf-8');
+      expect(eleventh.headers['retry-after']).toBeUndefined();
+      expect(eleventh.body).toEqual({
+        type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
+        title: 'too many unfinished uploads',
+      });
+
+      // The owner's own uploads have their own cap, so a full link does not block them.
+      const ownerTotal = randomBytes(32);
+      const ownerStart = await startIncompleteUpload(owner, ownerTotal, ownerTotal.subarray(0, 16), assetData);
+      expect(ownerStart).toMatch(/^\/api\/upload\/[a-zA-Z0-9-]+$/);
+    });
+
+    it('should not answer a guest HEAD for an owner asset outside the link', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-completed-asset@immich.cloud');
+      const content = randomBytes(1024);
+      const completed = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'image/jpeg')
+        .set('Upload-Length', content.length.toString())
+        .send(content);
+      expect(completed.status).toBe(200);
+      expect(completed.body).toEqual(expect.objectContaining({ id: expect.any(String) }));
+
+      const head = await headThroughLink(link.key, `/api/upload/${completed.body.id}`);
+      expect(head.status).toBe(404);
     });
   });
 });
