@@ -110,6 +110,11 @@ export class AssetUploadService extends BaseService {
     if (started === 'quota-exceeded') {
       return this.sendQuotaExceeded(res);
     }
+    // RUFH-FIX [step 116]: the file is already being uploaded by the owner or through another link; a guest is told
+    // so, without the address or the offset of that upload (issues #14, #112)
+    if (started === 'hidden-conflict') {
+      return this.sendHiddenConflict(res);
+    }
     const { id, path, isDuplicate, isComplete: isAlreadyComplete } = started;
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
@@ -624,7 +629,9 @@ export class AssetUploadService extends BaseService {
     auth: AuthDto,
     { assetData, checksum, uploadLength }: StartUploadDto,
   ): Promise<
-    'quota-exceeded' | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
+    | 'quota-exceeded'
+    | 'hidden-conflict'
+    | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
   > {
     const assetId = this.cryptoRepository.randomUUID();
     const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
@@ -704,6 +711,12 @@ export class AssetUploadService extends BaseService {
             isComplete: false,
             updatedAt: duplicate.updatedAt,
           };
+        }
+        // RUFH-FIX [step 116]: a guest collided with an upload it cannot see: the owner's, or another link's (issues
+        // #14, #112). Its address is not the guest's to learn, so the start is refused without one (see startUpload).
+        // Only when the owner-wide lookup finds nothing either is this the race of #61, and the create is retried.
+        if (auth.sharedLink && (await this.assetUploadRepository.getByChecksum(auth.user.id, checksum))) {
+          return 'hidden-conflict';
         }
       }
     }
@@ -1069,6 +1082,18 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [#42]: a second resumable start for the same file points the client at the existing unfinished upload:
   // its address (Location) and how far it got (Upload-Offset). 409 Conflict, because the state of the resource (an
   // upload already exists) conflicts with starting a new one.
+  // RUFH-FIX [step 116]: the same conflict as sendIncompleteUpload, for a shared-link guest whose link did not start
+  // the colliding upload: 409 with the same problem type, but no `Location` and no `Upload-Offset` (issues #14, #112).
+  // Before, the scoped lookup of step 115 found nothing three times and the start failed with 500. Alternatives not
+  // taken: 404 or 405 (the app switches to the legacy upload on those); the quota type (the app stops the whole run);
+  // let the guest adopt the owner's upload (that is what step 115 closed).
+  private sendHiddenConflict(res: Response): void {
+    res.status(409).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#incomplete-upload',
+      title: 'an unfinished upload already exists for this file',
+    });
+  }
+
   private sendIncompleteUpload(res: Response, location: string, offset: number): void {
     res
       .status(409)

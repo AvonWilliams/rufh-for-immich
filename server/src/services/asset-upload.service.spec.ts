@@ -844,6 +844,49 @@ describe(AssetUploadService.name, () => {
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [step 116]: a guest that collides with an upload its link did not start is refused without an address
+    it('should answer 409 without an address when a guest collides with an upload it cannot see', async () => {
+      const res = createRes();
+      res.socket = { destroyed: false, write: vitest.fn() };
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum
+        .mockResolvedValueOnce(void 0)
+        .mockResolvedValueOnce({ id: factory.uuid(), path: uploadPath, updatedAt: new Date() });
+
+      await sut.startUpload(authStub.adminSharedLink, newRequest(data), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.send).toHaveBeenCalledWith({
+        type: 'https://iana.org/assignments/http-problem-types#incomplete-upload',
+        title: 'an unfinished upload already exists for this file',
+      });
+      expect(res.set).not.toHaveBeenCalledWith('Location', expect.anything());
+      expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+      expect(res.socket.write).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.create).toHaveBeenCalledTimes(1);
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should point a guest at the unfinished upload its own link started', async () => {
+      const existingId = factory.uuid();
+      const res = createRes();
+      res.socket = { destroyed: false, write: vitest.fn() };
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath, updatedAt: new Date() });
+      mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
+
+      await sut.startUpload(authStub.adminSharedLink, newRequest(data), res, startDto);
+
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(
+        authStub.adminSharedLink.user.id,
+        startDto.checksum,
+        authStub.adminSharedLink.sharedLink.id,
+      );
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${existingId}`);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
+    });
+
     // RUFH-FIX [#16]: the answer to an existing upload advertises the time it has left, not the configured lifetime
     it('should advertise what is left of the existing upload lifetime', async () => {
       const existingId = factory.uuid();
@@ -2044,8 +2087,8 @@ describe(AssetUploadService.name, () => {
     // created record, and the sentinel has its own test.
     const startRecord = async () => {
       const result = await sut.onStart(authStub.user1, mockDto);
-      if (result === 'quota-exceeded') {
-        throw new Error('unexpected quota refusal');
+      if (result === 'quota-exceeded' || result === 'hidden-conflict') {
+        throw new Error('unexpected refusal');
       }
       return result;
     };
@@ -2189,6 +2232,24 @@ describe(AssetUploadService.name, () => {
         isComplete: false,
       });
       expect(mocks.assetUpload.create).toHaveBeenCalledTimes(2);
+    });
+
+    // RUFH-FIX [step 116]: for a guest, an empty scoped lookup is followed by an owner-wide one; only when both find
+    // nothing is the create retried
+    it('should retry the create for a guest only when no upload with the checksum exists at all', async () => {
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue(void 0);
+
+      await expect(sut.onStart(authStub.adminSharedLink, mockDto)).rejects.toThrow(InternalServerErrorException);
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledTimes(3);
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledTimes(6);
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(
+        authStub.adminSharedLink.user.id,
+        mockDto.checksum,
+        authStub.adminSharedLink.sharedLink.id,
+      );
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.adminSharedLink.user.id, mockDto.checksum);
     });
 
     it('should throw InternalServerErrorException if the duplicate lookup keeps failing', async () => {

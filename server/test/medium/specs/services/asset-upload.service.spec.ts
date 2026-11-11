@@ -12,6 +12,7 @@ import {
   AssetVisibility,
   JobName,
   JobStatus,
+  SharedLinkType,
   SyncEntityType,
   SyncRequestType,
 } from 'src/enum.js';
@@ -251,6 +252,43 @@ describe(AssetUploadService.name, () => {
     await expect(bulkCheck(test, auth, checksum)).resolves.toEqual({
       results: [{ id: 'local-1', action: AssetUploadAction.ACCEPT }],
     });
+  });
+
+  // RUFH-FIX [steps 115, 116]: a shared-link guest is scoped to the uploads its link started (issues #14, #112)
+  it('should keep an owner upload out of reach of a link guest, and answer its colliding start without an address', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const link = await test.ctx.database
+      .insertInto('shared_link')
+      .values({ userId: user.id, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    const owner = factory.auth({ user: { id: user.id } });
+    const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: link.id, allowUpload: true } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, owner, checksum);
+
+    const status = await getStatus(test, guest, id);
+    expect(status.status).toHaveBeenCalledWith(404);
+    const cancel = createRes();
+    await test.sut.cancelUpload(guest, id, cancel);
+    expect(cancel.status).toHaveBeenCalledWith(404);
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+
+    const collision = await refusedStartUpload(test, guest, checksum, SIZE);
+    expect(collision.status).toHaveBeenCalledWith(409);
+    expect(collision.set).not.toHaveBeenCalledWith('Location', expect.anything());
+    expect(collision.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+
+    // the owner reaches a guest-started upload and is pointed at it on a collision
+    const guestChecksum = randomBytes(20);
+    const guestId = await startUpload(test, guest, guestChecksum);
+    const ownerStatus = await getStatus(test, owner, guestId);
+    expect(ownerStatus.status).toHaveBeenCalledWith(204);
+    const ownerCollision = await refusedStartUpload(test, owner, guestChecksum, SIZE);
+    expect(ownerCollision.status).toHaveBeenCalledWith(409);
+    expect(ownerCollision.set).toHaveBeenCalledWith('Location', `/api/upload/${guestId}`);
   });
 
   it('should answer HEAD and cancel from the upload, and leave no trace after the cancel', async () => {
