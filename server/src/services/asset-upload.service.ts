@@ -116,6 +116,11 @@ export class AssetUploadService extends BaseService {
     if (started === 'hidden-conflict') {
       return this.sendHiddenConflict(res);
     }
+    // RUFH-FIX [step 119]: the caller already holds the maximum number of unfinished uploads, or bytes, per user or
+    // per link; nothing was written and nothing was charged (issue #112)
+    if (started === 'too-many-unfinished-uploads') {
+      return this.sendTooManyUploads(res);
+    }
     const { id, path, isDuplicate, isComplete: isAlreadyComplete } = started;
     const location = `/api/upload/${id}`;
     if (isDuplicate) {
@@ -651,6 +656,7 @@ export class AssetUploadService extends BaseService {
   ): Promise<
     | 'quota-exceeded'
     | 'hidden-conflict'
+    | 'too-many-unfinished-uploads'
     | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
   > {
     const assetId = this.cryptoRepository.randomUUID();
@@ -703,6 +709,10 @@ export class AssetUploadService extends BaseService {
         // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.
         if (result === 'quota-exceeded') {
           return 'quota-exceeded';
+        }
+        // RUFH-FIX [step 119]: the caller is at a cap on unfinished uploads or reserved bytes (issue #112)
+        if (result === 'too-many-unfinished-uploads') {
+          return 'too-many-unfinished-uploads';
         }
         // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
         this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
@@ -1056,6 +1066,18 @@ export class AssetUploadService extends BaseService {
       type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
       title: 'Quota has been exceeded!',
       message: 'Quota has been exceeded!',
+    });
+  }
+
+  // RUFH-FIX [step 119]: the caller holds the maximum number of unfinished uploads, or reserved bytes, per user or
+  // link (issue #112). 429 with its own problem type: not 404 or 405 (the app switches to the legacy upload on those),
+  // not the quota type (the app stops the whole run), not 503 (utils/upload-retry.ts adds `Retry-After` to every 503,
+  // and the app would wait and retry at once). No `Retry-After`: the client cancels its stale uploads; it does not
+  // wait. Sent before any body is read, like the quota refusal.
+  private sendTooManyUploads(res: Response): void {
+    res.status(429).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
+      title: 'too many unfinished uploads',
     });
   }
 

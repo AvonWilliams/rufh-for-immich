@@ -82,6 +82,11 @@ const quotaExceededProblem = {
   title: 'Quota has been exceeded!',
   message: 'Quota has been exceeded!',
 };
+// RUFH-FIX [step 119]: a caller already holds the maximum number of unfinished uploads, or bytes (issue #112)
+const tooManyUploadsProblem = {
+  type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
+  title: 'too many unfinished uploads',
+};
 
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
@@ -721,6 +726,25 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
       expect(res.send).toHaveBeenCalledWith(quotaExceededProblem);
+    });
+
+    // RUFH-FIX [step 119]: the cap answer comes before any body is read, any interim answer is written or the lock is
+    // taken, like the quota refusal (issue #112)
+    it('should answer 429 when the caller has too many unfinished uploads', async () => {
+      const res = createRes();
+      mocks.assetUpload.create.mockResolvedValue('too-many-unfinished-uploads');
+
+      await sut.startUpload(authStub.user1, newRequest('data'), res, startDto);
+
+      expect(res.status).toHaveBeenCalledWith(429);
+      expect(res.status).toHaveBeenCalledTimes(1);
+      expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
+      expect(res.send).toHaveBeenCalledWith(tooManyUploadsProblem);
+      expect(res.set).not.toHaveBeenCalledWith('Location', expect.anything());
+      expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+      expect(res.setHeader).not.toHaveBeenCalledWith('Retry-After', expect.anything());
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     it('should not create an asset when an upload starts', async () => {
@@ -2094,8 +2118,8 @@ describe(AssetUploadService.name, () => {
     // created record, and the sentinel has its own test.
     const startRecord = async () => {
       const result = await sut.onStart(authStub.user1, mockDto);
-      if (result === 'quota-exceeded' || result === 'hidden-conflict') {
-        throw new Error('unexpected refusal');
+      if (typeof result === 'string') {
+        throw new TypeError('unexpected refusal');
       }
       return result;
     };

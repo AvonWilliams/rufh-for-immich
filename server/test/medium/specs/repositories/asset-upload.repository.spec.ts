@@ -8,7 +8,7 @@ import {
   ChecksumAlgorithm,
   SharedLinkType,
 } from 'src/enum.js';
-import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { AssetUploadRepository, type UploadCaps } from 'src/repositories/asset-upload.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
@@ -57,6 +57,37 @@ const getQuota = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) =>
 const countAssets = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
   const assets = await ctx.database.selectFrom('asset').select('id').where('ownerId', '=', ownerId).execute();
   return assets.length;
+};
+
+// RUFH-FIX [step 119]: helpers for the cap tests below (issue #112)
+const capLimits = (overrides: Partial<UploadCaps> = {}): UploadCaps => ({
+  maxOpenPerUser: 1000,
+  maxBytesPerUser: 2 ** 50,
+  maxOpenPerLink: 1000,
+  maxBytesPerLink: 2 ** 50,
+  ...overrides,
+});
+
+const newLinkRow = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) => {
+  const link = await ctx.database
+    .insertInto('shared_link')
+    .values({ userId, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return link.id;
+};
+
+const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
+  const rows = await ctx.database.selectFrom('asset_upload').select('id').where('ownerId', '=', ownerId).execute();
+  return rows.length;
+};
+
+// the `streamStale` tests later in this file count every row, so each cap test takes its rows away
+const removeAll = async (sut: AssetUploadRepository, ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
+  const rows = await ctx.database.selectFrom('asset_upload').select('id').where('ownerId', '=', ownerId).execute();
+  for (const row of rows) {
+    await sut.remove(row.id, ownerId);
+  }
 };
 
 beforeAll(async () => {
@@ -174,6 +205,115 @@ describe(AssetUploadRepository.name, () => {
 
   // RUFH-FIX [step 113]: an upload records the shared link that started it, and survives the link's deletion with the
   // link cleared and the flag kept, so the cleanup can still find and cancel it (issue #112, fix (a)).
+  // RUFH-FIX [step 119]: a caller cannot hold an unbounded number of unfinished uploads, or bytes, per user or per
+  // link. The caps are checked under the owner lock, inside the same transaction as the insert (issue #112).
+  describe('caps', () => {
+    it('should refuse the third open upload of a user and reserve nothing', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const cap = capLimits({ maxOpenPerUser: 2 });
+      await sut.create(newUpload(user.id), cap);
+      await sut.create(newUpload(user.id), cap);
+
+      await expect(sut.create(newUpload(user.id), cap)).resolves.toBe('too-many-unfinished-uploads');
+
+      await expect(countUploads(ctx, user.id)).resolves.toBe(2);
+      await expect(getQuota(ctx, user.id)).resolves.toBe(2 * 1234);
+      await removeAll(sut, ctx, user.id);
+    });
+
+    it('should cap the open uploads of one link without capping the owner or another link', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const linkA = await newLinkRow(ctx, user.id);
+      const linkB = await newLinkRow(ctx, user.id);
+      const cap = capLimits({ maxOpenPerLink: 1 });
+      const byGuest = (linkId: string) => ({ ...newUpload(user.id), sharedLinkId: linkId, startedByLink: true });
+
+      await sut.create(byGuest(linkA), cap);
+      await expect(sut.create(byGuest(linkA), cap)).resolves.toBe('too-many-unfinished-uploads');
+
+      // the owner's own uploads, and the other link's, are not counted against this link
+      await expect(sut.create(newUpload(user.id), cap)).resolves.toBe('created');
+      await expect(sut.create(byGuest(linkB), cap)).resolves.toBe('created');
+      await expect(countUploads(ctx, user.id)).resolves.toBe(3);
+      await removeAll(sut, ctx, user.id);
+    });
+
+    // a guest must not be able to use up the owner's own allowance: the resumable app has no other path on a 429
+    it('should count the uploads guests started apart from the ones the owner started', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const cap = capLimits({ maxOpenPerUser: 2 });
+      const byGuest = async () => ({
+        ...newUpload(user.id),
+        sharedLinkId: await newLinkRow(ctx, user.id),
+        startedByLink: true,
+      });
+
+      // two guests, each through its own link, fill the allowance of all guests together
+      await expect(sut.create(await byGuest(), cap)).resolves.toBe('created');
+      await expect(sut.create(await byGuest(), cap)).resolves.toBe('created');
+      await expect(sut.create(await byGuest(), cap)).resolves.toBe('too-many-unfinished-uploads');
+
+      // the owner still has all of its own
+      await expect(sut.create(newUpload(user.id), cap)).resolves.toBe('created');
+      await expect(sut.create(newUpload(user.id), cap)).resolves.toBe('created');
+      await expect(sut.create(newUpload(user.id), cap)).resolves.toBe('too-many-unfinished-uploads');
+
+      await expect(countUploads(ctx, user.id)).resolves.toBe(4);
+      await removeAll(sut, ctx, user.id);
+    });
+
+    it('should cap the reserved bytes of a user and of a link', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const first = newUpload(user.id);
+      const userCap = capLimits({ maxBytesPerUser: first.size });
+      await sut.create(first, userCap);
+      await expect(sut.create(newUpload(user.id), userCap)).resolves.toBe('too-many-unfinished-uploads');
+
+      const link = await newLinkRow(ctx, user.id);
+      const guest = { ...newUpload(user.id), sharedLinkId: link, startedByLink: true };
+      const linkCap = capLimits({ maxBytesPerLink: guest.size });
+      await sut.create(guest, linkCap);
+      await expect(
+        sut.create({ ...newUpload(user.id), sharedLinkId: link, startedByLink: true }, linkCap),
+      ).resolves.toBe('too-many-unfinished-uploads');
+
+      await expect(countUploads(ctx, user.id)).resolves.toBe(2);
+      await removeAll(sut, ctx, user.id);
+    });
+
+    it('should let exactly the cap through when eight starts race', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const cap = capLimits({ maxOpenPerUser: 3 });
+
+      const results = await Promise.all(Array.from({ length: 8 }, () => sut.create(newUpload(user.id), cap)));
+
+      expect(results.filter((result) => result === 'created')).toHaveLength(3);
+      expect(results.filter((result) => result === 'too-many-unfinished-uploads')).toHaveLength(5);
+      await expect(countUploads(ctx, user.id)).resolves.toBe(3);
+      await removeAll(sut, ctx, user.id);
+    });
+
+    // a second start at the cap is a duplicate: it must reach the checksum constraint and be answered with the address
+    // of the existing upload, not with the cap answer
+    it('should still throw the checksum constraint for a duplicate at the cap', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const cap = capLimits({ maxOpenPerUser: 1 });
+      const first = newUpload(user.id);
+      await sut.create(first, cap);
+
+      await expect(sut.create({ ...newUpload(user.id), checksum: first.checksum }, cap)).rejects.toMatchObject({
+        constraint_name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT,
+      });
+      await removeAll(sut, ctx, user.id);
+    });
+  });
+
   describe('shared link', () => {
     it('should keep the upload and clear its link when the shared link is deleted', async () => {
       const { ctx, sut } = setup();

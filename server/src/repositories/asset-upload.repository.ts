@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { sql, type Insertable, type Kysely, type SqlBool } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
+import {
+  UPLOAD_MAX_OPEN_PER_LINK,
+  UPLOAD_MAX_OPEN_PER_USER,
+  UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
+  UPLOAD_MAX_RESERVED_BYTES_PER_USER,
+} from 'src/constants.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
@@ -23,6 +29,21 @@ const linkUsable = sql<boolean>`exists (
 // (deleting a link updates the row, which stamps `updatedAt` and would otherwise make it fresh again) (issue #112).
 const revokedGuestUpload = sql<SqlBool>`("asset_upload"."startedByLink" and not ${linkUsable})`;
 
+// RUFH-FIX [step 119]: the caps on unfinished uploads, one set per user and one per shared link (issue #112)
+export type UploadCaps = {
+  maxOpenPerUser: number;
+  maxBytesPerUser: number;
+  maxOpenPerLink: number;
+  maxBytesPerLink: number;
+};
+
+const DEFAULT_UPLOAD_CAPS: UploadCaps = {
+  maxOpenPerUser: UPLOAD_MAX_OPEN_PER_USER,
+  maxBytesPerUser: UPLOAD_MAX_RESERVED_BYTES_PER_USER,
+  maxOpenPerLink: UPLOAD_MAX_OPEN_PER_LINK,
+  maxBytesPerLink: UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
+};
+
 // RUFH-FIX [step 15]: reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
 // has arrived. `complete` is the only place that turns an upload into an asset: it does so in one transaction, so
 // the asset, its size and its links appear together or not at all.
@@ -36,8 +57,56 @@ export class AssetUploadRepository {
   // token claim). `quotaSizeInBytes IS NULL` means unlimited and still increments the usage for tracking, as the old
   // charge did. A failing UPDATE (0 rows) means over quota: no row is written and nothing is charged. An abandoned
   // upload then holds its reservation until `remove` releases it or `complete` turns it into the charge (issue #37).
-  async create(upload: Insertable<AssetUploadTable> & { id: string }): Promise<'created' | 'quota-exceeded'> {
+  // RUFH-FIX [step 119]: a caller cannot hold an unbounded number of unfinished uploads, or bytes (issue #112). The
+  // uploads the owner started and the uploads guests started (through any shared link) are counted apart, each
+  // against the per-user caps, so guests cannot use up the owner's own allowance: the resumable app has no other path
+  // when it is refused. A guest's start is also held to the caps of its own link. The owner row is locked first, so
+  // two starts of one owner are serialised and cannot both pass the count. A second start of a file that is already
+  // being uploaded skips the caps, so it still reaches the checksum constraint and is answered with the address of
+  // the existing upload, never with the cap answer. The sums come back as strings, so they are compared as BigInt.
+  // A cap hit writes and charges nothing.
+  async create(
+    upload: Insertable<AssetUploadTable> & { id: string },
+    caps: UploadCaps = DEFAULT_UPLOAD_CAPS,
+  ): Promise<'created' | 'quota-exceeded' | 'too-many-unfinished-uploads'> {
     return this.db.transaction().execute(async (tx) => {
+      await tx.selectFrom('user').select('id').where('id', '=', upload.ownerId).forUpdate().executeTakeFirst();
+
+      const duplicate = await tx
+        .selectFrom('asset_upload')
+        .select('id')
+        .where('ownerId', '=', upload.ownerId)
+        .where('checksum', '=', upload.checksum)
+        .executeTakeFirst();
+      if (!duplicate) {
+        const size = BigInt(upload.size);
+        const owner = await tx
+          .selectFrom('asset_upload')
+          .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
+          .where('ownerId', '=', upload.ownerId)
+          .where('startedByLink', '=', upload.startedByLink === true)
+          .executeTakeFirstOrThrow();
+        if (
+          Number(owner.count) + 1 > caps.maxOpenPerUser ||
+          BigInt(owner.bytes ?? 0) + size > BigInt(caps.maxBytesPerUser)
+        ) {
+          return 'too-many-unfinished-uploads';
+        }
+        if (upload.sharedLinkId) {
+          const link = await tx
+            .selectFrom('asset_upload')
+            .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
+            .where('sharedLinkId', '=', upload.sharedLinkId)
+            .executeTakeFirstOrThrow();
+          if (
+            Number(link.count) + 1 > caps.maxOpenPerLink ||
+            BigInt(link.bytes ?? 0) + size > BigInt(caps.maxBytesPerLink)
+          ) {
+            return 'too-many-unfinished-uploads';
+          }
+        }
+      }
+
       const charged = await tx
         .updateTable('user')
         .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })

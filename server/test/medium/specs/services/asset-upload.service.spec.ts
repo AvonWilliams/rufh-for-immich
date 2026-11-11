@@ -3,6 +3,7 @@ import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { UPLOAD_MAX_OPEN_PER_LINK } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -326,6 +327,36 @@ describe(AssetUploadService.name, () => {
     const ownerCollision = await refusedStartUpload(test, owner, guestChecksum, SIZE);
     expect(ownerCollision.status).toHaveBeenCalledWith(409);
     expect(ownerCollision.set).toHaveBeenCalledWith('Location', `/api/upload/${guestId}`);
+  });
+
+  // RUFH-FIX [step 119]: one link can hold a bounded number of unfinished uploads; the owner is not counted against
+  // the link (issue #112)
+  it('should refuse an eleventh open upload through one link with 429, leaving the owner free', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const linkId = await newLink(test, user.id);
+    const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: linkId, allowUpload: true } });
+    const owner = factory.auth({ user: { id: user.id } });
+
+    for (let i = 0; i < UPLOAD_MAX_OPEN_PER_LINK; i++) {
+      await startUpload(test, guest, randomBytes(20));
+    }
+    const refused = await refusedStartUpload(test, guest, randomBytes(20), SIZE);
+
+    expect(refused.status).toHaveBeenCalledWith(429);
+    expect(refused.contentType).toHaveBeenCalledWith('application/problem+json');
+    expect(refused.send).toHaveBeenCalledWith({
+      type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
+      title: 'too many unfinished uploads',
+    });
+    expect(refused.set).not.toHaveBeenCalledWith('Location', expect.anything());
+    expect(refused.setHeader).not.toHaveBeenCalledWith('Retry-After', expect.anything());
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(UPLOAD_MAX_OPEN_PER_LINK);
+    await expect(getQuota(test, user.id)).resolves.toBe(UPLOAD_MAX_OPEN_PER_LINK * SIZE);
+
+    // the owner's own uploads are counted per user, not against the link
+    await startUpload(test, owner, randomBytes(20));
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(UPLOAD_MAX_OPEN_PER_LINK + 1);
   });
 
   it('should answer HEAD and cancel from the upload, and leave no trace after the cancel', async () => {

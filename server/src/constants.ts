@@ -20,6 +20,14 @@ export const IMMICH_SERVER_START = 'Immich Server is listening';
 // fail the completion checksum (460).
 export const UPLOAD_ROLLBACK_BYTES = 1024 * 1024; // 1 MiB
 
+// RUFH-FIX [step 119]: caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes.
+// The per-user caps apply once to the uploads the owner started and once to the uploads guests started through all
+// of the owner's shared links; the per-link caps apply to the uploads one link started.
+export const UPLOAD_MAX_OPEN_PER_USER = 50; // provisional, for review (issue #112)
+export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional, for review (issue #112)
+export const UPLOAD_MAX_OPEN_PER_LINK = 10; // provisional, for review (issue #112)
+export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional, for review (issue #112)
+
 export const ErrorMessages = {
   InconsistentMediaLocation:
     'Detected an inconsistent media location. For more information, see https://docs.immich.app/errors#inconsistent-media-location',
