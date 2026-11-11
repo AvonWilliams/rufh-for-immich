@@ -136,6 +136,117 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  // RUFH-FIX [step 115]: a shared-link guest reaches only the uploads its own link started, and only the completed
+  // assets its link can reach (issues #14, #112)
+  describe('shared link scope', () => {
+    const id = factory.uuid();
+    const guest = authStub.adminSharedLink;
+    const linkId = guest.sharedLink.id;
+    const patchDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
+
+    beforeEach(() => {
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+    });
+
+    it('should look an upload up within the link of the guest on HEAD, PATCH, DELETE and truncate', async () => {
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      const responses = [createRes(), createRes(), createRes(), createRes()];
+
+      await sut.getUploadStatus(guest, responses[0], id, { version: 8 } as any);
+      await sut.resumeUpload(guest, newRequest('data'), responses[1], id, patchDto as any);
+      await sut.cancelUpload(guest, id, responses[2]);
+      await sut.truncateUpload(guest, responses[3], id, { target: 0, expected: 0 } as any);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledTimes(4);
+      for (const call of mocks.assetUpload.get.mock.calls) {
+        expect(call).toEqual([id, guest.user.id, linkId]);
+      }
+      for (const res of responses) {
+        expect(res.status).toHaveBeenCalledWith(404);
+      }
+      // the owner's running request is never cut: the abort follows a lookup that found nothing
+      expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+    });
+
+    it('should let the guest reach an upload its link started', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(guest, res, id, { version: 8 } as any);
+
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, guest.user.id, linkId);
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
+    });
+
+    it('should point a guest only at a colliding upload that its own link started', async () => {
+      mocks.assetUpload.create.mockRejectedValueOnce(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id, path: uploadPath, updatedAt: new Date() });
+      const dto = {
+        assetData: { filename: 'photo.jpg', fileCreatedAt: new Date(), fileModifiedAt: new Date() },
+        checksum: Buffer.from('checksum'),
+        uploadLength: 100,
+      } as any;
+
+      await sut.onStart(guest, dto);
+
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(guest.user.id, dto.checksum, linkId);
+    });
+
+    it('should answer 404 to a guest HEAD on a completed asset its link cannot reach', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
+
+      await sut.getUploadStatus(guest, res, id, { version: 8 } as any);
+
+      expect(mocks.access.asset.checkSharedLinkAccess).toHaveBeenCalledWith(linkId, new Set([id]));
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
+    });
+
+    it('should answer HEAD for a completed asset the link can reach', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([id]));
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+      await sut.getUploadStatus(guest, res, id, { version: 8 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
+    });
+
+    it('should answer 404, not completed-upload, to a guest DELETE of an asset its link cannot reach', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
+
+      await sut.cancelUpload(guest, id, res);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    it('should not consult the link access for the owner', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
+
+      expect(mocks.access.asset.checkSharedLinkAccess).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+  });
+
   // RUFH-FIX [step 10]: the declared upload length must bound what a client can write
   describe('declared length', () => {
     const req = { on: vitest.fn() } as any;
@@ -766,7 +877,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
 
-      expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id);
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id, undefined);
       expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
         existingId,
@@ -855,7 +966,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
-      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
       // RUFH-FIX [step 24]: was `{ flush: false }`, a part that is not the last is flushed now
       expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
       expect(res.status).toHaveBeenCalledWith(204);
@@ -1264,7 +1375,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.cancelUpload(authStub.user1, id, res);
 
-      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(204);
@@ -1318,7 +1429,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
-      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
       expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
@@ -2058,7 +2169,7 @@ describe(AssetUploadService.name, () => {
       const result = await sut.onStart(authStub.user1, mockDto);
 
       expect(result).toEqual({ id: existingId, path: existingPath, isDuplicate: true, isComplete: false, updatedAt });
-      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum);
+      expect(mocks.assetUpload.getByChecksum).toHaveBeenCalledWith(authStub.user1.user.id, mockDto.checksum, undefined);
     });
 
     it('should retry the create when the duplicate vanishes before the lookup', async () => {

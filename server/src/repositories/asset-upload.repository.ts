@@ -36,13 +36,20 @@ export class AssetUploadRepository {
   }
 
   // RUFH-FIX [#88]: `livePhotoVideoId` is read so the completion can check the motion video before creating the asset
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
-  get(id: string, ownerId: string) {
+  // RUFH-FIX [step 115]: with `sharedLinkId`, only an upload that this link started is returned, so a shared-link
+  // guest cannot read, resume, cancel or truncate the owner's other uploads (issues #14, #112). Without it (the owner,
+  // the jobs), every upload of the owner is reachable, including the ones a guest started.
+  @GenerateSql(
+    { params: [DummyValue.UUID, DummyValue.UUID] },
+    { name: 'scoped to a shared link', params: [DummyValue.UUID, DummyValue.UUID, DummyValue.UUID] },
+  )
+  get(id: string, ownerId: string, sharedLinkId?: string) {
     return this.db
       .selectFrom('asset_upload')
       .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt', 'updatedAt', 'livePhotoVideoId'])
       .where('id', '=', id)
       .where('ownerId', '=', ownerId)
+      .$if(sharedLinkId !== undefined, (qb) => qb.where('sharedLinkId', '=', sharedLinkId!))
       .executeTakeFirst();
   }
 
@@ -61,13 +68,18 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.BUFFER] })
-  getByChecksum(ownerId: string, checksum: Buffer) {
+  // RUFH-FIX [step 115]: the same shared-link scope as `get` (issues #14, #112)
+  @GenerateSql(
+    { params: [DummyValue.UUID, DummyValue.BUFFER] },
+    { name: 'scoped to a shared link', params: [DummyValue.UUID, DummyValue.BUFFER, DummyValue.UUID] },
+  )
+  getByChecksum(ownerId: string, checksum: Buffer, sharedLinkId?: string) {
     return this.db
       .selectFrom('asset_upload')
       .select(['id', 'path', 'updatedAt'])
       .where('ownerId', '=', ownerId)
       .where('checksum', '=', checksum)
+      .$if(sharedLinkId !== undefined, (qb) => qb.where('sharedLinkId', '=', sharedLinkId!))
       .executeTakeFirst();
   }
 

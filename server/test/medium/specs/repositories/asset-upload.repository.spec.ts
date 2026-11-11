@@ -196,6 +196,37 @@ describe(AssetUploadRepository.name, () => {
       expect(row).toEqual({ sharedLinkId: null, startedByLink: true });
     });
 
+    // RUFH-FIX [step 115]: a guest reaches only the uploads its own link started; the owner reaches all of them
+    it('should scope get and getByChecksum to the shared link that started the upload', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const newLink = () =>
+        ctx.database
+          .insertInto('shared_link')
+          .values({ userId: user.id, key: randomBytes(16), type: SharedLinkType.Individual, allowUpload: true })
+          .returning('id')
+          .executeTakeFirstOrThrow();
+      const linkA = await newLink();
+      const linkB = await newLink();
+      const byGuest = { ...newUpload(user.id), sharedLinkId: linkA.id, startedByLink: true };
+      const byOwner = newUpload(user.id);
+      await sut.create(byGuest);
+      await sut.create(byOwner);
+
+      expect(await sut.get(byGuest.id, user.id, linkA.id)).toBeDefined();
+      expect(await sut.get(byGuest.id, user.id)).toBeDefined();
+      expect(await sut.get(byGuest.id, user.id, linkB.id)).toBeUndefined();
+      expect(await sut.get(byOwner.id, user.id, linkA.id)).toBeUndefined();
+      expect(await sut.get(byOwner.id, user.id)).toBeDefined();
+
+      expect(await sut.getByChecksum(user.id, byGuest.checksum, linkA.id)).toEqual(
+        expect.objectContaining({ id: byGuest.id }),
+      );
+      expect(await sut.getByChecksum(user.id, byGuest.checksum)).toEqual(expect.objectContaining({ id: byGuest.id }));
+      expect(await sut.getByChecksum(user.id, byGuest.checksum, linkB.id)).toBeUndefined();
+      expect(await sut.getByChecksum(user.id, byOwner.checksum, linkA.id)).toBeUndefined();
+    });
+
     it('should not mark an upload started without a shared link', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();

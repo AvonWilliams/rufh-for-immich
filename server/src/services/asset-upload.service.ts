@@ -144,7 +144,7 @@ export class AssetUploadService extends BaseService {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
         // RUFH-FIX [step 17]: the upload is unfinished as long as its record exists
-        const existingUpload = await this.assetUploadRepository.get(id, auth.user.id);
+        const existingUpload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
         if (!existingUpload) {
           return this.sendAlreadyCompleted(res);
         }
@@ -249,14 +249,16 @@ export class AssetUploadService extends BaseService {
     this.setCompleteHeader(res, version, false);
     // RUFH-FIX [step 22]: see cancelUpload. confirmRequest aborts the running request for this id, and only a caller
     // who has the upload gets that far (issue #13).
-    if (!(await this.assetUploadRepository.get(id, auth.user.id))) {
+    // RUFH-FIX [step 115]: a shared-link guest finds only the uploads its link started (issues #14, #112); the check
+    // runs before the abort below, so a guest cannot cut the owner's running request either.
+    if (!(await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id))) {
       // RUFH-FIX [#80]: whoever came along in the meantime keeps the place (see unregisterRequest)
       this.unregisterRequest(id, registration);
       return this.sendNoUpload(auth, id, res);
     }
     this.confirmRequest(id, registration, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(id, async () => {
-      const completionData = await this.assetUploadRepository.get(id, auth.user.id);
+      const completionData = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!completionData) {
         return this.sendNoUpload(auth, id, res);
       }
@@ -377,12 +379,13 @@ export class AssetUploadService extends BaseService {
     // stays: the upload can end between the two. The abort itself cannot move into the lock, it is what makes the
     // old request give the lock up. Alternative not taken: keep the owner with the active request and send the
     // caller's user id in the `UploadAbort` event (no extra query, but it changes the event payload).
-    if (!(await this.assetUploadRepository.get(assetId, auth.user.id))) {
+    // RUFH-FIX [step 115]: scoped to the guest's link, so the abort below never reaches an owner upload (#14, #112)
+    if (!(await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id))) {
       return this.sendNoUpload(auth, assetId, res);
     }
     this.abortExistingRequest(assetId, await this.databaseRepository.now());
     return this.databaseRepository.withUuidLock(assetId, async () => {
-      const upload = await this.assetUploadRepository.get(assetId, auth.user.id);
+      const upload = await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
         return this.sendNoUpload(auth, assetId, res);
       }
@@ -402,7 +405,8 @@ export class AssetUploadService extends BaseService {
     this.logger.verboseFn(() => `Truncating upload ${id} to ${dto.target}`);
     const { backup } = await this.getConfig({ withCache: true });
     return this.databaseRepository.withUuidLock(id, async () => {
-      const upload = await this.assetUploadRepository.get(id, auth.user.id);
+      // RUFH-FIX [step 115]: scoped to the guest's link (issues #14, #112)
+      const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
         return this.sendNoUpload(auth, id, res);
       }
@@ -461,9 +465,10 @@ export class AssetUploadService extends BaseService {
     this.logger.verboseFn(() => `Getting upload status for ${id} with version ${version}`);
     const { backup } = await this.getConfig({ withCache: true });
     // RUFH-FIX [step 22]: see cancelUpload. HEAD also answers for a completed upload, so the asset counts here.
+    // RUFH-FIX [step 115]: a guest sees its link's uploads and the completed assets its link can reach (#14, #112)
     const found =
-      (await this.assetUploadRepository.get(id, auth.user.id)) ??
-      (await this.assetRepository.getCompletionMetadata(id, auth.user.id));
+      (await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id)) ??
+      (await this.getCompletedUpload(auth, id));
     if (!found) {
       res.status(404).send('Asset not found');
       return;
@@ -473,8 +478,8 @@ export class AssetUploadService extends BaseService {
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
       // this id means the upload completed (the asset keeps the id of the upload).
-      const upload = await this.assetUploadRepository.get(id, auth.user.id);
-      const asset = upload ?? (await this.assetRepository.getCompletionMetadata(id, auth.user.id));
+      const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
+      const asset = upload ?? (await this.getCompletedUpload(auth, id));
       if (!asset) {
         res.status(404).send('Asset not found');
         return;
@@ -684,7 +689,10 @@ export class AssetUploadService extends BaseService {
           throw new InternalServerErrorException('Error creating asset');
         }
 
-        const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum);
+        // RUFH-FIX [step 115]: a guest is pointed only at an upload its own link started (issues #14, #112). When the
+        // colliding upload is the owner's or another link's, nothing is found here; the answer for that case is the
+        // next step's.
+        const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum, auth.sharedLink?.id);
         if (duplicate) {
           // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
           // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
@@ -1076,11 +1084,24 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [step 17]: there is no unfinished upload with this id. If an asset has the id, the upload completed
   // (the asset keeps the id of the upload); otherwise it never existed or was removed.
   private async sendNoUpload(auth: AuthDto, id: string, res: Response): Promise<void> {
-    const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+    const asset = await this.getCompletedUpload(auth, id);
     if (asset) {
       return this.sendAlreadyCompleted(res);
     }
     res.status(404).send('Asset not found');
+  }
+
+  // RUFH-FIX [step 115]: the asset an upload became. For a shared-link guest only when the link can reach that asset
+  // (the album's or the link's own assets, the same rule as every other shared-link read); before, a guest HEAD on any
+  // owner asset id answered its size, Locked and trashed ones included (issue #112, finding S-N5). A guest's own
+  // finished upload is in the link's album or on the link, so it still answers.
+  private async getCompletedUpload(auth: AuthDto, id: string) {
+    const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+    if (!asset || !auth.sharedLink) {
+      return asset;
+    }
+    const reachable = await this.accessRepository.asset.checkSharedLinkAccess(auth.sharedLink.id, new Set([id]));
+    return reachable.has(id) ? asset : undefined;
   }
 
   // RUFH-FIX [step 105]: the requested truncate target is outside the file (negative or past its end). A distinct
