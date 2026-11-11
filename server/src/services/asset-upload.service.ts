@@ -25,6 +25,7 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
+import { UploadMismatches } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
@@ -47,6 +48,8 @@ export class AssetUploadService extends BaseService {
   // times out. As normal client behavior will not have concurrent requests,
   // we can assume the previous request has already failed on the client end.
   private activeRequests = new Map<string, HeldUploadRequest>();
+  // RUFH-FIX [step 124]: the kept checksum mismatches of each upload, per process (issue #108)
+  private mismatches = new UploadMismatches();
 
   @OnEvent({ name: 'UploadAbort', workers: [ImmichWorker.Api], server: true })
   onUploadAbort({ assetId, abortTime }: ArgOf<'UploadAbort'>) {
@@ -196,6 +199,8 @@ export class AssetUploadService extends BaseService {
         writeStream.on('finish', () => (checksumBuffer = hash.digest()));
       }
       await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      // RUFH-FIX [step 124]: a start that replaces the file of an existing upload changes it (issue #108)
+      this.mismatches.changed(id);
       // RUFH-FIX [#87]: see resumeUpload: a body that grew past the cap while it arrived
       if (guard.tooLarge) {
         res.once('finish', () => req.destroy());
@@ -314,6 +319,18 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
+      // RUFH-FIX [step 124]: an empty completing PATCH on a kept upload whose file has not changed since its last
+      // checksum mismatch gets the same kept 460 without reading the file again, and without counting as activity, so
+      // a header-only request can no longer buy a full read of the file inside the upload lock (issue #108). Every
+      // write, truncate and replacement of the file makes the next completion hash again (see `mismatches.changed`).
+      const keepMismatch = dto.resumeRecover === true && backup.upload.resumeRecover;
+      if (contentLength === 0 && keepMismatch && this.mismatches.isKnown(id, expectedOffset)) {
+        return await this.sendChecksumMismatch(res, id, path, auth.user.id, {
+          backup,
+          lastActivityAt: completionData.updatedAt,
+        });
+      }
+
       // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
       // RUFH-BUILD [S10]: count a resume — a PATCH that writes data to an existing upload (issue #67).
@@ -327,6 +344,8 @@ export class AssetUploadService extends BaseService {
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
       } finally {
+        // RUFH-FIX [step 124]: bytes may have arrived, so a known mismatch no longer describes the file (issue #108)
+        this.mismatches.changed(id);
         // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
         // the bytes that did arrive stay on disk. The cleanup of stale uploads goes by this time (see
         // AssetUploadRepository.streamStale for the alternative). A status request (HEAD) does not count.
@@ -359,13 +378,17 @@ export class AssetUploadService extends BaseService {
         // RUFH-FIX [step 100]: keep the file and the row only when the completing PATCH opted in AND the config
         // allows it (issue #103). Either false keeps the legacy delete. startUpload (single-request complete POST)
         // never keeps, because this path is the only one with a resumable tail.
-        const keep = dto.resumeRecover === true && backup.upload.resumeRecover;
+        // RUFH-FIX [step 124]: a kept mismatch is remembered at the size of the file, so a repeated completion of the
+        // unchanged file is answered without hashing it again (issue #108)
+        if (keepMismatch) {
+          this.mismatches.record(id, newLength);
+        }
         return await this.sendChecksumMismatch(
           res,
           id,
           path,
           auth.user.id,
-          keep ? { backup, lastActivityAt: completionData.updatedAt } : undefined,
+          keepMismatch ? { backup, lastActivityAt: completionData.updatedAt } : undefined,
         );
       }
 
@@ -459,6 +482,8 @@ export class AssetUploadService extends BaseService {
 
       try {
         await this.storageRepository.truncateAndSync(path, target);
+        // RUFH-FIX [step 124]: the tail was cut, so a known mismatch no longer describes the file (issue #108)
+        this.mismatches.changed(id);
       } catch (error: any) {
         this.logger.error(`Failed to truncate upload ${id}: ${error.message}`);
         res.status(500).send();
@@ -820,6 +845,8 @@ export class AssetUploadService extends BaseService {
     // RUFH-BUILD [S10]: release the declared bytes now that the row is gone (issue #67). Placed after the false
     // returns above so a duplicate or already-completed path does not double-decrement.
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
+    // RUFH-FIX [step 124]: the upload became an asset (issue #108)
+    this.mismatches.forget(id);
 
     // RUFH-FIX [#59]: queue the metadata job first, right after the asset is committed. A hard crash in the steps
     // below (setting the file times, announcing the asset) must not lose it: the asset would otherwise be left with
@@ -865,6 +892,8 @@ export class AssetUploadService extends BaseService {
     }
     await withRetry(() => this.storageRepository.unlink(path));
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
+    // RUFH-FIX [step 124]: the upload is gone (issue #108)
+    this.mismatches.forget(assetId);
   }
 
   // RUFH-BUILD [S10]: count and log a request cut off by the S2 idle timer (issue #67). RUFH-FIX step 85: this is the

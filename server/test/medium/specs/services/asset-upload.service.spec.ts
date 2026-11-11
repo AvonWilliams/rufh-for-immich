@@ -680,6 +680,37 @@ describe(AssetUploadService.name, () => {
     expect(test.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
   });
 
+  // RUFH-FIX [step 124]: a repeated empty completion of an unchanged kept file is not hashed again (issue #108)
+  it('should hash a kept upload once when its completion is repeated without new bytes', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20));
+    test.storage.stat.mockResolvedValue({ size: SIZE } as any);
+    test.crypto.hashFile.mockResolvedValue(randomBytes(20));
+    const complete = async () => {
+      const res = createRes();
+      await test.sut.resumeUpload(auth, newRequest(), res, id, {
+        uploadOffset: SIZE,
+        contentLength: 0,
+        uploadComplete: true,
+        uploadLength: undefined,
+        version: 8,
+        resumeRecover: true,
+      } as any);
+      return res;
+    };
+
+    const first = await complete();
+    const second = await complete();
+
+    expect(first.status).toHaveBeenCalledWith(460);
+    expect(second.status).toHaveBeenCalledWith(460);
+    expect(test.crypto.hashFile).toHaveBeenCalledTimes(1);
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+    await expect(getAssets(test, user.id)).resolves.toEqual([]);
+  });
+
   it('should remove the upload and create nothing when the checksum does not match at completion', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();

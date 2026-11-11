@@ -34,6 +34,8 @@ const newUpload = () => ({
   livePhotoVideoId: null,
 });
 const newCompletedAsset = () => newUpload();
+// RUFH-FIX [step 124]: the headers a response sends: the last value set for each name (issue #108)
+const sentHeaders = (res: any) => Object.fromEntries(res.setHeader.mock.calls as [string, string][]);
 const newChecksumError = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), { constraint_name: constraint });
 const newWriteStream = () => new Writable({ write: (_chunk, _encoding, callback) => callback() });
@@ -1264,6 +1266,59 @@ describe(AssetUploadService.name, () => {
         expect(res.send).toHaveBeenCalledWith('File on server does not match provided checksum');
         expect(mocks.storage.unlink).not.toHaveBeenCalled();
         expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+      });
+
+      // RUFH-FIX [step 124]: a repeated completion of an unchanged kept file is answered without reading it again
+      // (issue #108)
+      it('should not hash the file again when nothing was written since the last kept mismatch', async () => {
+        const first = createRes();
+        const second = createRes();
+
+        await sut.resumeUpload(authStub.user1, newRequest(), first, id, recoveringDto as any);
+        mocks.assetUpload.touch.mockClear();
+        await sut.resumeUpload(authStub.user1, newRequest(), second, id, recoveringDto as any);
+
+        expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(1);
+        expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
+        expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+        expect(second.status).toHaveBeenCalledWith(460);
+        // the same headers as the answer that hashed (the last value set for each name is the one sent)
+        expect(sentHeaders(second)).toEqual(sentHeaders(first));
+        expect(second.send).toHaveBeenCalledWith('File on server does not match provided checksum');
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+      });
+
+      it('should hash again after a truncate, even when the file is back at the same size', async () => {
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
+        mocks.storage.stat.mockResolvedValueOnce({ size: 100 } as any);
+        await sut.truncateUpload(authStub.user1, createRes(), id, { target: 99, expected: 100 } as any);
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
+
+        expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 99);
+        expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
+      });
+
+      it('should hash again after a part was appended', async () => {
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
+        mocks.storage.stat.mockResolvedValueOnce({ size: 98 } as any).mockResolvedValueOnce({ size: 100 } as any);
+        await sut.resumeUpload(authStub.user1, newRequest('ab'), createRes(), id, {
+          uploadOffset: 98,
+          contentLength: 2,
+          uploadComplete: false,
+          uploadLength: undefined,
+          version: 8,
+        } as any);
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
+
+        expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
+      });
+
+      it('should hash every time when the completing PATCH did not opt in', async () => {
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, finalDto as any);
+
+        expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
+        expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       });
 
       it('should delete when the completing PATCH did not opt in', async () => {
