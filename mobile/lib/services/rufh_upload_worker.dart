@@ -232,6 +232,14 @@ class RufhUploadWorker {
           // would mark the wrong asset uploaded. On a mismatch drop the row
           // locally, with no DELETE (it may belong to the other server), and
           // create fresh.
+          //
+          // Known limit: a foreign upload of exactly the same length, whose
+          // offset is also inside the range, passes this test and is adopted.
+          // A HEAD answer carries no digest, so the mismatch then surfaces at
+          // the completed PATCH: the server answers 460, the checksum ladder
+          // recreates the upload (step 114), and the row ends on this server.
+          // Adding a digest to the HEAD contract would let this test reject it
+          // earlier.
           final headLength = head.uploadLength;
           final headOffset = head.offset;
           final foreign =
