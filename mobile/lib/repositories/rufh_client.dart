@@ -73,7 +73,8 @@ class RufhClient {
     this._httpClient,
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
-    this.appendStallTimeout = const Duration(seconds: 120),
+    // RUFH-FIX [step 138]: 45 s, see appendStallTimeout (issue #36)
+    this.appendStallTimeout = const Duration(seconds: 45),
   });
 
   final http.Client? _httpClient;
@@ -102,6 +103,12 @@ class RufhClient {
   // The only local signal is the request body no longer being pulled; the
   // timer is fed by each 64 KiB body chunk and disarmed once the whole body is
   // out, so a slow response or final re-hash is never aborted.
+  // RUFH-FIX [step 138]: 45 s (was 120 s), set by the owner on 2026-11-12. It
+  // sits above the server idle cut (30 s), so on a plain stall the server
+  // usually answers first, and below the transport write timeout (60 s) and the
+  // Cloudflare edge cut (~100 s), so the app gets its own clean `stalled` (keep
+  // the upload, resume on the next run) before a raw transport error or a 524.
+  // A link that keeps moving, however slowly, never trips it.
   final Duration appendStallTimeout;
   final Logger _logger = Logger('RufhClient');
 

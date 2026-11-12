@@ -791,9 +791,16 @@ void main() {
       expect(result.detail, contains('Connection closed'));
     });
 
+    // RUFH-FIX [step 138]: the default window is 45 s, set by the owner on
+    // 2026-11-12: above the server idle cut (30 s), below the transport write
+    // timeout (60 s) and the Cloudflare edge cut (~100 s) (issue #36).
+    test('the default no-body-progress window is 45 seconds', () {
+      expect(RufhClient().appendStallTimeout, const Duration(seconds: 45));
+    });
+
     // #36: a middlebox that accepts bytes while the server stops committing
     // them leaves the transport timeouts silent. The only local signal is the
-    // body stream no longer being pulled, so the append aborts after 120 s of
+    // body stream no longer being pulled, so the append aborts after 45 s of
     // no body progress and maps to `stalled`, which the worker defers.
     test('a PATCH with no body progress stalls and maps to stalled', () async {
       final sut = RufhClient(httpClient: _AbortHonoringClient(), appendStallTimeout: const Duration(milliseconds: 30));
