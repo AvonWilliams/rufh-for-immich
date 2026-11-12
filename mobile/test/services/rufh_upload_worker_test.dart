@@ -33,6 +33,9 @@ Future<String> _sha1Of(File file) async {
   return base64Encode(digest.bytes);
 }
 
+/// SHA-1 (base64) of a byte list, for a checksum whose bytes are not on disk.
+String _sha1OfBytes(List<int> bytes) => base64Encode(sha1.convert(bytes).bytes);
+
 void main() {
   late Drift db;
 
@@ -2090,6 +2093,46 @@ void main() {
     expect(createCount, 1); // the stale row was discarded and a fresh create ran
 
     await tempDir.delete(recursive: true);
+  });
+
+  test('starts with the fresh hash when the file changed under a same-size reservation', () async {
+    // issue #46: the caller passes its cached checksum and the reservation was
+    // created from it. The bytes changed without the size changing, so the run
+    // must upload under the file's current SHA-1 on the first create, not the
+    // cached one (today the first create is stale and the run needs a 460 and a
+    // second full send to settle).
+    final (dir, file) = await tempFile(100);
+    await seedLocalAsset('local-1');
+    final fresh = await _sha1Of(file);
+    final cached = _sha1OfBytes(List<int>.generate(100, (i) => 250 - i));
+    expect(cached, isNot(fresh));
+    await seedReservation(file, checksum: cached);
+
+    final digests = <String?>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        digests.add(request.headers['repr-digest']);
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'DELETE') {
+        return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+    final result = await runWorker(worker, file, checksum: cached);
+
+    expect(result.isSuccess, true);
+    expect(digests, ['sha=:$fresh:']);
+
+    await dir.delete(recursive: true);
   });
 
   test('live-photo video keys its reservation on reservationKey, not deviceAssetId', () async {

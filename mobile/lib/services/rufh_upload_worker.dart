@@ -146,17 +146,26 @@ class RufhUploadWorker {
       // old one (issue #9). The stored endpoint is not compared: a switch from
       // one URL to another on the same server must resume, not restart
       // (issue #45); a genuinely different server answers 404 to the HEAD.
-      if (row != null && !await _unchanged(row, fileSize, file)) {
-        final discarded = await _discard(key, row, abortTrigger);
-        if (discarded == RufhCancelResult.unknown) {
-          _logger.warning(
-            'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
-          );
-          return UploadResult.deferred(
-            reason: 'The old reservation could not be cancelled; keeping it for the next run',
-          );
+      if (row != null) {
+        final source = await _sourceCheck(row, fileSize, file);
+        if (source.changed) {
+          final discarded = await _discard(key, row, abortTrigger);
+          if (discarded == RufhCancelResult.unknown) {
+            _logger.warning(
+              'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
+            );
+            return UploadResult.deferred(
+              reason: 'The old reservation could not be cancelled; keeping it for the next run',
+            );
+          }
+          row = null;
+          // RUFH-FIX [step 139]: the reservation was created from the caller's
+          // cached checksum. Start the replacement with the file's current
+          // SHA-1 so the run settles without a second full send (issue #46).
+          if (source.checksum != null) {
+            base64Sha1 = source.checksum!;
+          }
         }
-        row = null;
       }
 
       var restarts = 0;
@@ -648,30 +657,34 @@ class RufhUploadWorker {
     // server's final SHA-1 gate. Discard and recreate with the new hash; this
     // touches none of the append counters and costs no restart.
     final row = await _uploads.getByLocalAssetId(key);
-    if (row != null && !await _unchanged(row, fileSize, file)) {
-      _logger.info('upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId outcome=source-changed');
-      final discarded = await _discard(key, row, abortTrigger);
-      if (discarded == RufhCancelResult.unknown) {
-        // No create while the old reservation may survive, and no ladder: the
-        // next run retries the DELETE with the row intact (issue #9).
-        _logger.warning(
-          'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
-        );
-        return _RecoveryResult(
-          outcome: _RecoveryOutcome.failed,
-          result: UploadResult.deferred(
-            reason: 'The old reservation could not be cancelled; keeping it for the next run',
-          ),
-        );
+    if (row != null) {
+      final source = await _sourceCheck(row, fileSize, file);
+      if (source.changed) {
+        _logger.info('upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId outcome=source-changed');
+        final discarded = await _discard(key, row, abortTrigger);
+        if (discarded == RufhCancelResult.unknown) {
+          // No create while the old reservation may survive, and no ladder: the
+          // next run retries the DELETE with the row intact (issue #9).
+          _logger.warning(
+            'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
+          );
+          return _RecoveryResult(
+            outcome: _RecoveryOutcome.failed,
+            result: UploadResult.deferred(
+              reason: 'The old reservation could not be cancelled; keeping it for the next run',
+            ),
+          );
+        }
+        // RUFH-FIX [step 139]: the check already computed the fresh SHA-1; the
+        // restart uses it without a second pass over the file (issue #46).
+        if (source.checksum == null) {
+          return _RecoveryResult(
+            outcome: _RecoveryOutcome.failed,
+            result: UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId'),
+          );
+        }
+        return _RecoveryResult(outcome: _RecoveryOutcome.restart, checksum: source.checksum);
       }
-      final fresh = await _hashFileSha1(file);
-      if (fresh == null) {
-        return _RecoveryResult(
-          outcome: _RecoveryOutcome.failed,
-          result: UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId'),
-        );
-      }
-      return _RecoveryResult(outcome: _RecoveryOutcome.restart, checksum: fresh);
     }
     if (offset == null) {
       // A proxy stripped Upload-Offset: the client never acts on an offset it
@@ -1094,16 +1107,15 @@ class RufhUploadWorker {
     }
   }
 
-  /// True when the file still matches the stored reservation. Size is a cheap
-  /// filter; the SHA-1 is the authority. The mtime is not compared: on iOS the
-  /// file is a temporary export that is deleted after each asset and
-  /// re-exported with a new mtime on the next run (issue #16).
-  Future<bool> _unchanged(RufhUploadEntityData row, int fileSize, File file) async {
-    if (fileSize != row.uploadLength) {
-      return false;
-    }
+  /// Checks the file against a stored reservation. [changed] is false only when
+  /// the size and the SHA-1 both still match; [checksum] is the file's current
+  /// SHA-1, or null when it cannot be hashed. Size is a cheap filter; the SHA-1
+  /// is the authority. The mtime is not compared: on iOS the file is a temporary
+  /// export that is deleted after each asset and re-exported with a new mtime on
+  /// the next run (issue #16).
+  Future<({bool changed, String? checksum})> _sourceCheck(RufhUploadEntityData row, int fileSize, File file) async {
     final fresh = await _hashFileSha1(file);
-    return fresh != null && fresh == row.checksum;
+    return (changed: fileSize != row.uploadLength || fresh != row.checksum, checksum: fresh);
   }
 
   /// Releases a stale or changed reservation. The DELETE runs first and the row
