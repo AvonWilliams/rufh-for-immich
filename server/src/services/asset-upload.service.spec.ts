@@ -2642,7 +2642,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.album.getById).not.toHaveBeenCalled();
     });
 
-    it('should create the asset, then queue the job, then set the file time, then announce it', async () => {
+    // RUFH-FIX [step 132]: the legacy order: the file time is set before the metadata job can read it (issue #109)
+    it('should create the asset, then set the file time, then queue the job, then announce it', async () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
 
@@ -2650,10 +2651,68 @@ describe(AssetUploadService.name, () => {
 
       // no `file` in the event: the quota was charged in the completion transaction, not by the event listener
       expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', { asset });
-      const order = [mocks.assetUpload.complete, mocks.job.queue, mocks.storage.utimes, mocks.event.emit].map(
+      const order = [mocks.assetUpload.complete, mocks.storage.utimes, mocks.job.queue, mocks.event.emit].map(
         (mock) => mock.mock.invocationCallOrder[0],
       );
       expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
+    // RUFH-FIX [step 132]: each effect after the commit has its own try, so one failure does not drop the others
+    // (issue #109)
+    describe('effects after the commit', () => {
+      const videoId = factory.uuid();
+      const albumId = factory.uuid();
+      const sharedLink = { id: factory.uuid(), albumId };
+      const complete = () =>
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024, sharedLink });
+
+      beforeEach(() => {
+        mocks.assetUpload.complete.mockResolvedValue({
+          id: assetId,
+          livePhotoVideoId: videoId,
+          livePhotoVideoHidden: true,
+        } as any);
+        mocks.assetUpload.get.mockResolvedValue(newUpload());
+        mocks.album.getById.mockResolvedValue({ id: albumId, albumUsers: [] } as any);
+      });
+
+      it('should still queue the job and announce the asset when the file time cannot be set', async () => {
+        mocks.storage.utimes.mockRejectedValue(new Error('ENOENT'));
+
+        await expect(complete()).resolves.toBe(true);
+
+        expect(mocks.job.queue).toHaveBeenCalledWith({
+          name: JobName.AssetExtractMetadata,
+          data: { id: assetId, source: 'upload' },
+        });
+        expect(mocks.event.emit).toHaveBeenCalledWith('AlbumUpdate', expect.anything());
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', expect.anything());
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', {
+          assetId: videoId,
+          userId: authStub.user1.user.id,
+        });
+      });
+
+      it('should still announce the asset when the album cannot be announced', async () => {
+        mocks.album.getById.mockRejectedValue(new Error('database down'));
+
+        await expect(complete()).resolves.toBe(true);
+
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetCreate', expect.anything());
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', expect.anything());
+      });
+
+      it('should still announce the hidden video when the asset announcement fails', async () => {
+        mocks.event.emit.mockImplementation(((name: string) =>
+          name === 'AssetCreate' ? Promise.reject(new Error('listener failed')) : Promise.resolve()) as any);
+
+        await expect(complete()).resolves.toBe(true);
+
+        expect(mocks.event.emit).toHaveBeenCalledWith('AssetHide', {
+          assetId: videoId,
+          userId: authStub.user1.user.id,
+        });
+      });
     });
 
     // RUFH-FIX step 60: the hide of the live photo video is announced like asset.util onBeforeLink does (issue #75)

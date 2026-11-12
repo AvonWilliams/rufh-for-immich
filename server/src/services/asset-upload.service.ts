@@ -861,36 +861,50 @@ export class AssetUploadService extends BaseService {
     // RUFH-FIX [step 124]: the upload became an asset (issue #108)
     this.mismatches.forget(id);
 
-    // RUFH-FIX [#59]: queue the metadata job first, right after the asset is committed. A hard crash in the steps
-    // below (setting the file times, announcing the asset) must not lose it: the asset would otherwise be left with
-    // no metadata job queued. The job reads the file, so it does not depend on the file times or the event.
-    const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
-    try {
-      await withRetry(() => this.jobRepository.queue(jobData));
-    } catch (error: any) {
-      // RUFH-FIX [#96]: the asset is already committed, so a queue failure must not answer 500 and make the client
-      // re-upload a stored asset. Log and carry on: the upload succeeded, only the metadata job is lost.
-      this.logger.error(`Failed to queue metadata job for ${id}: ${error.message ?? error}`);
-    }
-
+    // RUFH-FIX [step 132]: the effects after the commit, in the legacy order and each in its own try (issue #109).
+    // The file time is set first, so the metadata job, which stores the file's mtime as `fileModifiedAt`, cannot read
+    // the upload time instead of the client's (legacy: asset-media.service sets it before queueing). The job is queued
+    // in a `finally`, so a failure or a crash while setting the time still leaves it queued (#59). Each announcement
+    // has its own try: before, one shared catch made a failure in an earlier step drop the later events for good,
+    // while the client got 200. The asset is committed and cannot be rolled back (#96), so each failure is logged.
+    const { livePhotoVideoHidden, ...created } = asset;
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
-      const { livePhotoVideoHidden, ...created } = asset;
-      // RUFH-FIX [#89]: a completion through an album shared link inserts the album row inside the transaction, but
-      // nobody was told: only the duplicate path emitted `AlbumUpdate`, so album members' open sessions kept showing
-      // the old album until a reload. Same payload and look-up as addToSharedLink.
-      if (sharedLink?.albumId) {
-        await this.notifyAlbumUpdate(sharedLink.albumId);
-      }
-      await this.eventRepository.emit('AssetCreate', { asset: created });
-      // RUFH-FIX step 60: announce the hide of the live photo video like asset.util `onBeforeLink` (issue #75)
-      if (livePhotoVideoHidden && created.livePhotoVideoId) {
-        await this.eventRepository.emit('AssetHide', { assetId: created.livePhotoVideoId, userId: ownerId });
-      }
     } catch (error: any) {
-      this.logger.error(`onComplete error for ${path}: ${error.message}`);
+      this.logger.error(`Failed to set the file time of ${path}: ${error.message ?? error}`);
+    } finally {
+      const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
+      try {
+        await withRetry(() => this.jobRepository.queue(jobData));
+      } catch (error: any) {
+        // RUFH-FIX [#96]: the asset is already committed, so a queue failure must not answer 500 and make the client
+        // re-upload a stored asset. Log and carry on: the upload succeeded, only the metadata job is lost.
+        this.logger.error(`Failed to queue metadata job for ${id}: ${error.message ?? error}`);
+      }
+    }
+
+    // RUFH-FIX [#89]: a completion through an album shared link inserts the album row inside the transaction, but
+    // nobody was told: only the duplicate path emitted `AlbumUpdate`, so album members' open sessions kept showing
+    // the old album until a reload. Same payload and look-up as addToSharedLink.
+    if (sharedLink?.albumId) {
+      await this.runEffect('AlbumUpdate', id, () => this.notifyAlbumUpdate(sharedLink.albumId!));
+    }
+    await this.runEffect('AssetCreate', id, () => this.eventRepository.emit('AssetCreate', { asset: created }));
+    // RUFH-FIX step 60: announce the hide of the live photo video like asset.util `onBeforeLink` (issue #75)
+    if (livePhotoVideoHidden && created.livePhotoVideoId) {
+      const assetId = created.livePhotoVideoId;
+      await this.runEffect('AssetHide', id, () => this.eventRepository.emit('AssetHide', { assetId, userId: ownerId }));
     }
     return true;
+  }
+
+  // RUFH-FIX [step 132]: one effect after the commit; a failure is logged and does not stop the next one (issue #109)
+  private async runEffect(name: string, id: string, effect: () => Promise<unknown>): Promise<void> {
+    try {
+      await effect();
+    } catch (error: any) {
+      this.logger.error(`Failed to run ${name} after completing upload ${id}: ${error.message ?? error}`);
+    }
   }
 
   // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. The quota
