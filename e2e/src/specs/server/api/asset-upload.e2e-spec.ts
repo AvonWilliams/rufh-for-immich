@@ -1,4 +1,4 @@
-import { AssetVisibility, getMyUser, LoginResponseDto, SharedLinkType } from '@immich/sdk';
+import { AssetVisibility, getMyUser, LoginResponseDto, Permission, SharedLinkType } from '@immich/sdk';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
@@ -1071,7 +1071,9 @@ describe('/upload', () => {
       const content = randomBytes(1024);
       // the declared checksum is that of different bytes, so this request completes with a mismatch
       const declaredChecksum = createHash('sha1').update(randomBytes(1024)).digest('base64');
-      const quotaBefore = (await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) })).quotaUsageInBytes;
+      const { quotaUsageInBytes: quotaBefore } = await getMyUser({
+        headers: asBearerAuth(recoveryQuotaUser.accessToken),
+      });
 
       const { status, headers } = await request(app)
         .post('/upload')
@@ -1090,7 +1092,10 @@ describe('/upload', () => {
       // the row and its quota reservation are gone: the legacy delete still releases the reservation. Polled, because
       // the 460 is sent before `onCancel` finishes, so the first read can still see the reservation.
       await expect
-        .poll(async () => (await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) })).quotaUsageInBytes)
+        .poll(async () => {
+          const { quotaUsageInBytes } = await getMyUser({ headers: asBearerAuth(recoveryQuotaUser.accessToken) });
+          return quotaUsageInBytes;
+        })
         .toBe(quotaBefore);
     });
   });
@@ -1538,6 +1543,126 @@ describe('/upload', () => {
   // an owner upload carries no address, and one link cannot hold more than ten unfinished uploads
   // (issues #112, #14). Each test makes its own user, so the per-user and per-link caps cannot
   // leak between tests.
+  // RUFH-FIX [step 135]: callers that must be refused, end to end: an API key without the upload permission, a guest
+  // of a link that was deleted, and a completion repeated on an unchanged kept upload (issue #111)
+  describe('adversarial callers', () => {
+    it('should refuse every upload route to an API key without asset.upload, and leave the upload alone', async () => {
+      const owner = await utils.userSetup(admin.accessToken, {
+        ...createUserDto.user1,
+        email: 'step135-key-owner@immich.cloud',
+      });
+      const total = randomBytes(2048);
+      const uploadResource = await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
+      const { secret } = await utils.createApiKey(owner.accessToken, [Permission.AssetRead]);
+      const asKey = (test: request.Test) => test.set('x-api-key', secret).set('Upload-Draft-Interop-Version', '8');
+
+      const start = await asKey(request(app).post('/upload'))
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(randomBytes(16)).digest('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', '16')
+        .send(Buffer.alloc(0));
+      const head = await asKey(request(baseUrl).head(uploadResource));
+      const patch = await asKey(request(baseUrl).patch(uploadResource))
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .send(total.subarray(1024));
+      const truncate = await asKey(request(baseUrl).post(`${uploadResource}/truncate`))
+        .set('Upload-Offset', '512')
+        .set('X-Immich-Upload-Expected-Offset', '1024');
+      const cancel = await asKey(request(baseUrl).delete(uploadResource));
+
+      expect([start.status, head.status, patch.status, truncate.status, cancel.status]).toEqual([
+        403, 403, 403, 403, 403,
+      ]);
+      const ownerHead = await headUpload(owner.accessToken, uploadResource);
+      expect(ownerHead.status).toBe(204);
+      expect(ownerHead.headers['upload-offset']).toBe('1024');
+    });
+
+    it('should let an API key with asset.upload start an upload', async () => {
+      const owner = await utils.userSetup(admin.accessToken, {
+        ...createUserDto.user1,
+        email: 'step135-key-upload@immich.cloud',
+      });
+      const { secret } = await utils.createApiKey(owner.accessToken, [Permission.AssetUpload]);
+      const total = randomBytes(64);
+
+      const start = await request(app)
+        .post('/upload')
+        .set('x-api-key', secret)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${createHash('sha1').update(total).digest('base64')}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', total.length.toString())
+        .send(total.subarray(0, 32));
+
+      expect(start.status).toBe(201);
+    });
+
+    it('should refuse the guest of a deleted link, and keep the owner in charge of its upload', async () => {
+      const { owner, link } = await createUploadLink(admin.accessToken, 'step135-revoked@immich.cloud');
+      const total = randomBytes(2048);
+      const start = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
+      expect(start.status).toBe(201);
+      const uploadResource = start.headers['location'];
+
+      const removed = await request(app)
+        .delete(`/shared-links/${link.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`);
+      expect(removed.status).toBe(204);
+
+      const guestHead = await headThroughLink(link.key, uploadResource);
+      const guestStart = await startThroughLink(link.key, randomBytes(64), Buffer.alloc(0), assetData);
+      expect(guestHead.status).toBe(401);
+      expect(guestStart.status).toBe(401);
+      const ownerHead = await headUpload(owner.accessToken, uploadResource);
+      expect(ownerHead.status).toBe(204);
+      expect(ownerHead.headers['upload-offset']).toBe('1024');
+    });
+
+    it('should answer a repeated completion of an unchanged kept upload the same way, and keep it', async () => {
+      const owner = await utils.userSetup(admin.accessToken, {
+        ...createUserDto.user1,
+        email: 'step135-repeat@immich.cloud',
+      });
+      const total = randomBytes(4096);
+      const wrong = createHash('sha1').update(randomBytes(16)).digest('base64');
+      const start = await request(app)
+        .post('/upload')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('X-Immich-Asset-Data', assetData)
+        .set('Repr-Digest', `sha=:${wrong}:`)
+        .set('Upload-Complete', '?0')
+        .set('Upload-Length', total.length.toString())
+        .send(total);
+      expect(start.status).toBe(201);
+      const uploadResource = start.headers['location'];
+      const complete = () =>
+        request(baseUrl)
+          .patch(uploadResource)
+          .set('Authorization', `Bearer ${owner.accessToken}`)
+          .set('Upload-Draft-Interop-Version', '8')
+          .set('Upload-Offset', total.length.toString())
+          .set('Upload-Complete', '?1')
+          .set('x-immich-upload-resume', '?1')
+          .set('Content-Type', 'application/partial-upload')
+          .send(Buffer.alloc(0));
+
+      const first = await complete();
+      const second = await complete();
+
+      expect([first.status, second.status]).toEqual([460, 460]);
+      expect(second.headers['upload-offset']).toBe(first.headers['upload-offset']);
+      expect(second.headers['upload-offset']).toBe(total.length.toString());
+      const head = await headUpload(owner.accessToken, uploadResource);
+      expect(head.status).toBe(204);
+    });
+  });
+
   describe('shared link scope and caps', () => {
     it('should not let a guest reach an owner upload', async () => {
       const { owner, link } = await createUploadLink(admin.accessToken, 'step121-scope-owner@immich.cloud');

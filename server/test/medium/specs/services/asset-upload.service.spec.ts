@@ -112,7 +112,8 @@ type Context = ReturnType<typeof setup>;
 
 const createRes = () => {
   const res: any = {};
-  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType']) {
+  // RUFH-FIX [step 135]: `once` for the refusals that close the request after the answer (issue #111)
+  for (const method of ['status', 'send', 'set', 'setHeader', 'contentType', 'once']) {
     res[method] = vitest.fn().mockReturnValue(res);
   }
   return res;
@@ -820,6 +821,26 @@ describe(AssetUploadService.name, () => {
     expect(again.set).toHaveBeenCalledWith('Location', `/api/upload/${id}`);
     await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+
+  // RUFH-FIX [step 135]: the overflow of issue #105 in its own shape: a guest of an upload link declares the largest
+  // safe integer again and again; nothing is reserved and the owner's legacy upload still works (issue #111)
+  it('should reserve nothing for absurd declared lengths and keep the owner able to upload through legacy', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const linkId = await newLink(test, user.id);
+    const guest = factory.auth({ user: { id: user.id }, sharedLink: { id: linkId, allowUpload: true } });
+
+    for (let i = 0; i < 20; i++) {
+      const res = await refusedStartUpload(test, guest, randomBytes(20), Number.MAX_SAFE_INTEGER);
+      expect(res.status).toHaveBeenCalledWith(413);
+    }
+
+    await expect(getUploads(test, user.id)).resolves.toEqual([]);
+    await expect(getQuota(test, user.id)).resolves.toBe(0);
+    const owner = factory.auth({ user: { id: user.id } });
+    const legacy = await test.legacy.uploadAsset(owner, legacyDto(), legacyFile(randomBytes(20)));
+    expect(legacy.status).toBe(AssetMediaStatus.CREATED);
   });
 
   // RUFH-FIX [step 124]: a repeated empty completion of an unchanged kept file is not hashed again (issue #108)

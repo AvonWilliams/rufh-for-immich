@@ -47,9 +47,10 @@ import { getKyselyDB } from 'test/utils.js';
 // - `AssetHide` IS asserted (the live photo test).
 // - `AssetCreate` payload shape is deliberately not asserted: the legacy path emits `{ asset, file }`, the resumable
 //   path emits `{ asset }` only. The row comparison above covers the asset data.
-// - `AlbumUpdate` is a known gap, deliberately not asserted: a legacy album shared-link upload emits it through
-//   AssetMediaService.addToSharedLink, while the resumable completion inserts `album_asset` directly in the
-//   transaction and emits no `AlbumUpdate`. A client listening for album refreshes would see a difference.
+// - `AlbumUpdate` IS asserted (the album shared-link test): the legacy upload emits it through
+//   AssetMediaService.addToSharedLink, the resumable completion since #89 after its transaction.
+//   RUFH-FIX [step 135]: this comment said the resumable path emitted none, which stopped being true with #89
+//   (issue #111).
 
 let defaultDatabase: Kysely<DB>;
 
@@ -64,6 +65,8 @@ const setup = () => {
     real: [
       // RUFH-FIX [step 128]: both paths now check live-photo access with the same real queries (issue #106)
       AccessRepository,
+      // RUFH-FIX [step 135]: the album look-up behind the AlbumUpdate announcement, as on the legacy side (issue #111)
+      AlbumRepository,
       AssetUploadRepository,
       AssetRepository,
       ConfigRepository,
@@ -540,6 +543,16 @@ describe('legacy upload and resumable upload parity', () => {
     );
     expect(legacyLinkRows).toEqual([]);
     expect(resumableLinkRows).toEqual([]);
+
+    // RUFH-FIX [step 135]: both paths tell the album's open sessions (issue #111)
+    expect(test.legacyCtx.getMock(EventRepository).emit).toHaveBeenCalledWith(
+      'AlbumUpdate',
+      expect.objectContaining({ id: legacyLink.album.id }),
+    );
+    expect(test.ctx.getMock(EventRepository).emit).toHaveBeenCalledWith(
+      'AlbumUpdate',
+      expect.objectContaining({ id: resumableLink.album.id }),
+    );
   });
 
   it('should keep non-default visibility and favorite flags through both paths', async () => {

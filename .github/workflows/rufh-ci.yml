@@ -97,6 +97,14 @@ jobs:
           mise run //server:install
           mise run //server:build
 
+      # RUFH-FIX step 135: the committed OpenAPI spec and TypeScript SDK must be what the built server generates; a
+      # route or DTO change without a regenerated spec and SDK fails here (issue #111). Same commands as the handoff.
+      - name: Check that the OpenAPI spec and the SDK are regenerated
+        run: |
+          (cd server && node ./dist/bin/sync-open-api.js)
+          npx -y oazapfts@7.5.0 --optimistic --argumentStyle=object --useEnumType --allSchemas open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
+          git diff --exit-code -- open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
+
       # The server reads its geodata from IMMICH_BUILD_DATA at bootstrap and
       # throws "Metadata service init failed" when it is absent. The image builds
       # that folder in the base image; this job runs the host build, so it gets a
