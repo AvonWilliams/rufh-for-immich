@@ -43,6 +43,7 @@ class RufhResult {
     this.status, {
     this.uploadId,
     this.offset,
+    this.uploadLength,
     this.assetId,
     this.retryAfterSeconds,
     this.statusCode,
@@ -52,6 +53,11 @@ class RufhResult {
   final RufhStatus status;
   final String? uploadId; // last path segment of Location
   final int? offset; // Upload-Offset
+
+  // RUFH-FIX [step 127]: the total the server holds for this upload, from the
+  // HEAD answer. The worker compares it with the reservation before adopting a
+  // stored id through a new endpoint (issue #45).
+  final int? uploadLength; // Upload-Length
   final String? assetId; // {id} from 200
   final int? retryAfterSeconds; // from Retry-After on 503
   final int? statusCode;
@@ -310,8 +316,11 @@ class RufhClient {
   /// answers 204 with `upload-complete: ?1` and the full offset.
   Future<RufhResult> getOffset({required String uploadId, Future<void>? abortTrigger}) async {
     final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
-    final request = http.AbortableRequest('HEAD', Uri.parse('$_endpoint/upload/$uploadId'), abortTrigger: timeout.trigger)
-      ..headers[hInteropVersion] = '$rufhInteropVersion';
+    final request = http.AbortableRequest(
+      'HEAD',
+      Uri.parse('$_endpoint/upload/$uploadId'),
+      abortTrigger: timeout.trigger,
+    )..headers[hInteropVersion] = '$rufhInteropVersion';
 
     try {
       final response = await _client.send(request).timeout(headTimeout);
@@ -324,7 +333,12 @@ class RufhClient {
         case 204:
           final offset = _parseInt(headers[hUploadOffset]);
           final complete = headers[hUploadComplete] == '?1';
-          return RufhResult(complete ? RufhStatus.completed : RufhStatus.appended, uploadId: uploadId, offset: offset);
+          return RufhResult(
+            complete ? RufhStatus.completed : RufhStatus.appended,
+            uploadId: uploadId,
+            offset: offset,
+            uploadLength: _parseInt(headers[hUploadLength]),
+          );
         case 404:
           return const RufhResult(RufhStatus.notFound, statusCode: 404);
         case 400:
@@ -579,12 +593,14 @@ class _AbortOrTimeout {
       }
     });
     if (abortTrigger != null) {
-      unawaited(abortTrigger.whenComplete(() {
-        if (!_completer.isCompleted) {
-          _timer.cancel();
-          _completer.complete();
-        }
-      }));
+      unawaited(
+        abortTrigger.whenComplete(() {
+          if (!_completer.isCompleted) {
+            _timer.cancel();
+            _completer.complete();
+          }
+        }),
+      );
     }
   }
 

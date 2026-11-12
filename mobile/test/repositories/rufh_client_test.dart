@@ -225,11 +225,9 @@ void main() {
       expect(zero.retryAfterSeconds, 1);
 
       // A missing header is not an explicit delay: the caller keeps its default.
-      final missing = await RufhClient(httpClient: clientReturning(503)).create(
-        totalBytes: 100,
-        base64Sha1: 'AAAA',
-        assetData: _assetData,
-      );
+      final missing = await RufhClient(
+        httpClient: clientReturning(503),
+      ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
       expect(missing.retryAfterSeconds, isNull);
     });
 
@@ -344,11 +342,7 @@ void main() {
           return http.StreamedResponse(
             body,
             entry.key,
-            headers: {
-              'location': '$_endpoint/upload/uuid-x',
-              'upload-offset': '5',
-              'retry-after': '7',
-            },
+            headers: {'location': '$_endpoint/upload/uuid-x', 'upload-offset': '5', 'retry-after': '7'},
           );
         });
         final sut = RufhClient(httpClient: client);
@@ -380,6 +374,27 @@ void main() {
 
       expect(result.status, RufhStatus.completed);
       expect(result.offset, 100);
+    });
+
+    test('exposes upload-length when the server sends it (issue #45)', () async {
+      final client = clientReturning(
+        204,
+        headers: {'upload-offset': '40', 'upload-length': '100', 'upload-complete': '?0'},
+      );
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.uploadLength, 100);
+    });
+
+    test('leaves upload-length null when the server omits it', () async {
+      final client = clientReturning(204, headers: {'upload-offset': '40', 'upload-complete': '?0'});
+      final sut = RufhClient(httpClient: client);
+
+      final result = await sut.getOffset(uploadId: 'uuid-1');
+
+      expect(result.uploadLength, isNull);
     });
 
     test('maps 404 and 400', () async {
