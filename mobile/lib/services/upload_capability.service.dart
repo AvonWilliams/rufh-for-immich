@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
@@ -21,6 +22,16 @@ class UploadCapabilityService {
   // next startup retries.
   static const Duration _probeTimeout = Duration(seconds: 2);
 
+  // RUFH-FIX [step 135]: a login to a changed server probes twice, once from
+  // resolveAndSetEndpoint (the revalidation) and again from saveAuthInfo. The
+  // revalidation marks this, and the login probe skips when it is set. Static
+  // because the two sites construct their own service; a new process starts
+  // unmarked, so the first probe of a session always runs.
+  static bool _revalidatedInProcess = false;
+
+  @visibleForTesting
+  static void resetRevalidationMarker() => _revalidatedInProcess = false;
+
   http.Client get _httpClient => _client ?? NetworkRepository.client;
 
   /// Probes the server's `/upload` endpoint and persists the detected
@@ -29,8 +40,15 @@ class UploadCapabilityService {
   /// Never throws. A failed probe (offline, timeout, 5xx) keeps the cached
   /// decision instead of overwriting it, so a transient outage cannot
   /// downgrade a known-good RUFH capability; the next startup retries.
-  Future<UploadCapability> detect() async {
+  ///
+  /// [skipIfJustRevalidated] is for the login path: pass true when a
+  /// revalidation may already have probed this endpoint moments ago.
+  Future<UploadCapability> detect({bool skipIfJustRevalidated = false}) async {
     final endpoint = Store.get(StoreKey.serverEndpoint, '');
+    if (skipIfJustRevalidated && _revalidatedInProcess && endpoint.isNotEmpty) {
+      _logger.fine('upload.capability probe skipped: endpoint revalidated already');
+      return cached() ?? const UploadCapability(mode: UploadCapabilityMode.legacy);
+    }
     final capability = endpoint.isEmpty
         ? const UploadCapability(mode: UploadCapabilityMode.legacy)
         : await _probe(endpoint);
@@ -67,6 +85,7 @@ class UploadCapabilityService {
     if (previousEndpoint.isEmpty || previousEndpoint == current) {
       return;
     }
+    _revalidatedInProcess = true;
     await detect();
   }
 

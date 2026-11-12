@@ -32,6 +32,8 @@ void main() {
     await db.close();
   });
 
+  setUp(() => UploadCapabilityService.resetRevalidationMarker());
+
   tearDown(() async {
     await Store.clear();
     await Store.put(StoreKey.serverEndpoint, _endpoint);
@@ -336,6 +338,37 @@ void main() {
       expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
       expect(sut.cached()?.maxAppendSize, 1048576);
       expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a login probe after a revalidation does not probe the server again', () async {
+      var requests = 0;
+      final sut = UploadCapabilityService(
+        client: MockClient((request) async {
+          requests++;
+          return http.Response('', 204, headers: {'upload-limit': 'max-append-size=2048'});
+        }),
+      );
+
+      await sut.revalidateAfterEndpointChange('http://lan.immich.app/api');
+      final capability = await sut.detect(skipIfJustRevalidated: true);
+
+      expect(requests, 1);
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(capability.maxAppendSize, 2048);
+    });
+
+    test('a login probe without a prior revalidation still probes', () async {
+      var requests = 0;
+      final sut = UploadCapabilityService(
+        client: MockClient((request) async {
+          requests++;
+          return http.Response('', 204, headers: {'upload-limit': 'max-append-size=2048'});
+        }),
+      );
+
+      await sut.detect(skipIfJustRevalidated: true);
+
+      expect(requests, 1);
     });
 
     test('the first connection does not probe', () async {

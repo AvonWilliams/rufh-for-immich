@@ -153,7 +153,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     // new resume-recover token) is picked up without re-login. detect() never
     // throws and keeps the previous decision when the probe fails, so an
     // offline start neither breaks login nor downgrades a working cache.
-    await _capabilityService.detect();
+    // RUFH-FIX [step 135]: a login to a changed server already probed during
+    // resolveAndSetEndpoint; skip the second probe in that case.
+    await _capabilityService.detect(skipIfJustRevalidated: true);
 
     // Get the deviceid from the store if it exists, otherwise generate a new one
     final String deviceId = Store.tryGet(StoreKey.deviceId) ?? await FlutterUdid.consistentUdid;
