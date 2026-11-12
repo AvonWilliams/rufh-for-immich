@@ -52,6 +52,24 @@ class UploadCapabilityService {
     return capability;
   }
 
+  /// Re-probes after the app resolved a new endpoint. A no-op on the first
+  /// connection (no stored endpoint; `saveAuthInfo` owns that probe) and when
+  /// the resolved URL is unchanged, so a warm resume costs nothing.
+  ///
+  /// The cached decision is deliberately kept until the probe is conclusive:
+  /// the motivating switch (Wi-Fi to mobile data) is exactly when a probe can
+  /// fail, and deleting first would leave RUFH off for the rest of the session
+  /// (issue #44). An inconclusive probe therefore keeps the previous decision,
+  /// and a stale RUFH decision is safe because a stock server answers the
+  /// resumable start with 404 and the upload falls back per item.
+  Future<void> revalidateAfterEndpointChange(String previousEndpoint) async {
+    final current = Store.get(StoreKey.serverEndpoint, '');
+    if (previousEndpoint.isEmpty || previousEndpoint == current) {
+      return;
+    }
+    await detect();
+  }
+
   /// Returns the cached capability, or `null` when absent or unparseable.
   UploadCapability? cached() {
     final raw = Store.tryGet(StoreKey.uploadCapability);

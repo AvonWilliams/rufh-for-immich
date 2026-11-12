@@ -7,6 +7,7 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
 import 'package:logging/logging.dart';
@@ -84,15 +85,19 @@ class ApiService {
   }
 
   Future<String> resolveAndSetEndpoint(String serverUrl) async {
+    final previousEndpoint = Store.tryGet(StoreKey.serverEndpoint);
     final endpoint = await resolveEndpoint(serverUrl);
     setEndpoint(endpoint);
 
     // Save in local database for next startup
     await Store.put(StoreKey.serverEndpoint, endpoint);
 
-    // A different server may support a different upload protocol, so drop any
-    // cached upload capability to force a fresh probe.
-    await Store.delete(StoreKey.uploadCapability);
+    // RUFH-FIX [step 124]: only a real endpoint change can change the upload
+    // protocol. Re-probe then, and keep the cached decision if the probe is
+    // inconclusive; an unchanged URL (every warm resume) costs nothing.
+    if (previousEndpoint != endpoint) {
+      await UploadCapabilityService().revalidateAfterEndpointChange(previousEndpoint ?? '');
+    }
     return endpoint;
   }
 

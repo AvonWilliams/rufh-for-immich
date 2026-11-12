@@ -243,4 +243,74 @@ void main() {
       expect(sut.cached(), isNull);
     });
   });
+
+  group('endpoint change', () {
+    Future<void> seedCapability() => Store.put(
+      StoreKey.uploadCapability,
+      jsonEncode({'mode': 'rufh', 'maxAppendSize': 1048576, 'resumeRecover': true}),
+    );
+
+    test('an unchanged endpoint keeps the cached capability and sends no probe', () async {
+      await seedCapability();
+      var requests = 0;
+      final sut = UploadCapabilityService(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response('', 404);
+        }),
+      );
+
+      await sut.revalidateAfterEndpointChange(_endpoint);
+
+      expect(requests, 0);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('a changed endpoint stores the new server decision', () async {
+      await seedCapability();
+      final sut = serviceWith(clientReturning(404));
+
+      await sut.revalidateAfterEndpointChange('http://lan.immich.app/api');
+
+      expect(sut.cached()?.mode, UploadCapabilityMode.legacy);
+    });
+
+    test('a changed endpoint stores a RUFH decision parsed from the new server', () async {
+      await seedCapability();
+      final sut = serviceWith(clientReturning(204, headers: {'upload-limit': 'max-append-size=2048'}));
+
+      await sut.revalidateAfterEndpointChange('http://lan.immich.app/api');
+
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 2048);
+    });
+
+    test('a failed probe after a change keeps the previous decision', () async {
+      await seedCapability();
+      final sut = UploadCapabilityService(client: MockClient((_) async => throw const SocketException('down')));
+
+      await sut.revalidateAfterEndpointChange('http://lan.immich.app/api');
+
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+      expect(sut.cached()?.resumeRecover, isTrue);
+    });
+
+    test('the first connection does not probe', () async {
+      var requests = 0;
+      final sut = UploadCapabilityService(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response('', 404);
+        }),
+      );
+
+      await sut.revalidateAfterEndpointChange('');
+
+      expect(requests, 0);
+      expect(sut.cached(), isNull);
+    });
+  });
 }
