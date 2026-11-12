@@ -1004,14 +1004,14 @@ class RufhUploadWorker {
         await _uploads.deleteByLocalAssetId(key);
         return _recoverySuccess(uploadId);
       case RufhCancelResult.unknown:
-        // Surface the failure and stop: never create while the old reservation
-        // may survive on the server.
+        // RUFH-FIX [step 137]: never create while the old reservation may
+        // survive on the server. Keep the row and defer, so the next run
+        // retries the cancel with the upload id intact, as the discard path
+        // already does (issue #9 rule).
+        _logger.warning('upload.defer uploadId=$uploadId reason=unconfirmed-cancel');
         return _RecoveryResult(
-          outcome: _RecoveryOutcome.failed,
-          result: UploadResult.error(
-            statusCode: 460,
-            errorMessage: 'Checksum mismatch: the kept upload could not be cancelled',
-          ),
+          outcome: _RecoveryOutcome.deferred,
+          result: UploadResult.deferred(reason: 'The kept upload could not be cancelled; keeping it for the next run'),
         );
     }
   }

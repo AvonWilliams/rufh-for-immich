@@ -3291,6 +3291,47 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('a 460 whose cancel stays unknown defers and keeps the row', () async {
+    final (dir, file) = await tempFile(1000);
+    await seedLocalAsset('local-1');
+    await seedReservation(file);
+
+    var deletes = 0;
+    var creates = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response('', 460);
+      }
+      if (request.method == 'DELETE') {
+        deletes++;
+        return http.Response('', 503);
+      }
+      if (request.method == 'POST') {
+        creates++;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isDeferred, true);
+    expect(result.isSuccess, false);
+    expect(deletes, 2); // one retry, then the item waits for the next run
+    expect(creates, 0);
+    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    expect(row?.uploadUrl, 'uuid-1');
+
+    await dir.delete(recursive: true);
+  });
+
   test('a clean restart reports success when cancel finds the upload completed', () async {
     final (dir, file) = await tempFile(1000);
     await seedLocalAsset('local-1');
