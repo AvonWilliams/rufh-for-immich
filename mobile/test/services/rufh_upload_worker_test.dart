@@ -969,6 +969,52 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('does not adopt a completed HEAD whose length differs', () async {
+    final (dir, file) = await tempFile(100);
+    await seedLocalAsset('local-1');
+    await seedReservation(file, uploadId: 'uuid-1');
+
+    var deletes = 0;
+    var creates = 0;
+    final patchedIds = <String>[];
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response(
+          '',
+          204,
+          headers: {'upload-offset': '100', 'upload-length': '999', 'upload-complete': '?1'},
+        );
+      }
+      if (request.method == 'DELETE') {
+        deletes++;
+        return http.Response('', 204);
+      }
+      if (request.method == 'PATCH') {
+        patchedIds.add(request.url.pathSegments.last);
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'POST') {
+        creates++;
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      return http.Response('', 404);
+    });
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(deletes, 0);
+    expect(creates, 1);
+    expect(patchedIds, isNot(contains('uuid-1')));
+
+    await dir.delete(recursive: true);
+  });
+
   test('keeps the row when the endpoint HEAD times out', () async {
     final (dir, file) = await tempFile(100);
     await seedLocalAsset('local-1');

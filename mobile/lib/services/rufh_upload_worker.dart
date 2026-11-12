@@ -229,31 +229,34 @@ class RufhUploadWorker {
           _logger.info(
             'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}',
           );
+          // RUFH-FIX [step 130]: the row may have been created against a
+          // different endpoint (issue #45). Adopt the stored id only when the
+          // answer describes this file: same upload length and an offset
+          // inside it. The test runs before the switch for every HEAD answer,
+          // including a completed one; otherwise a 204 for a foreign file
+          // would mark the wrong asset uploaded. On a mismatch drop the row
+          // locally, with no DELETE (it may belong to the other server), and
+          // create fresh.
+          final headLength = head.uploadLength;
+          final headOffset = head.offset;
+          final foreign =
+              (headLength != null && headLength != row.uploadLength) ||
+              (headOffset != null && (headOffset < 0 || headOffset > row.uploadLength));
+          if (foreign) {
+            _logger.warning(
+              'upload.stale deviceAssetId=$deviceAssetId uploadId=$uploadId '
+              'headLength=$headLength headOffset=$headOffset rowLength=${row.uploadLength}',
+            );
+            await _uploads.deleteByLocalAssetId(key);
+            row = null;
+            continue;
+          }
           switch (head.status) {
             case RufhStatus.completed:
               await _uploads.deleteByLocalAssetId(key);
               // The upload keeps the id of the asset; see server getUploadStatus.
               return succeed(uploadId, null);
             case RufhStatus.appended:
-              // RUFH-FIX [step 127]: the row may have been created against a
-              // different endpoint (issue #45). Adopt the stored id only when
-              // the answer describes this file: same upload length and an
-              // offset inside it. Otherwise drop the row locally, with no
-              // DELETE (it may belong to the other server), and create fresh.
-              final headLength = head.uploadLength;
-              final headOffset = head.offset;
-              final foreign =
-                  (headLength != null && headLength != row.uploadLength) ||
-                  (headOffset != null && (headOffset < 0 || headOffset > row.uploadLength));
-              if (foreign) {
-                _logger.warning(
-                  'upload.stale deviceAssetId=$deviceAssetId uploadId=$uploadId '
-                  'headLength=$headLength headOffset=$headOffset rowLength=${row.uploadLength}',
-                );
-                await _uploads.deleteByLocalAssetId(key);
-                row = null;
-                continue;
-              }
               offset = headOffset ?? 0;
             case RufhStatus.notFound:
               await _uploads.deleteByLocalAssetId(key);
