@@ -26,6 +26,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # RUFH-FIX step 131: every action of the fork's own workflows must be pinned to a full commit SHA, as upstream
+      # pins its own (issue #110)
+      - name: Check that the fork workflows pin their actions
+        run: |
+          unpinned=$(grep -nE '^\s*(-\s*)?uses:\s' .github/workflows/rufh-*.yml .github/workflows/docker-rufh.yml | grep -vE 'uses:\s+[^@]+@[0-9a-f]{40}(\s|$)' || true)
+          if [ -n "$unpinned" ]; then
+            echo "Actions not pinned to a commit SHA:"
+            echo "$unpinned"
+            exit 1
+          fi
+
       - name: Setup Mise
         uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
         with:
