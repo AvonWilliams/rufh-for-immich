@@ -41,11 +41,6 @@ class RufhUploadWorker {
   /// handful of bytes can exercise every step (issue #37).
   final int minPieceSize;
 
-  /// RUFH-FIX [step 129]: learned piece size, kept for this worker's runs so a
-  /// slow link stays shrunk for the next asset instead of being cut again at
-  /// the full cap (issue #37). In memory only; no schema or Store change.
-  RufhPieceSizer? _pieceSizer;
-
   /// Wait between retries of a HEAD that itself failed (network still down
   /// right after a dropped PATCH). Injectable so tests run without the delay.
   final Duration headRetryDelay;
@@ -102,10 +97,10 @@ class RufhUploadWorker {
     // instead of deleting it.
     final capability = UploadCapabilityService().cached();
     final piece = pieceSize(capability?.maxAppendSize);
-    final sizer = _pieceSizer ??= RufhPieceSizer(start: piece, ceiling: piece, floor: minPieceSize);
-    // The cap can change between runs (a new server or a 413); never stay above
-    // it, but keep the learned piece when it still fits.
-    sizer.clampCeiling(piece);
+    // RUFH-FIX [step 133]: one sizer per upload run. A worker pool shares this
+    // instance across concurrent uploads, so a piece learned by one asset must
+    // not size another asset's pieces.
+    final sizer = RufhPieceSizer(start: piece, ceiling: piece, floor: minPieceSize);
     final resumeRecover = capability?.resumeRecover ?? false;
 
     try {

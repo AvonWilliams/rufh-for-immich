@@ -1344,6 +1344,91 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('two concurrent uploads size pieces independently', () async {
+    final (dirA, fileA) = await tempFile(300);
+    final (dirB, fileB) = await tempFile(300);
+    await seedLocalAsset('local-a');
+    await seedLocalAsset('local-b');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    final piecesA = <(int, int)>[];
+    final piecesB = <(int, int)>[];
+    final aFinished = Completer<void>();
+    var piecesMeasured = 0;
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/assets/bulk-upload-check')) {
+        return http.Response(jsonEncode({'results': <Object>[]}), 200);
+      }
+      if (request.method == 'POST') {
+        final assetData = request.headers['x-immich-asset-data']!;
+        final isB = assetData.contains('local-b');
+        // B runs concurrently with A, but only reaches the server after A
+        // finished, so B's first piece is decided while A's learned size is
+        // still in the worker.
+        if (isB) {
+          await aFinished.future;
+        }
+        final uploadId = isB ? 'uuid-b' : 'uuid-a';
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/$uploadId', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        final uploadId = request.url.pathSegments.last;
+        final pieces = uploadId == 'uuid-b' ? piecesB : piecesA;
+        final offset = int.parse(request.headers['upload-offset']!);
+        final next = offset + request.bodyBytes.length;
+        pieces.add((offset, request.bodyBytes.length));
+        if (next < 300) {
+          return http.Response('', 204, headers: {'upload-offset': '$next'});
+        }
+        return http.Response(jsonEncode({'id': 'asset-$uploadId'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+      stopwatchFactory: () {
+        // A's first piece is slow, which shrinks A's piece to the floor.
+        final slow = piecesMeasured == 0;
+        piecesMeasured++;
+        return _FakeStopwatch(slow ? const Duration(seconds: 61) : Duration.zero);
+      },
+    );
+
+    Future<UploadResult> runOne(File file, String deviceAssetId) => worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: deviceAssetId,
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    final results = await Future.wait([
+      runOne(fileA, 'local-a').whenComplete(() => aFinished.complete()),
+      runOne(fileB, 'local-b'),
+    ]);
+
+    expect(results[0].isSuccess, true);
+    expect(results[1].isSuccess, true);
+    expect(piecesA.take(2), [(0, 200), (200, 100)]);
+    // A's learned size belongs to A's run: B starts at the server cap.
+    expect(piecesB.first, (0, 200));
+
+    await dirA.delete(recursive: true);
+    await dirB.delete(recursive: true);
+  });
+
   test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
