@@ -152,7 +152,12 @@ export class AssetUploadController {
       'The user or the shared link already holds the maximum number of unfinished uploads or reserved bytes; the problem body has the type too-many-unfinished-uploads. Nothing was written.',
   })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
-  @ApiResponse({ status: 413, description: 'The request body is larger than the advertised max-append-size.' })
+  // RUFH-FIX [step 133]: the second 413 of the start (issue #105)
+  @ApiResponse({
+    status: 413,
+    description:
+      'The request body is larger than the advertised max-append-size, or the declared Upload-Length is larger than the largest upload the server takes (problem type max-size-exceeded).',
+  })
   @ApiServiceUnavailableResponse({
     description: 'The upload is busy or too many uploads are running.',
     headers: { 'Retry-After': apiRetryAfter },

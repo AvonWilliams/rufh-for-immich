@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
+import { UPLOAD_MAX_SIZE } from 'src/constants.js';
 import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -876,6 +877,40 @@ describe(AssetUploadService.name, () => {
       expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${existingId}`);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 133]: a declared length above the largest upload the server takes is refused before anything is
+    // reserved (issue #105)
+    it('should refuse a declared length above the largest upload with 413 and reserve nothing', async () => {
+      const res = createRes();
+
+      await sut.startUpload(authStub.user1, newRequest(), res, {
+        ...startDto,
+        uploadComplete: false,
+        contentLength: 0,
+        uploadLength: UPLOAD_MAX_SIZE + 1,
+      });
+
+      expect(res.status).toHaveBeenCalledWith(413);
+      expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
+      expect(res.send).toHaveBeenCalledWith({
+        type: 'https://iana.org/assignments/http-problem-types#max-size-exceeded',
+        title: 'declared upload length exceeds the max size',
+        'max-size': UPLOAD_MAX_SIZE,
+      });
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    it('should take a declared length of exactly the largest upload', async () => {
+      await sut.startUpload(authStub.user1, newRequest(), createRes(), {
+        ...startDto,
+        uploadComplete: false,
+        contentLength: 0,
+        uploadLength: UPLOAD_MAX_SIZE,
+      });
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ size: UPLOAD_MAX_SIZE }));
     });
 
     // RUFH-FIX [step 116]: a guest that collides with an upload its link did not start is refused without an address

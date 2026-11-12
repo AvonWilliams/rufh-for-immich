@@ -27,6 +27,9 @@ export const UPLOAD_MAX_OPEN_PER_USER = 50; // provisional, for review (issue #1
 export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional, for review (issue #112)
 export const UPLOAD_MAX_OPEN_PER_LINK = 10; // provisional, for review (issue #112)
 export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional, for review (issue #112)
+// RUFH-FIX [step 133]: the largest declared Upload-Length a resumable start may claim: the per-user reservation cap,
+// since a larger file could never be reserved anyway. Refused with 413 before anything is reserved (issue #105).
+export const UPLOAD_MAX_SIZE = UPLOAD_MAX_RESERVED_BYTES_PER_USER;
 
 export const ErrorMessages = {
   InconsistentMediaLocation:

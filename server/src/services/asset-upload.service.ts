@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { createHash } from 'node:crypto';
 import { dirname, extname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
+import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
@@ -106,6 +106,15 @@ export class AssetUploadService extends BaseService {
     if (contentLength > maxAppendSize) {
       res.once('finish', () => req.destroy());
       return this.sendAppendTooLarge(res);
+    }
+
+    // RUFH-FIX [step 133]: the declared length is reserved against the owner's usage before any byte arrives, so it
+    // must be one the server could ever take. Above the largest upload it is refused before anything is reserved,
+    // with its own problem type: not 404 or 405 (the app would switch to the legacy upload) and not the quota type
+    // (the app would stop its whole run) (issue #105).
+    if (uploadLength > UPLOAD_MAX_SIZE) {
+      res.once('finish', () => req.destroy());
+      return this.sendMaxSizeExceeded(res);
     }
 
     const started = await this.onStart(auth, dto);
@@ -1103,6 +1112,15 @@ export class AssetUploadService extends BaseService {
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
       title: 'inconsistent length values for upload',
+    });
+  }
+
+  // RUFH-FIX [step 133]: the declared length is above the largest upload the server takes (issue #105)
+  private sendMaxSizeExceeded(res: Response): void {
+    res.status(413).contentType('application/problem+json').send({
+      type: 'https://iana.org/assignments/http-problem-types#max-size-exceeded',
+      title: 'declared upload length exceeds the max size',
+      'max-size': UPLOAD_MAX_SIZE,
     });
   }
 

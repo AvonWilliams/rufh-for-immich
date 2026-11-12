@@ -17318,7 +17318,7 @@
             }
           },
           "413": {
-            "description": "The request body is larger than the advertised max-append-size."
+            "description": "The request body is larger than the advertised max-append-size, or the declared Upload-Length is larger than the largest upload the server takes (problem type max-size-exceeded)."
           },
           "429": {
             "description": "The user or the shared link already holds the maximum number of unfinished uploads or reserved bytes; the problem body has the type too-many-unfinished-uploads. Nothing was written."
