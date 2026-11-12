@@ -98,10 +98,6 @@ class UploadCapabilityService {
     try {
       final request = http.Request('OPTIONS', Uri.parse('$endpoint/upload'));
       final response = await _httpClient.send(request).timeout(_probeTimeout);
-      // A 5xx is a server-side failure, not a statement that RUFH is absent.
-      if (response.statusCode >= 500) {
-        return null;
-      }
       final uploadLimit = response.headers['upload-limit'];
       if (response.statusCode == 204 && uploadLimit != null) {
         return UploadCapability(
@@ -110,11 +106,18 @@ class UploadCapabilityService {
           resumeRecover: _parseResumeRecover(uploadLimit),
         );
       }
+      // RUFH-FIX [step 134]: only 404/405 say the route is absent, which is how
+      // a stock server answers. Any other answer (a 5xx, an auth failure, a
+      // redirect, a 204 without the header) is inconclusive: callers keep the
+      // previous decision instead of downgrading to legacy on it.
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return const UploadCapability(mode: UploadCapabilityMode.legacy);
+      }
     } catch (_) {
       // Probe failure (network error, timeout, unexpected response).
       return null;
     }
-    return const UploadCapability(mode: UploadCapabilityMode.legacy);
+    return null;
   }
 
   /// Parses the `max-append-size` directive out of an `Upload-Limit` header

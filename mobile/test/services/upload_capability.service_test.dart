@@ -104,13 +104,53 @@ void main() {
       expect(sut.cached()?.mode, UploadCapabilityMode.legacy);
     });
 
-    test('204 without upload-limit header is legacy', () async {
-      final sut = serviceWith(clientReturning(204));
+    test('405 is legacy', () async {
+      final sut = serviceWith(clientReturning(405));
 
       final capability = await sut.detect();
 
       expect(capability.mode, UploadCapabilityMode.legacy);
-      expect(capability.maxAppendSize, isNull);
+      expect(sut.cached()?.mode, UploadCapabilityMode.legacy);
+    });
+
+    test('204 without upload-limit header is inconclusive, not legacy', () async {
+      final sut = serviceWith(clientReturning(204));
+
+      final capability = await sut.detect();
+
+      // Nothing said RUFH is absent, so the probe stores nothing.
+      expect(capability.mode, UploadCapabilityMode.legacy);
+      expect(sut.cached(), isNull);
+    });
+
+    test('a 401 is inconclusive, so the cached decision is kept', () async {
+      await Store.put(StoreKey.uploadCapability, jsonEncode({'mode': 'rufh', 'maxAppendSize': 1048576}));
+      final sut = serviceWith(clientReturning(401));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.maxAppendSize, 1048576);
+    });
+
+    test('a redirect is inconclusive, so the cached decision is kept', () async {
+      await Store.put(StoreKey.uploadCapability, jsonEncode({'mode': 'rufh', 'maxAppendSize': 1048576}));
+      final sut = serviceWith(clientReturning(302, headers: {'location': 'http://elsewhere.example/upload'}));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.rufh);
+      expect(sut.cached()?.mode, UploadCapabilityMode.rufh);
+    });
+
+    test('an inconclusive 4xx with no cache stores nothing so the next startup retries', () async {
+      final sut = serviceWith(clientReturning(401));
+
+      final capability = await sut.detect();
+
+      expect(capability.mode, UploadCapabilityMode.legacy);
+      expect(sut.cached(), isNull);
     });
 
     test('upload-limit header without max-append-size is rufh with null size', () async {
