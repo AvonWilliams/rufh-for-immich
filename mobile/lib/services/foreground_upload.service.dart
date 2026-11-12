@@ -427,6 +427,13 @@ class ForegroundUploadService {
           );
         }
 
+        // RUFH-FIX [step 128]: a deferred motion video is resumed by the next
+        // run. Uploading the still now would leave the pair unlinked, so the
+        // whole pair waits (issue #36).
+        if (livePhotoResult.isDeferred) {
+          return;
+        }
+
         if (livePhotoResult.isSuccess && livePhotoResult.remoteAssetId != null) {
           livePhotoVideoId = livePhotoResult.remoteAssetId;
         }

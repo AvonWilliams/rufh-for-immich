@@ -358,6 +358,9 @@ class RufhUploadWorker {
                   // normal path (issue #42). The recovery already deleted the
                   // row, and `succeed` only logs and builds the result.
                   return succeed(uploadId, recovered.result!.remoteAssetId);
+                case _RecoveryOutcome.deferred:
+                  // The resend stalled; the row and the server upload stay.
+                  return recovered.result!;
                 case _RecoveryOutcome.failed:
                   return recovered.result!;
                 case _RecoveryOutcome.resume:
@@ -445,6 +448,13 @@ class RufhUploadWorker {
                 statusCode: result.statusCode,
                 errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
               );
+            case RufhStatus.stalled:
+              // RUFH-FIX [step 128]: no body progress for the whole stall
+              // window. Not a failure and not a cancel: keep the reservation
+              // and the server upload, and let the next run HEAD-resume
+              // (issue #36).
+              _logger.warning('upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=append-stalled');
+              return UploadResult.deferred(reason: 'Upload stalled; the next run resumes it');
             case RufhStatus.quotaExceeded:
               // A quota rejection can arrive on any PATCH that crosses the
               // limit; stop the run the same way a create does (issue #32).
@@ -488,6 +498,11 @@ class RufhUploadWorker {
               await _uploads.deleteByLocalAssetId(key);
               return succeed(uploadId, done.assetId);
             }
+            if (done.status == RufhStatus.stalled) {
+              // Defensive: the empty completing PATCH is never armed, so this
+              // cannot be produced today; defer rather than fail if it ever is.
+              return UploadResult.deferred(reason: 'Upload stalled; the next run resumes it');
+            }
             if (done.status == RufhStatus.checksumMismatch) {
               // RUFH-FIX [step 119]: the completing PATCH itself can be the one
               // that finds the kept upload corrupt (B2). Enter the same
@@ -510,6 +525,8 @@ class RufhUploadWorker {
                   // RUFH-FIX [step 121]: same completion marker as the normal
                   // path for a recovered completing PATCH (issue #42).
                   return succeed(uploadId, recovered.result!.remoteAssetId);
+                case _RecoveryOutcome.deferred:
+                  return recovered.result!;
                 case _RecoveryOutcome.failed:
                   return recovered.result!;
                 case _RecoveryOutcome.resume:
@@ -828,6 +845,14 @@ class RufhUploadWorker {
                 default:
                   return _recoveryError(head);
               }
+            case RufhStatus.stalled:
+              // The ladder resend stalled: leave the upload and the row for the
+              // next run, no clean restart (issue #36).
+              _logger.warning('upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=ladder-stalled');
+              return _RecoveryResult(
+                outcome: _RecoveryOutcome.deferred,
+                result: UploadResult.deferred(reason: 'Upload stalled; the next run resumes it'),
+              );
             case RufhStatus.busy:
               if (++counters.busy >= _maxStalledAppends) {
                 return _cleanRestart(key: key, uploadId: uploadId, reason: 'append-busy', abortTrigger: abortTrigger);
@@ -1083,7 +1108,7 @@ class _AppendCounters {
   int busy = 0;
 }
 
-enum _RecoveryOutcome { success, restart, resume, failed }
+enum _RecoveryOutcome { success, restart, resume, deferred, failed }
 
 /// Next step for the run loop after a checksum-mismatch 460.
 class _RecoveryResult {

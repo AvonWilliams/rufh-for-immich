@@ -26,6 +26,7 @@ enum RufhStatus {
   quotaExceeded, // 400 quota-exceeded type, or the legacy quota message
   busy, // 503, Retry-After
   legacyFallback, // 405
+  stalled, // no body progress on a PATCH for the whole stall window
   failure, // anything else / network error
 }
 
@@ -72,6 +73,7 @@ class RufhClient {
     this._httpClient,
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
+    this.appendStallTimeout = const Duration(seconds: 120),
   });
 
   final http.Client? _httpClient;
@@ -93,6 +95,14 @@ class RufhClient {
   /// timeout maps to `failure`; if the server did create the upload, the next
   /// run's create answers 409 with its address and resumes it.
   final Duration createTimeout;
+
+  // RUFH-FIX [step 128]: no-body-progress window on an append (issue #36).
+  // A middlebox can keep accepting bytes while the server stops committing
+  // them, so neither the transport timeouts nor the server idle timer fire.
+  // The only local signal is the request body no longer being pulled; the
+  // timer is fed by each 64 KiB body chunk and disarmed once the whole body is
+  // out, so a slow response or final re-hash is never aborted.
+  final Duration appendStallTimeout;
   final Logger _logger = Logger('RufhClient');
 
   http.Client get _client => _httpClient ?? NetworkRepository.client;
@@ -236,12 +246,24 @@ class RufhClient {
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
+    final total = end - start + 1;
+    // The empty completing PATCH has no body to watch, so it is never armed.
+    final watchdog = total > 0 ? _StallWatchdog(abortTrigger, appendStallTimeout) : null;
     final request = RufhProgressStreamedRequest(
       'PATCH',
       Uri.parse('$_endpoint/upload/$uploadId'),
-      abortTrigger: abortTrigger,
+      abortTrigger: watchdog?.trigger ?? abortTrigger,
       onProgress: onProgress,
-    )..contentLength = end - start + 1;
+      onChunk: watchdog == null
+          ? null
+          : (bytes, totalBytes) {
+              if (bytes >= totalBytes) {
+                watchdog.disarm();
+              } else {
+                watchdog.reset();
+              }
+            },
+    )..contentLength = total;
     request.headers
       ..[hContentType] = rufhPatchContentType
       ..[hInteropVersion] = '$rufhInteropVersion'
@@ -304,11 +326,22 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
-      // RUFH app #35: only a caller cancel reaches this now; there is no
+      if (watchdog?.stalled ?? false) {
+        _logger.warning(
+          'upload.append uploadId=$uploadId stalled: no body progress for ${appendStallTimeout.inSeconds}s',
+        );
+        return RufhResult(
+          RufhStatus.stalled,
+          detail: 'PATCH stalled: no request progress for ${appendStallTimeout.inSeconds}s',
+        );
+      }
+      // RUFH app #35: only a caller cancel reaches here; there is no
       // append timeout to map to a failure.
       rethrow;
     } on http.ClientException catch (error) {
       return RufhResult(RufhStatus.failure, detail: error.toString());
+    } finally {
+      watchdog?.dispose();
     }
   }
 
@@ -551,17 +584,21 @@ class RufhClient {
 /// A [http.StreamedRequest] that supports abortion and reports upload progress
 /// per byte chunk, mirroring `ProgressMultipartRequest.finalize()`.
 class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortable {
-  RufhProgressStreamedRequest(super.method, super.url, {this.abortTrigger, this.onProgress});
+  RufhProgressStreamedRequest(super.method, super.url, {this.abortTrigger, this.onProgress, this.onChunk});
 
   @override
   final Future<void>? abortTrigger;
 
   final void Function(int bytes, int totalBytes)? onProgress;
 
+  /// Internal per-chunk hook for the stall watchdog. Installed even when the
+  /// caller passed no [onProgress], which is the common case.
+  final void Function(int bytes, int totalBytes)? onChunk;
+
   @override
   http.ByteStream finalize() {
     final byteStream = super.finalize();
-    if (onProgress == null) {
+    if (onProgress == null && onChunk == null) {
       return byteStream;
     }
 
@@ -571,12 +608,71 @@ class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortab
       StreamTransformer.fromHandlers(
         handleData: (List<int> data, EventSink<List<int>> sink) {
           bytes += data.length;
-          onProgress!(bytes, total);
+          onProgress?.call(bytes, total);
+          onChunk?.call(bytes, total);
           sink.add(data);
         },
       ),
     );
     return http.ByteStream(stream);
+  }
+}
+
+/// Composes the caller's abort trigger with a no-body-progress timer.
+///
+/// Every body chunk resets the window; once the whole body is out the timer is
+/// disarmed for good, so a slow response or final re-hash is never aborted.
+/// A completion caused by the caller is never reported as [stalled].
+class _StallWatchdog {
+  _StallWatchdog(Future<void>? abortTrigger, this._timeout) {
+    _arm();
+    if (abortTrigger != null) {
+      unawaited(
+        abortTrigger.whenComplete(() {
+          if (!_completer.isCompleted) {
+            _timer?.cancel();
+            _completer.complete();
+          }
+        }),
+      );
+    }
+  }
+
+  final Duration _timeout;
+  final Completer<void> _completer = Completer<void>();
+  Timer? _timer;
+  bool _stalled = false;
+  bool _disarmed = false;
+
+  Future<void> get trigger => _completer.future;
+  bool get stalled => _stalled;
+
+  void _arm() {
+    _timer?.cancel();
+    _timer = Timer(_timeout, () {
+      if (!_completer.isCompleted) {
+        _stalled = true;
+        _completer.complete();
+      }
+    });
+  }
+
+  /// A body chunk moved: restart the window.
+  void reset() {
+    if (_disarmed || _completer.isCompleted) {
+      return;
+    }
+    _arm();
+  }
+
+  /// The whole body is out: never abort the wait for the response.
+  void disarm() {
+    _disarmed = true;
+    _timer?.cancel();
+  }
+
+  void dispose() {
+    _timer?.cancel();
   }
 }
 

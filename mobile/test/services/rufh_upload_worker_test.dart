@@ -995,6 +995,77 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  // #36: a stalled PATCH is deferred, never failed and never cancelled, so the
+  // reservation and the server upload survive for the next run.
+  test('defers a stalled PATCH, keeping the reservation row and the server upload', () async {
+    final (dir, file) = await tempFile(100);
+    await seedLocalAsset('local-1');
+    final server = _ScriptedClient();
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
+    );
+
+    final result = await runWorker(worker, file);
+
+    expect(result.isDeferred, true);
+    expect(result.isCancelled, false);
+    expect(server.deletes, 0);
+    expect(server.heads, 0); // no in-run HEAD retry after a stall
+    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    expect(row?.uploadUrl, 'uuid-1');
+
+    await dir.delete(recursive: true);
+  });
+
+  test('resumes a deferred upload from the server offset on the next run', () async {
+    final (dir, file) = await tempFile(100);
+    await seedLocalAsset('local-1');
+    final server = _ScriptedClient();
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
+    );
+
+    final checksum = await _sha1Of(file);
+    final first = await runWorker(worker, file, checksum: checksum);
+    expect(first.isDeferred, true);
+
+    server.stallAppends = false;
+    server.headOffset = 40;
+    final appendOffsets = <int>[];
+    server.onAppendOffset = appendOffsets.add;
+    final second = await runWorker(worker, file, checksum: checksum);
+
+    expect(second.isSuccess, true);
+    expect(second.remoteAssetId, 'asset-1');
+    expect(server.creates, 1); // the resumed run reuses the stored id
+    expect(appendOffsets.first, 40);
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await dir.delete(recursive: true);
+  });
+
+  test('defers instead of failing when a ladder resend stalls', () async {
+    final (dir, file) = await tempFile(100);
+    await seedLocalAsset('local-1');
+    await seedReservation(file, uploadId: 'uuid-1');
+    final server = _ScriptedClient(checksumFirst: true);
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
+    );
+
+    final result = await runWorker(worker, file);
+
+    expect(result.isDeferred, true);
+    expect(server.deletes, 0);
+    expect(server.creates, 0);
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await dir.delete(recursive: true);
+  });
+
   test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
@@ -3613,4 +3684,63 @@ void main() {
 
     await dir.delete(recursive: true);
   });
+}
+
+/// Answers create, HEAD, truncate and DELETE normally. An append either never
+/// pulls its body (a stall, ended only by the client's abort trigger) or is
+/// accepted, optionally answering 460 on the first one to enter recovery.
+class _ScriptedClient extends http.BaseClient {
+  _ScriptedClient({this.checksumFirst = false});
+
+  final bool checksumFirst;
+  bool stallAppends = true;
+  int headOffset = 0;
+  int heads = 0;
+  int creates = 0;
+  int deletes = 0;
+  int patches = 0;
+  void Function(int offset)? onAppendOffset;
+
+  http.StreamedResponse _response(int status, [Map<String, String> headers = const {}]) =>
+      http.StreamedResponse(http.ByteStream.fromBytes(const []), status, headers: headers);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final path = request.url.path;
+    if (request.method == 'POST' && path.endsWith('/truncate')) {
+      return Future.value(_response(204, {'upload-offset': '0'}));
+    }
+    if (request.method == 'POST') {
+      creates++;
+      return Future.value(_response(201, {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'}));
+    }
+    if (request.method == 'HEAD') {
+      heads++;
+      return Future.value(
+        _response(204, {'upload-offset': '$headOffset', 'upload-length': '100', 'upload-complete': '?0'}),
+      );
+    }
+    if (request.method == 'DELETE') {
+      deletes++;
+      return Future.value(_response(204));
+    }
+    if (request.method == 'PATCH') {
+      patches++;
+      final isLast = request.headers['upload-complete'] == '?1';
+      if (checksumFirst && patches == 1) {
+        return Future.value(_response(460, {'upload-offset': '100'}));
+      }
+      if (stallAppends) {
+        final trigger = (request as http.Abortable).abortTrigger;
+        return trigger!.then<http.StreamedResponse>((_) => throw http.RequestAbortedException());
+      }
+      onAppendOffset?.call(int.parse(request.headers['upload-offset']!));
+      return Future.value(
+        isLast
+            ? http.StreamedResponse(http.ByteStream.fromBytes(utf8.encode('{"id":"asset-1"}')), 200)
+            : _response(204, {'upload-offset': '100'}),
+      );
+    }
+    return Future.value(_response(404));
+  }
 }

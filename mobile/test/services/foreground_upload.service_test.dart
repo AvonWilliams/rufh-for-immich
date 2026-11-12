@@ -26,6 +26,7 @@ import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -391,6 +392,57 @@ void main() {
         expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
       });
 
+      // #36: an unlinked still would be visible on the timeline beside a
+      // hidden video, so a deferred motion video defers the whole pair.
+      test('a deferred motion video defers the whole pair without uploading the still', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final stillFile = await writeFile('still.heic');
+        final videoFile = await writeFile('motion.mov');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(true);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => stillFile);
+        when(() => mockStorageRepository.getMotionFileForAsset(asset)).thenAnswer((_) async => videoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'live.heic');
+        final errors = <String>[];
+        final stallingSut = ForegroundUploadService(
+          mockUploadRepository,
+          mockStorageRepository,
+          mockBackupRepository,
+          mockConnectivityApi,
+          mockAssetMediaRepository,
+          mockAssetService,
+          db.rufhUploadRepository,
+          rufhWorker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(httpClient: _StallHttpClient(), appendStallTimeout: const Duration(milliseconds: 30)),
+          ),
+        );
+
+        await stallingSut.uploadSingleAsset(
+          asset,
+          null,
+          callbacks: UploadCallbacks(onError: (_, message) => errors.add(message)),
+        );
+
+        expect(errors, isEmpty);
+        verifyNever(
+          () => mockUploadRepository.uploadFile(
+            file: any(named: 'file'),
+            originalFileName: any(named: 'originalFileName'),
+            fields: any(named: 'fields'),
+            cancelToken: any(named: 'cancelToken'),
+            onProgress: any(named: 'onProgress'),
+            logContext: any(named: 'logContext'),
+            fallbackReason: any(named: 'fallbackReason'),
+          ),
+        );
+        final videoRow = await db.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo');
+        expect(videoRow, isNotNull);
+      });
+
       test('a stock upload carries no fallback marker', () async {
         await Store.put(
           StoreKey.uploadCapability,
@@ -714,5 +766,28 @@ class _BlockingForegroundUploadService extends ForegroundUploadService {
     gates.add(gate);
     started.add(asset.id);
     await gate.future;
+  }
+}
+
+/// Answers the create, then lets the PATCH hang with no body progress so the
+/// worker's stall watchdog fires.
+class _StallHttpClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (request.method == 'POST') {
+      return Future.value(
+        http.StreamedResponse(
+          const Stream<List<int>>.empty(),
+          201,
+          headers: {hLocation: 'http://demo.immich.app/api/upload/stall-1', hUploadOffset: '0'},
+          request: request,
+        ),
+      );
+    }
+    final trigger = (request as http.Abortable).abortTrigger;
+    if (trigger == null) {
+      return Completer<http.StreamedResponse>().future;
+    }
+    return trigger.then<http.StreamedResponse>((_) => throw http.RequestAbortedException());
   }
 }

@@ -789,33 +789,102 @@ void main() {
       expect(result.detail, contains('Connection closed'));
     });
 
-    test('passes the caller abort trigger straight through, arming no request cap (app #35)', () async {
-      // The old 75 s appendTimeout wrapped the caller's trigger in its own
-      // timer, so a piece that could not finish inside the cap was cut. The
-      // server ceiling is gone; the transport (60 s read/write) and the
-      // server idle timer (30 s) already bound a stall, so the append must
-      // carry the caller's trigger unchanged.
+    // #36: a middlebox that accepts bytes while the server stops committing
+    // them leaves the transport timeouts silent. The only local signal is the
+    // body stream no longer being pulled, so the append aborts after 120 s of
+    // no body progress and maps to `stalled`, which the worker defers.
+    test('a PATCH with no body progress stalls and maps to stalled', () async {
+      final sut = RufhClient(httpClient: _AbortHonoringClient(), appendStallTimeout: const Duration(milliseconds: 30));
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 99, isLast: false);
+
+      expect(result.status, RufhStatus.stalled);
+      expect(result.detail, contains('stalled'));
+    });
+
+    test('does not stall while the transport keeps pulling chunks', () async {
+      final client = MockClient.streaming((request, bodyStream) async {
+        await bodyStream.drain();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        return http.StreamedResponse(http.ByteStream.fromBytes(const []), 204, headers: {'upload-offset': '100'});
+      });
+      final sut = RufhClient(httpClient: client, appendStallTimeout: const Duration(milliseconds: 30));
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 99, isLast: true);
+
+      expect(result.status, RufhStatus.appended);
+    });
+
+    test('does not abort after the whole body is fed, even when the response is slow', () async {
+      final client = MockClient.streaming((request, bodyStream) async {
+        await bodyStream.drain();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return http.StreamedResponse(http.ByteStream.fromBytes(utf8.encode('{"id":"asset-1"}')), 200);
+      });
+      final sut = RufhClient(httpClient: client, appendStallTimeout: const Duration(milliseconds: 30));
+
+      final result = await sut.append(uploadId: 'uuid-1', offset: 0, file: file, start: 0, end: 99, isLast: true);
+
+      expect(result.status, RufhStatus.completed);
+      expect(result.assetId, 'asset-1');
+    });
+
+    test('never arms the watchdog for the empty completing PATCH', () async {
       Future<void>? capturedTrigger;
       final trigger = Completer<void>().future;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
         await bodyStream.drain();
-        return http.StreamedResponse(http.ByteStream.fromBytes(const []), 204, headers: {'upload-offset': '10'});
+        return http.StreamedResponse(http.ByteStream.fromBytes(utf8.encode('{"id":"asset-1"}')), 200);
       });
-      final sut = RufhClient(httpClient: client);
+      final sut = RufhClient(httpClient: client, appendStallTimeout: const Duration(milliseconds: 30));
 
       final result = await sut.append(
+        uploadId: 'uuid-1',
+        offset: 100,
+        file: file,
+        start: 100,
+        end: 99,
+        isLast: true,
+        abortTrigger: trigger,
+      );
+
+      expect(result.status, RufhStatus.completed);
+      expect(identical(capturedTrigger, trigger), isTrue);
+    });
+
+    test('forwards a caller cancel through the composed trigger (app #35)', () async {
+      // No whole-request cap: the caller's trigger is composed with the stall
+      // watchdog, so completing the caller's trigger still ends the PATCH.
+      final trigger = Completer<void>();
+      final sut = RufhClient(httpClient: _AbortHonoringClient(), appendStallTimeout: const Duration(minutes: 5));
+
+      final pending = sut.append(
         uploadId: 'uuid-1',
         offset: 0,
         file: file,
         start: 0,
-        end: 9,
+        end: 99,
         isLast: false,
-        abortTrigger: trigger,
+        abortTrigger: trigger.future,
       );
+      await Future<void>.delayed(Duration.zero);
+      trigger.complete();
 
-      expect(result.status, RufhStatus.appended);
-      expect(identical(capturedTrigger, trigger), isTrue);
+      await expectLater(pending, throwsA(isA<http.RequestAbortedException>()));
     });
   });
+}
+
+/// A client that never answers and never pulls the request body, so the only
+/// way a PATCH can end is the abort trigger the append arms.
+class _AbortHonoringClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final trigger = (request as http.Abortable).abortTrigger;
+    if (trigger == null) {
+      return Completer<http.StreamedResponse>().future;
+    }
+    return trigger.then<http.StreamedResponse>((_) => throw http.RequestAbortedException());
+  }
 }
