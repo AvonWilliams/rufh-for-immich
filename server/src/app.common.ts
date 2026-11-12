@@ -10,9 +10,10 @@ import { MaintenanceWorkerService } from 'src/maintenance/maintenance-worker.ser
 import { WebSocketAdapter } from 'src/middleware/websocket.adapter.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
+import { TelemetryRepository, bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
 import { ApiService } from 'src/services/api.service.js';
 import { useSwagger } from 'src/utils/misc.js';
+import { countUploadFallbacks } from 'src/utils/upload-fallback.js';
 
 export function configureTelemetry() {
   const { telemetry } = new ConfigRepository().getEnv();
@@ -55,6 +56,20 @@ export async function configureExpress(
   app.use(cookieParser());
   app.use(json({ limit: '10mb' }));
   app.use(urlencoded({ limit: '10mb' }));
+
+  // RUFH-FIX [step 134]: count the legacy uploads the resumable app marks as a fallback (build-plan S10, issue #67).
+  // API only: the maintenance worker has no telemetry and no upload routes. See utils/upload-fallback.ts.
+  if (ssr === ApiService) {
+    const telemetry = app.get(TelemetryRepository);
+    const fallbackLogger = await app.resolve(LoggingRepository);
+    fallbackLogger.setContext('UploadFallback');
+    app.use(
+      countUploadFallbacks((reason) => {
+        telemetry.api.addToCounter(`immich.uploads.legacy_fallbacks.${reason}`, 1);
+        fallbackLogger.log(`Legacy upload made as a fallback from the resumable upload: ${reason}`);
+      }),
+    );
+  }
 
   if (configRepository.isDev()) {
     // RUFH-FIX [#63]: the resumable-upload protocol returns its state in headers (Upload-Offset, Location,
