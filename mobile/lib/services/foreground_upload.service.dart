@@ -205,6 +205,8 @@ class ForegroundUploadService {
 
         if (result.isSuccess) {
           onSuccess?.call(fileId, result.remoteAssetId!);
+        } else if (result.isDeferred) {
+          _logger.info("Deferred share intent $fileId | ${result.errorMessage ?? 'left for the next run'}");
         } else if (!result.isCancelled && result.errorMessage != null) {
           _logger.warning("Error(${result.statusCode}) uploading $fileId", result.error ?? result.errorMessage);
           onError?.call(fileId, result.errorMessage!);
@@ -497,6 +499,11 @@ class ForegroundUploadService {
         await _handleUploadSuccess(asset, result.remoteAssetId!, callbacks);
       } else if (result.isCancelled) {
         _abortRun(cancelToken);
+      } else if (result.isDeferred) {
+        // Not a failure: the reservation is kept and the next run retries.
+        _logger.info(
+          "Deferred ${asset.localId} | $originalFileName | ${result.errorMessage ?? 'left for the next run'}",
+        );
       } else if (result.errorMessage != null) {
         _logger.severe(
           () =>

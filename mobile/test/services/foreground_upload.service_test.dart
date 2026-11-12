@@ -343,6 +343,54 @@ void main() {
         expect(fallbacks, ['not-supported']);
       });
 
+      // #9: an item left for the next run is not an upload error, so the
+      // background retry counter and the UI must not see one.
+      test('a deferred item is not reported as an upload error', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('deferred.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'deferred.jpg');
+        await db.rufhUploadRepository.upsert(
+          RufhUploadEntityCompanion.insert(
+            localAssetId: asset.id,
+            server: 'http://demo.immich.app',
+            uploadUrl: 'uuid-stale',
+            uploadLength: 1,
+            checksum: 'stale-checksum',
+            sourceModifiedAt: DateTime.now(),
+            createdAt: DateTime.now(),
+          ),
+        );
+        final errors = <String>[];
+        final deferredSut = ForegroundUploadService(
+          mockUploadRepository,
+          mockStorageRepository,
+          mockBackupRepository,
+          mockConnectivityApi,
+          mockAssetMediaRepository,
+          mockAssetService,
+          db.rufhUploadRepository,
+          rufhWorker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(httpClient: MockClient((_) async => http.Response('', 503))),
+          ),
+        );
+
+        await deferredSut.uploadSingleAsset(
+          asset,
+          null,
+          callbacks: UploadCallbacks(onError: (_, message) => errors.add(message)),
+        );
+
+        expect(errors, isEmpty);
+        expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
+      });
+
       test('a stock upload carries no fallback marker', () async {
         await Store.put(
           StoreKey.uploadCapability,

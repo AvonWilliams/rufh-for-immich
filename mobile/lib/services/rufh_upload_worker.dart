@@ -127,9 +127,19 @@ class RufhUploadWorker {
 
       var row = await _uploads.getByLocalAssetId(key);
       // Stale across a server switch, or the file changed since CREATE: discard
-      // the old reservation and start fresh.
+      // the old reservation and start fresh. An unconfirmed discard keeps the
+      // row and defers the item: creating now could leave two reservations for
+      // one asset and leak the old one (issue #9).
       if (row != null && (row.server != serverEndpoint || !await _unchanged(row, fileSize, file))) {
-        await _discard(key, row, abortTrigger);
+        final discarded = await _discard(key, row, abortTrigger);
+        if (discarded == RufhCancelResult.unknown) {
+          _logger.warning(
+            'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
+          );
+          return UploadResult.deferred(
+            reason: 'The old reservation could not be cancelled; keeping it for the next run',
+          );
+        }
         row = null;
       }
 
@@ -538,7 +548,20 @@ class RufhUploadWorker {
     final row = await _uploads.getByLocalAssetId(key);
     if (row != null && !await _unchanged(row, fileSize, file)) {
       _logger.info('upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId outcome=source-changed');
-      await _discard(key, row, abortTrigger);
+      final discarded = await _discard(key, row, abortTrigger);
+      if (discarded == RufhCancelResult.unknown) {
+        // No create while the old reservation may survive, and no ladder: the
+        // next run retries the DELETE with the row intact (issue #9).
+        _logger.warning(
+          'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
+        );
+        return _RecoveryResult(
+          outcome: _RecoveryOutcome.failed,
+          result: UploadResult.deferred(
+            reason: 'The old reservation could not be cancelled; keeping it for the next run',
+          ),
+        );
+      }
       final fresh = await _hashFileSha1(file);
       if (fresh == null) {
         return _RecoveryResult(
@@ -973,12 +996,21 @@ class RufhUploadWorker {
     return fresh != null && fresh == row.checksum;
   }
 
-  Future<void> _discard(String deviceAssetId, RufhUploadEntityData row, Future<void>? abortTrigger) async {
+  /// Releases a stale or changed reservation. The DELETE runs first and the row
+  /// is dropped only once the server confirms it: an unconfirmed cancel keeps
+  /// the row with its upload id, so the next run can retry the DELETE instead of
+  /// leaking the reservation and its quota until the server's stale cleanup
+  /// (issue #9). Retries an unknown answer once, like `_cleanRestart`.
+  Future<RufhCancelResult> _discard(String deviceAssetId, RufhUploadEntityData row, Future<void>? abortTrigger) async {
     _logger.info('upload.cancel deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=stale-or-changed');
-    // DELETE first, then drop the row: if the DELETE is interrupted the row
-    // survives so a later run can retry it, instead of leaking the reservation.
-    await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
-    await _uploads.deleteByLocalAssetId(row.localAssetId);
+    var cancelled = await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
+    if (cancelled == RufhCancelResult.unknown) {
+      cancelled = await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
+    }
+    if (cancelled != RufhCancelResult.unknown) {
+      await _uploads.deleteByLocalAssetId(row.localAssetId);
+    }
+    return cancelled;
   }
 
   Future<void> _upsert(
