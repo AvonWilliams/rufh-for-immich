@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -14,6 +15,7 @@ import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
+import 'package:mocktail/mocktail.dart';
 
 const _endpoint = 'http://demo.immich.app/api';
 
@@ -873,6 +875,91 @@ void main() {
 
       await expectLater(pending, throwsA(isA<http.RequestAbortedException>()));
     });
+
+    // Review of #36: dispose() cancelled the timer but left the watchdog
+    // armed, so a body chunk pulled after the append returned re-armed a
+    // timer nobody would ever cancel.
+    test('a late body chunk after the append returns does not re-arm the stall timer', () {
+      fakeAsync((async) {
+        final chunks = StreamController<List<int>>();
+        final mockFile = _MockFile();
+        when(() => mockFile.openRead(0, 10)).thenAnswer((_) => chunks.stream);
+        final client = _PullOneChunkClient();
+        final sut = RufhClient(httpClient: client, appendStallTimeout: const Duration(seconds: 120));
+        RufhResult? result;
+
+        unawaited(
+          sut.append(uploadId: 'uuid-1', offset: 0, file: mockFile, start: 0, end: 9, isLast: false).then((value) {
+            result = value;
+          }),
+        );
+        chunks.add([1, 2]);
+        async.flushMicrotasks();
+
+        expect(result?.status, RufhStatus.appended);
+        expect(async.pendingTimers, isEmpty);
+
+        // The request stream is still open in _PullOneChunkClient. With the
+        // old dispose this chunk re-armed the 120 s window.
+        chunks.add([3, 4]);
+        async.flushMicrotasks();
+        expect(async.pendingTimers, isEmpty);
+
+        unawaited(chunks.close());
+        async.flushMicrotasks();
+        unawaited(client.dispose());
+        async.flushMicrotasks();
+      });
+    });
+
+    test('N appends register at most one listener on the caller cancel future', () async {
+      final caller = _CountingCancelFuture();
+      final sut = RufhClient(httpClient: clientReturning(204, headers: {'upload-offset': '10'}));
+
+      for (var offset = 0; offset < 10; offset += 2) {
+        final result = await sut.append(
+          uploadId: 'uuid-1',
+          offset: offset,
+          file: file,
+          start: offset,
+          end: offset + 1,
+          isLast: false,
+          abortTrigger: caller,
+        );
+        expect(result.status, RufhStatus.appended);
+      }
+
+      // One per run, not one per PATCH: a long run with small pieces must not
+      // grow the caller future's listener list.
+      expect(caller.whenCompleteCalls, 1);
+    });
+
+    test('a caller cancel after the stall timer fired is a cancel, not a stall', () async {
+      final caller = Completer<void>();
+      final release = Completer<void>();
+      final sut = RufhClient(
+        httpClient: _AbortThenThrowClient(release.future),
+        appendStallTimeout: const Duration(milliseconds: 30),
+      );
+
+      final pending = sut.append(
+        uploadId: 'uuid-1',
+        offset: 0,
+        file: file,
+        start: 0,
+        end: 99,
+        isLast: false,
+        abortTrigger: caller.future,
+      );
+
+      // Let the stall timer fire, then cancel before the client surfaces the
+      // abort it caused.
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      caller.complete();
+      release.complete();
+
+      await expectLater(pending, throwsA(isA<http.RequestAbortedException>()));
+    });
   });
 }
 
@@ -886,5 +973,76 @@ class _AbortHonoringClient extends http.BaseClient {
       return Completer<http.StreamedResponse>().future;
     }
     return trigger.then<http.StreamedResponse>((_) => throw http.RequestAbortedException());
+  }
+}
+
+/// Answers 204 after the first body chunk but keeps the request body
+/// subscription open, so a later chunk still reaches the append's `onChunk`.
+class _PullOneChunkClient extends http.BaseClient {
+  StreamSubscription<List<int>>? _subscription;
+
+  Future<void> dispose() async => _subscription?.cancel();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final first = Completer<void>();
+    _subscription = request.finalize().listen((_) {
+      if (!first.isCompleted) {
+        first.complete();
+      }
+    });
+    await first.future;
+    return http.StreamedResponse(
+      const Stream<List<int>>.empty(),
+      204,
+      headers: {'upload-offset': '2', 'upload-complete': '?0'},
+    );
+  }
+}
+
+class _MockFile extends Mock implements File {}
+
+/// Counts listener registrations on the caller's cancel future.
+class _CountingCancelFuture implements Future<void> {
+  final Completer<void> _completer = Completer<void>();
+  int whenCompleteCalls = 0;
+
+  @override
+  Future<void> whenComplete(FutureOr<void> Function() action) {
+    whenCompleteCalls++;
+    return _completer.future.whenComplete(action);
+  }
+
+  @override
+  Future<R> then<R>(FutureOr<R> Function(void value) onValue, {Function? onError}) =>
+      _completer.future.then(onValue, onError: onError);
+
+  @override
+  Future<void> catchError(Function onError, {bool Function(Object error)? test}) =>
+      _completer.future.catchError(onError, test: test);
+
+  @override
+  Stream<void> asStream() => _completer.future.asStream();
+
+  @override
+  Future<void> timeout(Duration timeLimit, {FutureOr<void> Function()? onTimeout}) =>
+      _completer.future.timeout(timeLimit, onTimeout: onTimeout);
+}
+
+/// Waits for the abort trigger, then for [release], then reports the abort.
+/// Lets a test cancel the caller after the stall timer already fired.
+class _AbortThenThrowClient extends http.BaseClient {
+  _AbortThenThrowClient(this.release);
+
+  final Future<void> release;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final trigger = (request as http.Abortable).abortTrigger;
+    if (trigger != null) {
+      await trigger;
+    }
+    await release;
+    throw http.RequestAbortedException();
   }
 }

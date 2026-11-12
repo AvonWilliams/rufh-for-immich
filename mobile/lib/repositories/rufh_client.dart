@@ -105,6 +105,22 @@ class RufhClient {
   final Duration appendStallTimeout;
   final Logger _logger = Logger('RufhClient');
 
+  // RUFH-FIX [step 132]: one cancel signal per caller future, keyed weakly so a
+  // finished run does not keep its future alive. Appends in a run share it
+  // instead of adding a listener per PATCH that is never removed.
+  final Expando<_CancelSignal> _cancelSignals = Expando<_CancelSignal>('rufh.cancel');
+
+  _CancelSignal _cancelSignalFor(Future<void> caller) {
+    final existing = _cancelSignals[caller];
+    if (existing != null) {
+      return existing;
+    }
+    final signal = _CancelSignal();
+    _cancelSignals[caller] = signal;
+    unawaited(caller.whenComplete(signal.cancel));
+    return signal;
+  }
+
   http.Client get _client => _httpClient ?? NetworkRepository.client;
 
   String get _endpoint => Store.get(StoreKey.serverEndpoint);
@@ -247,8 +263,9 @@ class RufhClient {
     void Function(int bytes, int totalBytes)? onProgress,
   }) async {
     final total = end - start + 1;
+    final cancelSignal = abortTrigger == null ? null : _cancelSignalFor(abortTrigger);
     // The empty completing PATCH has no body to watch, so it is never armed.
-    final watchdog = total > 0 ? _StallWatchdog(abortTrigger, appendStallTimeout) : null;
+    final watchdog = total > 0 ? _StallWatchdog(cancelSignal, appendStallTimeout) : null;
     final request = RufhProgressStreamedRequest(
       'PATCH',
       Uri.parse('$_endpoint/upload/$uploadId'),
@@ -326,6 +343,11 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
+      // RUFH-FIX [step 132]: a caller cancel that lands after the stall timer
+      // already fired is still a cancel, not a stall.
+      if (cancelSignal?.cancelled ?? false) {
+        rethrow;
+      }
       if (watchdog?.stalled ?? false) {
         _logger.warning(
           'upload.append uploadId=$uploadId stalled: no body progress for ${appendStallTimeout.inSeconds}s',
@@ -624,17 +646,12 @@ class RufhProgressStreamedRequest extends http.StreamedRequest with http.Abortab
 /// disarmed for good, so a slow response or final re-hash is never aborted.
 /// A completion caused by the caller is never reported as [stalled].
 class _StallWatchdog {
-  _StallWatchdog(Future<void>? abortTrigger, this._timeout) {
+  _StallWatchdog(this._caller, this._timeout) {
     _arm();
-    if (abortTrigger != null) {
-      unawaited(
-        abortTrigger.whenComplete(() {
-          if (!_completer.isCompleted) {
-            _timer?.cancel();
-            _completer.complete();
-          }
-        }),
-      );
+    final caller = _caller;
+    if (caller != null) {
+      _callerListener = _onCallerCancel;
+      caller.addListener(_callerListener!);
     }
   }
 
@@ -643,6 +660,8 @@ class _StallWatchdog {
   Timer? _timer;
   bool _stalled = false;
   bool _disarmed = false;
+  _CancelSignal? _caller;
+  void Function()? _callerListener;
 
   Future<void> get trigger => _completer.future;
   bool get stalled => _stalled;
@@ -671,8 +690,56 @@ class _StallWatchdog {
     _timer?.cancel();
   }
 
+  void _onCallerCancel() {
+    if (!_completer.isCompleted) {
+      _timer?.cancel();
+      _completer.complete();
+    }
+  }
+
   void dispose() {
+    // RUFH-FIX [step 132]: disarm for good and drop the caller listener. The
+    // request stream can still deliver a chunk after the append returned, and
+    // that chunk must not re-arm a timer nobody will cancel.
+    _disarmed = true;
     _timer?.cancel();
+    final listener = _callerListener;
+    if (listener != null) {
+      _caller?.removeListener(listener);
+    }
+    _caller = null;
+    _callerListener = null;
+  }
+}
+
+/// RUFH-FIX [step 132]: the caller's cancel trigger, forwarded to every append
+/// of a run through one shared registration.
+class _CancelSignal {
+  final List<void Function()> _listeners = [];
+  bool _cancelled = false;
+
+  bool get cancelled => _cancelled;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) => _listeners.remove(listener);
+
+  void cancel() {
+    if (_cancelled) {
+      return;
+    }
+    _cancelled = true;
+    final listeners = List.of(_listeners);
+    _listeners.clear();
+    for (final listener in listeners) {
+      listener();
+    }
   }
 }
 
