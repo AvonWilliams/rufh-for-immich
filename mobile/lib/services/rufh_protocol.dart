@@ -52,6 +52,63 @@ int pieceSize(int? serverMaxAppendSize) {
   return rufhDefaultPieceSize;
 }
 
+// RUFH-FIX [step 129]: bounded adaptive piece size (issue #37). A fixed 85 MiB
+// piece is cut at every piece on a link too slow to push it inside the edge's
+// patience; offsets advance but throughput stays below the link rate. The
+// sizer halves on local evidence of a bad link and doubles back after four
+// clean pieces, bounded by the 1 MiB floor and the server cap.
+const int rufhMinPieceSize = 1 * 1024 * 1024; // 1 MiB
+const Duration rufhSlowPiece = Duration(seconds: 60);
+
+/// Holds `(current, cleanStreak, ceiling)` for one worker. Pure state: the
+/// caller supplies the evidence (a cut, a slow piece, a fresh cap).
+class RufhPieceSizer {
+  RufhPieceSizer({required int start, required int ceiling, this.floor = rufhMinPieceSize, this.growAfter = 4})
+    : _ceiling = ceiling,
+      _current = _clampTo(start, ceiling, floor);
+
+  /// The floor is [floor], or the ceiling itself when the server advertises a
+  /// smaller cap (a one-byte cap stays usable).
+  static int _clampTo(int value, int ceiling, int floor) {
+    final lower = floor < ceiling ? floor : ceiling;
+    if (value < lower) {
+      return lower;
+    }
+    return value > ceiling ? ceiling : value;
+  }
+
+  final int floor;
+  final int growAfter;
+  int _current;
+  int _ceiling;
+  int _cleanStreak = 0;
+
+  int get current => _current;
+  int get ceiling => _ceiling;
+
+  /// A transport cut or a slow piece: halve, never below the floor.
+  void shrink() {
+    _current = _clampTo(_current ~/ 2, _ceiling, floor);
+    _cleanStreak = 0;
+  }
+
+  /// An accepted piece with neither a cut nor a slow wait. Four in a row
+  /// double the piece back towards the cap.
+  void recordCleanPiece() {
+    if (++_cleanStreak < growAfter) {
+      return;
+    }
+    _cleanStreak = 0;
+    _current = _clampTo(_current * 2, _ceiling, floor);
+  }
+
+  /// The advertised cap moved (a 413 or a fresh capability read).
+  void clampCeiling(int ceiling) {
+    _ceiling = ceiling;
+    _current = _clampTo(_current, ceiling, floor);
+  }
+}
+
 /// `sha=:<base64 sha1>:` — RFC 9651 byte-sequence digest.
 String toReprDigest(String base64Sha1) => 'sha=:$base64Sha1:';
 

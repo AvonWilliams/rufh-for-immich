@@ -38,6 +38,57 @@ void main() {
     });
   });
 
+  // #37: bounded adaptive piece size. State only, no I/O.
+  group('RufhPieceSizer', () {
+    test('halves after a cut and stops at the 1 MiB floor', () {
+      final sizer = RufhPieceSizer(start: 16 * 1024 * 1024, ceiling: 64 * 1024 * 1024);
+
+      sizer.shrink();
+      expect(sizer.current, 8 * 1024 * 1024);
+      sizer.shrink();
+      sizer.shrink();
+      expect(sizer.current, 2 * 1024 * 1024);
+      sizer.shrink();
+      expect(sizer.current, rufhMinPieceSize);
+      sizer.shrink();
+      expect(sizer.current, rufhMinPieceSize);
+    });
+
+    test('never exceeds the server cap when shrinking or growing', () {
+      final sizer = RufhPieceSizer(start: 4 * 1024 * 1024, ceiling: 4 * 1024 * 1024);
+
+      for (var i = 0; i < 16; i++) {
+        sizer.recordCleanPiece();
+      }
+      expect(sizer.current, 4 * 1024 * 1024);
+
+      // A cap below the floor keeps a tiny cap working.
+      sizer.clampCeiling(1);
+      expect(sizer.current, 1);
+      sizer.shrink();
+      expect(sizer.current, 1);
+    });
+
+    test('doubles after four clean pieces, clamped at the ceiling', () {
+      final sizer = RufhPieceSizer(start: 2 * 1024 * 1024, ceiling: 6 * 1024 * 1024);
+
+      for (var i = 0; i < 3; i++) {
+        sizer.recordCleanPiece();
+      }
+      expect(sizer.current, 2 * 1024 * 1024);
+      sizer.recordCleanPiece();
+      expect(sizer.current, 4 * 1024 * 1024);
+      for (var i = 0; i < 4; i++) {
+        sizer.recordCleanPiece();
+      }
+      expect(sizer.current, 6 * 1024 * 1024);
+      for (var i = 0; i < 4; i++) {
+        sizer.recordCleanPiece();
+      }
+      expect(sizer.current, 6 * 1024 * 1024);
+    });
+  });
+
   group('toReprDigest', () {
     test('wraps a base64 sha1 in sha=: ... :', () {
       expect(toReprDigest('qZk+NkcGgWq6PiVxeFDCbJzQ2J0='), 'sha=:qZk+NkcGgWq6PiVxeFDCbJzQ2J0=:');

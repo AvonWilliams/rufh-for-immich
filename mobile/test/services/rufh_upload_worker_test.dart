@@ -1066,6 +1066,197 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  // #37: bounded adaptive piece size. The sizer starts at the server cap and
+  // only moves on local evidence: a transport cut, a slow piece, or a 413.
+  test('shrinks the piece after a cut and resumes from the server offset', () async {
+    final (dir, file) = await tempFile(800);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    var cut = false;
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'HEAD') {
+        return http.Response(
+          '',
+          204,
+          headers: {'upload-offset': '$serverOffset', 'upload-length': '800', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        if (!cut) {
+          cut = true;
+          serverOffset = offset + 50; // the server kept part of the cut piece
+          throw http.ClientException('connection reset');
+        }
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 800) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(pieces.first, (0, 200));
+    // Halved after the cut, and resumed from the offset the server kept.
+    expect(pieces[1], (50, 100));
+
+    await dir.delete(recursive: true);
+  });
+
+  test('grows the piece back after four clean pieces', () async {
+    final (dir, file) = await tempFile(900);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    var cut = false;
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'HEAD') {
+        return http.Response(
+          '',
+          204,
+          headers: {'upload-offset': '$serverOffset', 'upload-length': '900', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        if (!cut) {
+          cut = true;
+          serverOffset = offset + 50;
+          throw http.ClientException('connection reset');
+        }
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 900) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    // 200 (cut) -> 100 for four clean pieces -> back to the 200-byte cap.
+    expect(pieces.take(6), [(0, 200), (50, 100), (150, 100), (250, 100), (350, 100), (450, 200)]);
+
+    await dir.delete(recursive: true);
+  });
+
+  test('a fully committed but slow piece shrinks the next piece', () async {
+    final (dir, file) = await tempFile(500);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 500) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    var piece = 0;
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+      stopwatchFactory: () => _FakeStopwatch(piece++ == 0 ? const Duration(seconds: 61) : Duration.zero),
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(pieces.first, (0, 200));
+    // The slow piece was accepted, so this is throughput evidence, not a cut.
+    expect(pieces[1], (200, 100));
+
+    await dir.delete(recursive: true);
+  });
+
+  test('a 413 shrinks to the refreshed cap instead of spending the stalled budget', () async {
+    final (dir, file) = await tempFile(700);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 600);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    final pieces = <(int, int)>[];
+    const caps = [500, 400, 300, 200, 100];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        if (pieces.length <= caps.length) {
+          // The edge's cap shrank: refresh the cache before answering 413.
+          final shrunk = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: caps[pieces.length - 1]);
+          await Store.put(StoreKey.uploadCapability, jsonEncode(shrunk.toJson()));
+          return http.Response('', 413);
+        }
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 700) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    // Five 413s would have ended the item if each spent the stalled budget.
+    expect(pieces.take(6), [(0, 600), (0, 500), (0, 400), (0, 300), (0, 200), (0, 100)]);
+
+    await dir.delete(recursive: true);
+  });
+
   test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
@@ -3743,4 +3934,40 @@ class _ScriptedClient extends http.BaseClient {
     }
     return Future.value(_response(404));
   }
+}
+
+/// A Stopwatch whose elapsed time the test sets, so a slow piece can be
+/// simulated without waiting.
+class _FakeStopwatch implements Stopwatch {
+  _FakeStopwatch(this._elapsed);
+
+  Duration _elapsed;
+  bool _running = false;
+
+  @override
+  Duration get elapsed => _elapsed;
+
+  @override
+  int get elapsedMicroseconds => _elapsed.inMicroseconds;
+
+  @override
+  int get elapsedMilliseconds => _elapsed.inMilliseconds;
+
+  @override
+  int get elapsedTicks => _elapsed.inMicroseconds;
+
+  @override
+  int get frequency => 1000000;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  void reset() => _elapsed = Duration.zero;
+
+  @override
+  void start() => _running = true;
+
+  @override
+  void stop() => _running = false;
 }

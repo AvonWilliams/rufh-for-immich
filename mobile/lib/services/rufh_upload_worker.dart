@@ -25,11 +25,26 @@ class RufhUploadWorker {
     RufhClient? client,
     this.headRetryDelay = const Duration(seconds: 5),
     this.recoveryRollbackTiers = defaultRecoveryRollbackTiers,
+    this.stopwatchFactory = Stopwatch.new,
+    this.minPieceSize = rufhMinPieceSize,
   }) : _client = client ?? RufhClient();
 
   final RufhUploadRepository _uploads;
   final RufhClient _client;
   final Logger _logger = Logger('RufhUploadWorker');
+
+  /// Measures one piece for the adaptive sizer. Injectable so a test can
+  /// report a slow piece without waiting a real minute.
+  final Stopwatch Function() stopwatchFactory;
+
+  /// Smallest adaptive piece. Only a test injects a smaller value so a
+  /// handful of bytes can exercise every step (issue #37).
+  final int minPieceSize;
+
+  /// RUFH-FIX [step 129]: learned piece size, kept for this worker's runs so a
+  /// slow link stays shrunk for the next asset instead of being cut again at
+  /// the full cap (issue #37). In memory only; no schema or Store change.
+  RufhPieceSizer? _pieceSizer;
 
   /// Wait between retries of a HEAD that itself failed (network still down
   /// right after a dropped PATCH). Injectable so tests run without the delay.
@@ -87,6 +102,10 @@ class RufhUploadWorker {
     // instead of deleting it.
     final capability = UploadCapabilityService().cached();
     final piece = pieceSize(capability?.maxAppendSize);
+    final sizer = _pieceSizer ??= RufhPieceSizer(start: piece, ceiling: piece, floor: minPieceSize);
+    // The cap can change between runs (a new server or a 413); never stay above
+    // it, but keep the learned piece when it still fits.
+    sizer.clampCeiling(piece);
     final resumeRecover = capability?.resumeRecover ?? false;
 
     try {
@@ -263,7 +282,9 @@ class RufhUploadWorker {
         final counters = _AppendCounters(offset);
         appendLoop:
         while (offset < fileSize) {
-          final end = offset + piece - 1 < fileSize ? offset + piece - 1 : fileSize - 1;
+          final pieceNow = sizer.current;
+          final end = offset + pieceNow - 1 < fileSize ? offset + pieceNow - 1 : fileSize - 1;
+          final watch = stopwatchFactory()..start();
           final result = await _client.append(
             uploadId: uploadId,
             offset: offset,
@@ -275,6 +296,7 @@ class RufhUploadWorker {
             abortTrigger: abortTrigger,
             onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
           );
+          watch.stop();
 
           _logger.info(
             'upload.append deviceAssetId=$deviceAssetId uploadId=$uploadId offset=$offset pieceBytes=${end - offset + 1} isLast=${end == fileSize - 1} status=${result.status.name}',
@@ -282,6 +304,18 @@ class RufhUploadWorker {
 
           switch (result.status) {
             case RufhStatus.appended:
+              // RUFH-FIX [step 129]: a piece that took 60 s is throughput
+              // evidence even when the server accepted it; otherwise it is a
+              // clean piece and four in a row grow the piece back (issue #37).
+              if (watch.elapsed >= rufhSlowPiece) {
+                final before = sizer.current;
+                sizer.shrink();
+                _logger.info(
+                  'upload.shrink deviceAssetId=$deviceAssetId reason=slow-piece from=$before to=${sizer.current}',
+                );
+              } else {
+                sizer.recordCleanPiece();
+              }
               offset = end + 1;
               // Progress clears the busy budget: only consecutive 503s with no
               // accepted append in between count towards the bound (issue #33).
@@ -420,6 +454,29 @@ class RufhUploadWorker {
               await UploadCapabilityService().markLegacy();
               return UploadResult.legacyFallback();
             case RufhStatus.failure:
+              // RUFH-FIX [step 129]: a 413 means the edge's cap shrank after
+              // the capability was read. Re-chunk from the refreshed cap
+              // without spending the stalled budget, which is for a server
+              // that makes no progress (issue #37).
+              if (result.statusCode == 413) {
+                final before = sizer.current;
+                sizer.clampCeiling(pieceSize(UploadCapabilityService().cached()?.maxAppendSize));
+                if (sizer.current < before) {
+                  _logger.info(
+                    'upload.shrink deviceAssetId=$deviceAssetId reason=413 from=$before to=${sizer.current}',
+                  );
+                  break;
+                }
+              }
+              // A transport cut (no status code) is rate evidence: the link
+              // could not carry the piece, so halve it for the next attempt.
+              if (result.statusCode == null) {
+                final before = sizer.current;
+                sizer.shrink();
+                _logger.info(
+                  'upload.shrink deviceAssetId=$deviceAssetId reason=transport-cut from=$before to=${sizer.current}',
+                );
+              }
               // A mid-piece abort (client timeout, network drop) leaves the
               // server holding the bytes it received; HEAD and resume.
               final head = await _getOffset(uploadId, abortTrigger);
