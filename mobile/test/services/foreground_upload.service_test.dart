@@ -261,6 +261,108 @@ void main() {
         expect(assetDataHeaders, hasLength(1));
         expect(assetDataHeaders[0], isNot(contains('visibility')));
       });
+
+      // #67: a real fallback is marked so the server can tell it from the
+      // stock path; the stock path itself is not marked.
+      ForegroundUploadService serviceRefusingRufh(Directory tempDir) => ForegroundUploadService(
+        mockUploadRepository,
+        mockStorageRepository,
+        mockBackupRepository,
+        mockConnectivityApi,
+        mockAssetMediaRepository,
+        mockAssetService,
+        db.rufhUploadRepository,
+        rufhWorker: RufhUploadWorker(
+          uploads: db.rufhUploadRepository,
+          client: RufhClient(httpClient: MockClient((_) async => http.Response('', 404))),
+        ),
+      );
+
+      List<String?> captureFallbackReasons() {
+        final captured = <String?>[];
+        when(
+          () => mockUploadRepository.uploadFile(
+            file: any(named: 'file'),
+            originalFileName: any(named: 'originalFileName'),
+            fields: any(named: 'fields'),
+            cancelToken: any(named: 'cancelToken'),
+            onProgress: any(named: 'onProgress'),
+            logContext: any(named: 'logContext'),
+            fallbackReason: any(named: 'fallbackReason'),
+          ),
+        ).thenAnswer((invocation) async {
+          captured.add(invocation.namedArguments[#fallbackReason] as String?);
+          return UploadResult.success(remoteAssetId: 'remote-${captured.length}');
+        });
+        return captured;
+      }
+
+      test('a refused resumable start marks the still photo retry', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('photo.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'photo.jpg');
+        final fallbacks = captureFallbackReasons();
+
+        await serviceRefusingRufh(tempDir).uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(fallbacks, ['not-supported']);
+      });
+
+      test('a refused resumable start marks both halves of a live photo', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final stillFile = await writeFile('still.heic');
+        final videoFile = await writeFile('motion.mov');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(true);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => stillFile);
+        when(() => mockStorageRepository.getMotionFileForAsset(asset)).thenAnswer((_) async => videoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'live.heic');
+        final fallbacks = captureFallbackReasons();
+
+        await serviceRefusingRufh(tempDir).uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(fallbacks, ['not-supported', 'not-supported']);
+      });
+
+      test('a refused resumable start marks the share intent retry', () async {
+        final file = await writeFile('shared.jpg');
+        when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+        final fallbacks = captureFallbackReasons();
+
+        await serviceRefusingRufh(tempDir).uploadShareIntent([file]);
+
+        expect(fallbacks, ['not-supported']);
+      });
+
+      test('a stock upload carries no fallback marker', () async {
+        await Store.put(
+          StoreKey.uploadCapability,
+          jsonEncode(const UploadCapability(mode: UploadCapabilityMode.legacy).toJson()),
+        );
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('stock.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'photo.jpg');
+        final fallbacks = captureFallbackReasons();
+
+        await sut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(fallbacks, [null]);
+      });
     });
 
     test('corrects the extension when iOS returns a rendered file for a .dng asset', () async {

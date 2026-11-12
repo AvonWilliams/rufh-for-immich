@@ -9,6 +9,7 @@ import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:logging/logging.dart';
 
 final uploadRepositoryProvider = Provider((ref) => UploadRepository());
@@ -65,6 +66,9 @@ class UploadRepository {
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
     Client? httpClient,
+    // RUFH-FIX [step 125]: set only when this POST is a real RUFH fallback, so
+    // the server can tell it apart from the stock path (server issue #67).
+    String? fallbackReason,
   }) async {
     final String savedEndpoint = Store.get(StoreKey.serverEndpoint);
 
@@ -75,6 +79,9 @@ class UploadRepository {
         abortTrigger: cancelToken?.future,
         onProgress: onProgress,
       );
+      if (fallbackReason != null) {
+        request.headers[hUploadFallback] = fallbackReason;
+      }
       request.fields.addAll(fields);
       request.files.add(MultipartFile("assetData", file.openRead(), file.lengthSync(), filename: originalFileName));
       return request;

@@ -30,6 +30,13 @@ const String hRetryAfter = 'retry-after';
 const String hUploadResume = 'x-immich-upload-resume';
 const String vUploadResumeOptIn = '?1';
 
+// RUFH-FIX [step 125]: marks a legacy POST /assets that is a real RUFH fallback
+// (the resumable start answered "not supported"), so the server counts protocol
+// mismatches only. A stock upload that never tried RUFH is the normal path and
+// carries no header.
+const String hUploadFallback = 'x-immich-upload-fallback';
+const String vUploadFallbackNotSupported = 'not-supported';
+
 /// Largest single PATCH the client will send. Bounded by the server's advertised
 /// `max-append-size` (S1 default 100 MiB): 85 MiB leaves headroom under the
 /// tunnel's 100 MB body cap while keeping the number of requests low. Part size

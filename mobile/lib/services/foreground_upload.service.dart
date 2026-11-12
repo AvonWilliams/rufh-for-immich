@@ -24,6 +24,7 @@ import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:logging/logging.dart';
@@ -420,6 +421,7 @@ class ForegroundUploadService {
             cancelToken: cancelToken,
             onProgress: livePhotoProgress,
             logContext: 'livePhotoVideo[${asset.localId}]',
+            fallbackReason: vUploadFallbackNotSupported,
           );
         }
 
@@ -487,6 +489,7 @@ class ForegroundUploadService {
           cancelToken: cancelToken,
           onProgress: progress,
           logContext: 'asset[${asset.localId}]',
+          fallbackReason: vUploadFallbackNotSupported,
         );
       }
 
@@ -547,6 +550,9 @@ class ForegroundUploadService {
       final filename = p.basename(file.path);
       final deviceId = Store.get(StoreKey.deviceId);
 
+      // RUFH-FIX [step 125]: the header marks a real fallback only; the stock
+      // path below is reached with null when RUFH was never attempted.
+      String? fallbackReason;
       if (_isRufh()) {
         final result = await _rufhWorker.run(
           file: file,
@@ -567,6 +573,7 @@ class ForegroundUploadService {
         if (!result.isLegacyFallback) {
           return result;
         }
+        fallbackReason = vUploadFallbackNotSupported;
       }
 
       final fields = {
@@ -586,6 +593,7 @@ class ForegroundUploadService {
         cancelToken: cancelToken,
         onProgress: onProgress,
         logContext: 'shareIntent[$deviceAssetId]',
+        fallbackReason: fallbackReason,
       );
     } catch (e) {
       return UploadResult.error(errorMessage: e.toString());
