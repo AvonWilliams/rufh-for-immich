@@ -805,6 +805,23 @@ describe(AssetUploadService.name, () => {
     });
   });
 
+  // RUFH-FIX [step 130]: restarting an upload when the quota cannot hold a second copy points at the existing upload
+  // (issue #113)
+  it('should point a restart at the existing upload when the quota cannot hold the file twice', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser({ quotaSizeInBytes: 2 * SIZE - 1 });
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const id = await startUpload(test, auth, checksum);
+
+    const again = await refusedStartUpload(test, auth, checksum, SIZE);
+
+    expect(again.status).toHaveBeenCalledWith(409);
+    expect(again.set).toHaveBeenCalledWith('Location', `/api/upload/${id}`);
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+    await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
+  });
+
   // RUFH-FIX [step 124]: a repeated empty completion of an unchanged kept file is not hashed again (issue #108)
   it('should hash a kept upload once when its completion is repeated without new bytes', async () => {
     const test = setup();

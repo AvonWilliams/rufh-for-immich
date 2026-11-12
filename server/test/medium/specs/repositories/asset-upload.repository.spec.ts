@@ -180,6 +180,36 @@ describe(AssetUploadRepository.name, () => {
       }
     });
 
+    // RUFH-FIX [step 130]: a second start of a file that is already being uploaded reaches the checksum constraint,
+    // and so the address of the existing upload, before the quota is asked (issue #113)
+    it('should raise the checksum constraint, not refuse for quota, for a duplicate when the quota is nearly full', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser({ quotaSizeInBytes: 2 * 1234 - 1 });
+      const first = newUpload(user.id);
+      await expect(sut.create(first)).resolves.toBe('created');
+
+      await expect(sut.create({ ...newUpload(user.id), checksum: first.checksum })).rejects.toMatchObject({
+        constraint_name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT,
+      });
+      await expect(getQuota(ctx, user.id)).resolves.toBe(1234);
+
+      await sut.remove(first.id, user.id);
+    });
+
+    it('should still refuse a new file over quota and leave no row', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser({ quotaSizeInBytes: 2 * 1234 - 1 });
+      const first = newUpload(user.id);
+      await sut.create(first);
+      const second = newUpload(user.id);
+
+      await expect(sut.create(second)).resolves.toBe('quota-exceeded');
+
+      await expect(sut.get(second.id, user.id)).resolves.toBeUndefined();
+      await expect(getQuota(ctx, user.id)).resolves.toBe(1234);
+      await sut.remove(first.id, user.id);
+    });
+
     it('should refuse to create the upload and reserve nothing when over quota', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser({ quotaSizeInBytes: 1000 });

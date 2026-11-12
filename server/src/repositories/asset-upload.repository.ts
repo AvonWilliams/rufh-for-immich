@@ -29,6 +29,9 @@ const linkUsable = sql<boolean>`exists (
 // (deleting a link updates the row, which stamps `updatedAt` and would otherwise make it fresh again) (issue #112).
 const revokedGuestUpload = sql<SqlBool>`("asset_upload"."startedByLink" and not ${linkUsable})`;
 
+// RUFH-FIX [step 130]: thrown inside the create transaction to roll the insert back when the quota cannot take it
+class QuotaExceeded extends Error {}
+
 // RUFH-FIX [step 119]: the caps on unfinished uploads, one set per user and one per shared link (issue #112)
 export type UploadCaps = {
   maxOpenPerUser: number;
@@ -69,56 +72,70 @@ export class AssetUploadRepository {
     upload: Insertable<AssetUploadTable> & { id: string },
     caps: UploadCaps = DEFAULT_UPLOAD_CAPS,
   ): Promise<'created' | 'quota-exceeded' | 'too-many-unfinished-uploads'> {
-    return this.db.transaction().execute(async (tx) => {
-      await tx.selectFrom('user').select('id').where('id', '=', upload.ownerId).forUpdate().executeTakeFirst();
+    return this.db
+      .transaction()
+      .execute(async (tx) => {
+        await tx.selectFrom('user').select('id').where('id', '=', upload.ownerId).forUpdate().executeTakeFirst();
 
-      const duplicate = await tx
-        .selectFrom('asset_upload')
-        .select('id')
-        .where('ownerId', '=', upload.ownerId)
-        .where('checksum', '=', upload.checksum)
-        .executeTakeFirst();
-      if (!duplicate) {
-        const size = BigInt(upload.size);
-        const owner = await tx
+        const duplicate = await tx
           .selectFrom('asset_upload')
-          .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
+          .select('id')
           .where('ownerId', '=', upload.ownerId)
-          .where('startedByLink', '=', upload.startedByLink === true)
-          .executeTakeFirstOrThrow();
-        if (
-          Number(owner.count) + 1 > caps.maxOpenPerUser ||
-          BigInt(owner.bytes ?? 0) + size > BigInt(caps.maxBytesPerUser)
-        ) {
-          return 'too-many-unfinished-uploads';
-        }
-        if (upload.sharedLinkId) {
-          const link = await tx
+          .where('checksum', '=', upload.checksum)
+          .executeTakeFirst();
+        if (!duplicate) {
+          const size = BigInt(upload.size);
+          const owner = await tx
             .selectFrom('asset_upload')
             .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
-            .where('sharedLinkId', '=', upload.sharedLinkId)
+            .where('ownerId', '=', upload.ownerId)
+            .where('startedByLink', '=', upload.startedByLink === true)
             .executeTakeFirstOrThrow();
           if (
-            Number(link.count) + 1 > caps.maxOpenPerLink ||
-            BigInt(link.bytes ?? 0) + size > BigInt(caps.maxBytesPerLink)
+            Number(owner.count) + 1 > caps.maxOpenPerUser ||
+            BigInt(owner.bytes ?? 0) + size > BigInt(caps.maxBytesPerUser)
           ) {
             return 'too-many-unfinished-uploads';
           }
+          if (upload.sharedLinkId) {
+            const link = await tx
+              .selectFrom('asset_upload')
+              .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
+              .where('sharedLinkId', '=', upload.sharedLinkId)
+              .executeTakeFirstOrThrow();
+            if (
+              Number(link.count) + 1 > caps.maxOpenPerLink ||
+              BigInt(link.bytes ?? 0) + size > BigInt(caps.maxBytesPerLink)
+            ) {
+              return 'too-many-unfinished-uploads';
+            }
+          }
         }
-      }
 
-      const charged = await tx
-        .updateTable('user')
-        .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
-        .where('id', '=', upload.ownerId)
-        .where(sql<SqlBool>`("quotaSizeInBytes" IS NULL OR "quotaUsageInBytes" + ${upload.size} <= "quotaSizeInBytes")`)
-        .executeTakeFirst();
-      if (Number(charged.numUpdatedRows) === 0) {
-        return 'quota-exceeded';
-      }
-      await tx.insertInto('asset_upload').values(upload).execute();
-      return 'created';
-    });
+        // RUFH-FIX [step 130]: the row goes in before the quota is charged, so a second start of a file that is already
+        // being uploaded meets the checksum constraint first and is answered with the address of the existing upload.
+        // Charged first, it was refused as over quota whenever the remaining quota could not hold the file a second
+        // time, and the client stopped its run instead of resuming (issue #113). A failed charge rolls the insert back.
+        await tx.insertInto('asset_upload').values(upload).execute();
+        const charged = await tx
+          .updateTable('user')
+          .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
+          .where('id', '=', upload.ownerId)
+          .where(
+            sql<SqlBool>`("quotaSizeInBytes" IS NULL OR "quotaUsageInBytes" + ${upload.size} <= "quotaSizeInBytes")`,
+          )
+          .executeTakeFirst();
+        if (Number(charged.numUpdatedRows) === 0) {
+          throw new QuotaExceeded();
+        }
+        return 'created' as const;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof QuotaExceeded) {
+          return 'quota-exceeded' as const;
+        }
+        throw error;
+      });
   }
 
   // RUFH-FIX [#88]: `livePhotoVideoId` is read so the completion can check the motion video before creating the asset
