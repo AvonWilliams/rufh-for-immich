@@ -1258,7 +1258,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('a 413 shrinks to the refreshed cap instead of spending the stalled budget', () async {
+  test('a 413 halves the next piece and does not spend the stalled budget', () async {
     final (dir, file) = await tempFile(700);
     await seedLocalAsset('local-1');
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 600);
@@ -1266,18 +1266,17 @@ void main() {
 
     var serverOffset = 0;
     final pieces = <(int, int)>[];
-    const caps = [500, 400, 300, 200, 100];
     final client = MockClient((request) async {
       if (request.method == 'POST') {
         return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
       }
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset', 'upload-complete': '?0'});
+      }
       if (request.method == 'PATCH') {
         final offset = int.parse(request.headers['upload-offset']!);
         pieces.add((offset, request.bodyBytes.length));
-        if (pieces.length <= caps.length) {
-          // The edge's cap shrank: refresh the cache before answering 413.
-          final shrunk = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: caps[pieces.length - 1]);
-          await Store.put(StoreKey.uploadCapability, jsonEncode(shrunk.toJson()));
+        if (request.bodyBytes.length > 100) {
           return http.Response('', 413);
         }
         serverOffset = offset + request.bodyBytes.length;
@@ -1297,8 +1296,50 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, true);
-    // Five 413s would have ended the item if each spent the stalled budget.
-    expect(pieces.take(6), [(0, 600), (0, 500), (0, 400), (0, 300), (0, 200), (0, 100)]);
+    // Every 413 halved the piece without a HEAD or a spent stall; the cached
+    // capability still says 600, so only the sizer can shrink.
+    expect(pieces.take(4), [(0, 600), (0, 300), (0, 150), (0, 100)]);
+
+    await dir.delete(recursive: true);
+  });
+
+  test('at the floor a 413 ends the run as before', () async {
+    final (dir, file) = await tempFile(700);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var heads = 0;
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'HEAD') {
+        heads++;
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        pieces.add((int.parse(request.headers['upload-offset']!), request.bodyBytes.length));
+        return http.Response('', 413);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, false);
+    expect(result.isDeferred, false);
+    // One 200-byte attempt halves to the floor, then five 100-byte attempts
+    // spend the stalled budget and end the item, as before.
+    expect(pieces.first, (0, 200));
+    expect(pieces.skip(1), everyElement((0, 100)));
+    expect(heads, 5);
 
     await dir.delete(recursive: true);
   });
@@ -1630,7 +1671,9 @@ void main() {
       }
       if (request.method == 'PATCH') {
         patches++;
-        return http.Response('', 413);
+        // A 500, not a 413: a 413 now halves the piece instead of spending
+        // the stalled budget, which is a different path (issue #37 review).
+        return http.Response('', 500);
       }
       if (request.method == 'HEAD') {
         heads++;
@@ -1664,7 +1707,7 @@ void main() {
     );
 
     expect(result.isSuccess, false);
-    expect(result.statusCode, 413);
+    expect(result.statusCode, 500);
     expect(patches, 5);
     expect(heads, 5);
     // The reservation survives so a later run resumes via HEAD.

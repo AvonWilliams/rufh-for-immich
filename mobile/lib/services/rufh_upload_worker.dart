@@ -457,13 +457,14 @@ class RufhUploadWorker {
               await UploadCapabilityService().markLegacy();
               return UploadResult.legacyFallback();
             case RufhStatus.failure:
-              // RUFH-FIX [step 129]: a 413 means the edge's cap shrank after
-              // the capability was read. Re-chunk from the refreshed cap
-              // without spending the stalled budget, which is for a server
-              // that makes no progress (issue #37).
+              // RUFH-FIX [step 131]: a 413 means this piece did not fit. Halve
+              // it and resend without spending the stalled budget, which is
+              // for a server that makes no progress. Nothing refreshes the
+              // cached capability on a 413, so the ceiling cannot shrink; only
+              // the sizer can. At the floor the old failure path takes over.
               if (result.statusCode == 413) {
                 final before = sizer.current;
-                sizer.clampCeiling(pieceSize(UploadCapabilityService().cached()?.maxAppendSize));
+                sizer.shrink();
                 if (sizer.current < before) {
                   _logger.info(
                     'upload.shrink deviceAssetId=$deviceAssetId reason=413 from=$before to=${sizer.current}',
