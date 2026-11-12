@@ -57,9 +57,16 @@ void main() {
     await db.delete(db.localAssetEntity).go();
   });
 
-  Future<void> seedLocalAsset(String id) => db
+  Future<void> seedLocalAsset(String id, {String? checksum}) => db
       .into(db.localAssetEntity)
-      .insert(LocalAssetEntityCompanion.insert(name: 'photo.jpg', type: AssetType.image, id: id));
+      .insert(
+        LocalAssetEntityCompanion.insert(
+          name: 'photo.jpg',
+          type: AssetType.image,
+          id: id,
+          checksum: drift.Value(checksum),
+        ),
+      );
 
   Future<(Directory, File)> tempFile(int size) async {
     final dir = await Directory.systemTemp.createTemp('rufh_worker_test');
@@ -2135,6 +2142,44 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('repairs the local asset checksum when the file no longer matches it', () async {
+    // issue #46: the stale value the caller passed came from the local asset
+    // row, and nothing ever recomputes it. The run that proves it stale must
+    // write the current SHA-1 back, so the next run (and the standard upload,
+    // which reads the same column) sees the right value.
+    final (dir, file) = await tempFile(100);
+    final fresh = await _sha1Of(file);
+    final cached = _sha1OfBytes(List<int>.generate(100, (i) => 250 - i));
+    await seedLocalAsset('local-1', checksum: cached);
+    await seedReservation(file, checksum: cached);
+
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      if (request.method == 'DELETE') {
+        return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      localAssets: db.localAssetRepository,
+      client: RufhClient(httpClient: client),
+    );
+    final result = await runWorker(worker, file, checksum: cached);
+
+    expect(result.isSuccess, true);
+    final row = await (db.select(db.localAssetEntity)..where((e) => e.id.equals('local-1'))).getSingle();
+    expect(row.checksum, fresh);
+
+    await dir.delete(recursive: true);
+  });
+
   test('live-photo video keys its reservation on reservationKey, not deviceAssetId', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final video = File('${tempDir.path}/video.mov');
@@ -3500,6 +3545,7 @@ void main() {
 
     final worker = RufhUploadWorker(
       uploads: db.rufhUploadRepository,
+      localAssets: db.localAssetRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file);
@@ -3509,6 +3555,9 @@ void main() {
     expect(deletes, 1);
     expect(creates, 1);
     expect(reprDigest, 'sha=:${await _sha1Of(file)}:');
+    // issue #46: the run that finds the source changed also repairs the cache.
+    final localRow = await (db.select(db.localAssetEntity)..where((e) => e.id.equals('local-1'))).getSingle();
+    expect(localRow.checksum, await _sha1Of(file));
 
     await dir.delete(recursive: true);
   });

@@ -9,6 +9,7 @@ import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/local_asset.repository.dart';
 import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
@@ -22,6 +23,7 @@ import 'package:logging/logging.dart';
 class RufhUploadWorker {
   RufhUploadWorker({
     required this._uploads,
+    this._localAssets,
     RufhClient? client,
     this.headRetryDelay = const Duration(seconds: 5),
     this.recoveryRollbackTiers = defaultRecoveryRollbackTiers,
@@ -30,6 +32,11 @@ class RufhUploadWorker {
   }) : _client = client ?? RufhClient();
 
   final RufhUploadRepository _uploads;
+
+  /// The app's local asset rows, for repairing a stale cached checksum
+  /// (issue #46). Optional: a worker built without it (share intent, tests)
+  /// skips the repair.
+  final LocalAssetRepository? _localAssets;
   final RufhClient _client;
   final Logger _logger = Logger('RufhUploadWorker');
 
@@ -120,7 +127,8 @@ class RufhUploadWorker {
 
       // repr-digest and the resume guard both use the file's SHA-1. Prefer the
       // caller's cached checksum (background hash) and only re-hash when absent.
-      final initialChecksum = (checksum?.isNotEmpty ?? false) ? checksum! : await _hashFileSha1(file);
+      final cachedChecksum = (checksum?.isNotEmpty ?? false) ? checksum : null;
+      final initialChecksum = cachedChecksum ?? await _hashFileSha1(file);
       if (initialChecksum == null) {
         return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
       }
@@ -149,6 +157,9 @@ class RufhUploadWorker {
       if (row != null) {
         final source = await _sourceCheck(row, fileSize, file);
         if (source.changed) {
+          if (reservationKey == null) {
+            await _repairCachedChecksum(deviceAssetId, cachedChecksum, source.checksum);
+          }
           final discarded = await _discard(key, row, abortTrigger);
           if (discarded == RufhCancelResult.unknown) {
             _logger.warning(
@@ -397,6 +408,8 @@ class RufhUploadWorker {
                 maxAppendSize: capability?.maxAppendSize,
                 counters: counters,
                 deviceAssetId: deviceAssetId,
+                cachedChecksum: cachedChecksum,
+                ownAssetRow: reservationKey == null,
                 onProgress: onProgress,
                 abortTrigger: abortTrigger,
               );
@@ -590,6 +603,8 @@ class RufhUploadWorker {
                 maxAppendSize: capability?.maxAppendSize,
                 counters: counters,
                 deviceAssetId: deviceAssetId,
+                cachedChecksum: cachedChecksum,
+                ownAssetRow: reservationKey == null,
                 onProgress: onProgress,
                 abortTrigger: abortTrigger,
               );
@@ -650,6 +665,8 @@ class RufhUploadWorker {
     required int? maxAppendSize,
     required _AppendCounters counters,
     required String deviceAssetId,
+    required String? cachedChecksum,
+    required bool ownAssetRow,
     void Function(int bytes, int totalBytes)? onProgress,
     required Future<void>? abortTrigger,
   }) async {
@@ -661,6 +678,9 @@ class RufhUploadWorker {
       final source = await _sourceCheck(row, fileSize, file);
       if (source.changed) {
         _logger.info('upload.recover deviceAssetId=$deviceAssetId uploadId=$uploadId outcome=source-changed');
+        if (ownAssetRow) {
+          await _repairCachedChecksum(deviceAssetId, cachedChecksum, source.checksum);
+        }
         final discarded = await _discard(key, row, abortTrigger);
         if (discarded == RufhCancelResult.unknown) {
           // No create while the old reservation may survive, and no ladder: the
@@ -1116,6 +1136,19 @@ class RufhUploadWorker {
   Future<({bool changed, String? checksum})> _sourceCheck(RufhUploadEntityData row, int fileSize, File file) async {
     final fresh = await _hashFileSha1(file);
     return (changed: fileSize != row.uploadLength || fresh != row.checksum, checksum: fresh);
+  }
+
+  /// RUFH-FIX [step 140]: the caller's checksum came from the local asset row,
+  /// which is written once and never recomputed. When this run proves it stale,
+  /// write the file's current SHA-1 back through the same repository the hash
+  /// service uses, so later runs and the standard upload see the right value
+  /// (issue #46).
+  Future<void> _repairCachedChecksum(String localAssetId, String? cached, String? fresh) async {
+    if (_localAssets == null || cached == null || fresh == null || fresh == cached) {
+      return;
+    }
+    await _localAssets.updateHashes({localAssetId: fresh});
+    _logger.info('upload.checksum-repaired deviceAssetId=$localAssetId');
   }
 
   /// Releases a stale or changed reservation. The DELETE runs first and the row

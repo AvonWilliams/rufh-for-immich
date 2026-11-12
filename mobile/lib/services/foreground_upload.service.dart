@@ -43,15 +43,18 @@ class UploadCallbacks {
 }
 
 final foregroundUploadServiceProvider = Provider((ref) {
+  final db = ref.watch(driftProvider);
   // ignore: dispose-provided-instances
   return ForegroundUploadService(
     ref.watch(uploadRepositoryProvider),
     ref.watch(storageRepositoryProvider),
-    ref.watch(driftProvider).backupRepository,
+    db.backupRepository,
     ref.watch(connectivityApiProvider),
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
-    ref.watch(driftProvider).rufhUploadRepository,
+    db.rufhUploadRepository,
+    // RUFH-FIX [step 140]: the worker repairs a stale cached checksum (issue #46).
+    rufhWorker: RufhUploadWorker(uploads: db.rufhUploadRepository, localAssets: db.localAssetRepository),
   );
 });
 
