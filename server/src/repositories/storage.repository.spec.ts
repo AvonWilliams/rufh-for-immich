@@ -3,7 +3,11 @@ import { R_OK } from 'node:constants';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
+import { createWriteStream as nodeCreateWriteStream } from 'node:fs';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { vitest } from 'vitest';
 import { CrawlOptionsDto } from 'src/dtos/library.dto.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -392,6 +396,70 @@ describe(StorageRepository.name, () => {
       vitest.spyOn(fs, 'open').mockRejectedValue(error);
 
       await expect(sut.truncateAndSync('/data/upload/missing.bin', 0)).rejects.toBe(error);
+    });
+  });
+
+  // RUFH-FIX [step 141]: the 1 MiB stream buffer was added for resumable-upload writes; every other caller must get
+  // Node's default again (issue #83).
+  describe('write stream buffer', () => {
+    let folder: string;
+
+    beforeEach(async () => {
+      folder = await fs.mkdtemp(join(tmpdir(), 'storage-buffer-'));
+    });
+
+    afterEach(async () => {
+      vitest.restoreAllMocks();
+      await fs.rm(folder, { recursive: true, force: true });
+    });
+
+    const nodeDefaultBuffer = async () => {
+      const probe = nodeCreateWriteStream(join(folder, 'probe.bin'));
+      const size = probe.writableHighWaterMark;
+      probe.end();
+      await once(probe, 'finish');
+      return size;
+    };
+
+    it('should give an ordinary caller the Node default buffer', async () => {
+      const stream = sut.createWriteStream(join(folder, 'plain.bin'));
+      const size = stream.writableHighWaterMark;
+      stream.end();
+      await once(stream, 'finish');
+
+      expect(size).toBe(await nodeDefaultBuffer());
+      expect(size).toBeLessThan(1024 * 1024);
+    });
+
+    it('should give an ordinary appender the Node default buffer', async () => {
+      const stream = sut.createOrAppendWriteStream(join(folder, 'plain-append.bin'));
+      const size = stream.writableHighWaterMark;
+      stream.end();
+      await once(stream, 'finish');
+
+      expect(size).toBe(await nodeDefaultBuffer());
+      expect(size).toBeLessThan(1024 * 1024);
+    });
+
+    it('should use 1 MiB when the upload path asks for it', async () => {
+      const stream = sut.createWriteStream(join(folder, 'upload.bin'), { flush: true, highWaterMark: 1024 * 1024 });
+      const size = stream.writableHighWaterMark;
+      stream.end();
+      await once(stream, 'finish');
+
+      expect(size).toBe(1024 * 1024);
+    });
+
+    it('should use 1 MiB for an upload append when asked', async () => {
+      const stream = sut.createOrAppendWriteStream(join(folder, 'upload-append.bin'), {
+        flush: true,
+        highWaterMark: 1024 * 1024,
+      });
+      const size = stream.writableHighWaterMark;
+      stream.end();
+      await once(stream, 'finish');
+
+      expect(size).toBe(1024 * 1024);
     });
   });
 

@@ -29,6 +29,9 @@ import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-m
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
+// RUFH-FIX [step 141]: per-write buffer for resumable-upload streams, where a part can arrive in large pieces. It is
+// not a default for other writers (issue #83).
+const UPLOAD_STREAM_BUFFER = 1024 * 1024;
 type CompletionData = {
   id: string;
   path: string;
@@ -192,9 +195,10 @@ export class AssetUploadService extends BaseService {
       // done before `pipe`'s wait settles: before the lock is released and before the answer is sent. Cost: one
       // fsync per request that writes data. Alternatives not taken: flush only parts above a size or at most every
       // N seconds (a tuning value, and a weaker promise); a setting to turn it off; leave it to the final checksum.
+      // RUFH-FIX [step 141]: the 1 MiB stream buffer stays on this path only; other callers use the Node default (#83)
       const writeStream = isDuplicate
-        ? this.storageRepository.createWriteStream(path, { flush: true })
-        : this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+        ? this.storageRepository.createWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER })
+        : this.storageRepository.createOrAppendWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER });
       // RUFH-FIX step 85: only the idle timeout applies. A request that keeps making progress is never cut, however
       // long it takes; the timer frees the upload lock when a client stalls, it does not bound a working part (#95).
       armUploadRequestTimers(req, {
@@ -341,7 +345,11 @@ export class AssetUploadService extends BaseService {
       }
 
       // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
-      const writeStream = this.storageRepository.createOrAppendWriteStream(path, { flush: true });
+      // RUFH-FIX [step 141]: the 1 MiB stream buffer stays on this path only (issue #83)
+      const writeStream = this.storageRepository.createOrAppendWriteStream(path, {
+        flush: true,
+        highWaterMark: UPLOAD_STREAM_BUFFER,
+      });
       // RUFH-BUILD [S10]: count a resume — a PATCH that writes data to an existing upload (issue #67).
       this.telemetryRepository.api.addToCounter('immich.uploads.resumes', 1);
       // RUFH-FIX step 85: only the idle timeout applies (see startUpload, issue #95).

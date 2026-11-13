@@ -990,7 +990,11 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id, undefined);
-      expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
+      // RUFH-FIX [step 141]: the large stream buffer is opt-in and only the upload path asks for it (issue #83)
+      expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, {
+        flush: true,
+        highWaterMark: 1024 * 1024,
+      });
       expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
         existingId,
         AssetType.Image,
@@ -1080,7 +1084,11 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
       // RUFH-FIX [step 24]: was `{ flush: false }`, a part that is not the last is flushed now
-      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, { flush: true });
+      // RUFH-FIX [step 141]: the large stream buffer is opt-in and only the upload path asks for it (issue #83)
+      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, {
+        flush: true,
+        highWaterMark: 1024 * 1024,
+      });
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
       expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();

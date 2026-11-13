@@ -81,14 +81,16 @@ export class StorageRepository {
     return fs.writeFile(filepath, buffer, { flag: 'wx' });
   }
 
-  createWriteStream(filepath: string, options?: { flush: boolean }): Writable {
+  // RUFH-FIX [step 141]: the 1 MiB buffer was introduced for resumable-upload writes only. Keep it opt-in so every
+  // other caller gets Node's default (issue #83).
+  createWriteStream(filepath: string, options?: { flush: boolean; highWaterMark?: number }): Writable {
     const flush = options?.flush ?? true;
-    return createWriteStream(filepath, { flags: 'w', flush, highWaterMark: 1024 * 1024 });
+    return createWriteStream(filepath, { flags: 'w', flush, highWaterMark: options?.highWaterMark });
   }
 
-  createOrAppendWriteStream(filepath: string, options?: { flush: boolean }): Writable {
+  createOrAppendWriteStream(filepath: string, options?: { flush: boolean; highWaterMark?: number }): Writable {
     const flush = options?.flush ?? true;
-    return createWriteStream(filepath, { flags: 'a', flush, highWaterMark: 1024 * 1024 });
+    return createWriteStream(filepath, { flags: 'a', flush, highWaterMark: options?.highWaterMark });
   }
 
   // RUFH-FIX step 84: make everything written to the stream so far durable (issue #94). The append path calls this at
