@@ -1695,7 +1695,26 @@ describe(AssetUploadService.name, () => {
       await sut.getUploadStatus(authStub.user1, createRes(), id, { version: 8, peek: true } as any);
 
       expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
-      expect(mocks.database.withUuidLock).toHaveBeenCalled();
+      // RUFH-FIX [step 146]: and it does not wait for the upload lock a running PATCH holds
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 146]: the lock a running PATCH holds must not delay or refuse a peek (issue #102)
+    it('should answer a peek without taking the upload lock', async () => {
+      const res = createRes();
+      const held = new PassThrough();
+      (sut as any).activeRequests.set(id, holdUploadRequest(held));
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+      // a PATCH holds the lock for the whole piece: the callback never runs while it is open
+      mocks.database.withUuidLock.mockImplementation(() => new Promise(() => {}));
+
+      await sut.getUploadStatus(authStub.user1, res, id, { version: 8, peek: true } as any);
+
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
+      expect(held.destroyed).toBe(false);
     });
 
     it('should answer 404 when there is neither an upload nor an asset', async () => {

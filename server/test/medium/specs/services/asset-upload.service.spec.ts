@@ -677,6 +677,25 @@ describe(AssetUploadService.name, () => {
       expect(peekRes.status).toHaveBeenCalledWith(204);
     });
 
+    // RUFH-FIX [step 146]: the PATCH holds the upload lock for the whole piece, so a peek that took it would wait or
+    // answer 503 and never observe the upload it exists to watch (issue #102)
+    it('should answer a peek without waiting for the lock the PATCH holds', async () => {
+      const { test, auth, id, req, appendingRes, appending } = await receivingPatch();
+
+      const peekRes = createRes();
+      const started = Date.now();
+      await test.sut.getUploadStatus(auth, peekRes, id, { version: 8, peek: true } as any);
+      expect(Date.now() - started).toBeLessThan(1000);
+
+      expect(peekRes.status).toHaveBeenCalledWith(204);
+      expect(peekRes.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
+      expect(req.destroyed).toBe(false);
+
+      req.end(Buffer.alloc(100));
+      await appending;
+      expect(appendingRes.status).toHaveBeenCalledWith(204);
+    });
+
     it('should abort the PATCH for a plain status request', async () => {
       const { test, auth, id, req, appending, serverSend } = await receivingPatch();
 

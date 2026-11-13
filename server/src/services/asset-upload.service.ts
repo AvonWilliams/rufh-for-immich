@@ -521,9 +521,8 @@ export class AssetUploadService extends BaseService {
     const { backup } = await this.getConfig({ withCache: true });
     // RUFH-FIX [step 22]: see cancelUpload. HEAD also answers for a completed upload, so the asset counts here.
     // RUFH-FIX [step 115]: a guest sees its link's uploads and the completed assets its link can reach (#14, #112)
-    const found =
-      (await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id)) ??
-      (await this.getCompletedUpload(auth, id));
+    const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
+    const found = upload ?? (await this.getCompletedUpload(auth, id));
     if (!found) {
       res.status(404).send('Asset not found');
       return;
@@ -531,9 +530,14 @@ export class AssetUploadService extends BaseService {
     const now = await this.databaseRepository.now();
     // RUFH-FIX [step 143]: with `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD
     // still aborts, as it did (issue #102)
-    if (!peek) {
-      this.abortExistingRequest(id, now);
+    if (peek) {
+      // RUFH-FIX [step 146]: a peek answers without the upload lock. A PATCH holds that lock while its piece arrives,
+      // so waiting for it would answer late or 503 and never observe the running upload. `Upload-Offset` here is the
+      // bytes on disk at this moment, a progress reading, not a committed offset: a client takes the offset it
+      // resumes from from a plain HEAD or from the PATCH answer.
+      return this.sendUploadStatus(res, found, upload?.updatedAt, !upload, version, now, backup);
     }
+    this.abortExistingRequest(id, now);
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
       // this id means the upload completed (the asset keeps the id of the upload).
@@ -544,15 +548,28 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
-      const offset = await this.getCurrentOffset(asset.path);
-      this.setCompleteHeader(res, version, !upload);
-      res.status(204).setHeader('Upload-Offset', offset.toString()).setHeader('Cache-Control', 'no-store');
-      const { size } = asset;
-      if (size !== null && size > 0) {
-        res.setHeader('Upload-Length', size.toString());
-      }
-      res.setHeader('Upload-Limit', this.getUploadLimits(backup, upload?.updatedAt, now)).send();
+      return this.sendUploadStatus(res, asset, upload?.updatedAt, !upload, version, now, backup);
     });
+  }
+
+  // RUFH-FIX [step 146]: the status answer shared by a plain HEAD (under the upload lock) and a peek (without it)
+  private async sendUploadStatus(
+    res: Response,
+    asset: { path: string; size: number | null },
+    lastActivityAt: Date | undefined,
+    isComplete: boolean,
+    version: number,
+    now: Date,
+    backup: SystemConfig['backup'],
+  ): Promise<void> {
+    const offset = await this.getCurrentOffset(asset.path);
+    this.setCompleteHeader(res, version, isComplete);
+    res.status(204).setHeader('Upload-Offset', offset.toString()).setHeader('Cache-Control', 'no-store');
+    const { size } = asset;
+    if (size !== null && size > 0) {
+      res.setHeader('Upload-Length', size.toString());
+    }
+    res.setHeader('Upload-Limit', this.getUploadLimits(backup, lastActivityAt, now)).send();
   }
 
   async getUploadOptions(res: Response, interopVersion?: string): Promise<void> {
@@ -1367,8 +1384,8 @@ export class AssetUploadService extends BaseService {
     // (issue #103). Every other token stays byte-identical, so a client that does not know this one ignores it.
     const recover = upload.resumeRecover ? ', resume-recover=?1' : '';
     // RUFH-FIX [step 143]: tells a client that HEAD can read the status without aborting the request in flight
-    // (issue #102). Always on: the fork builds the route either way, and a client that does not know the token ignores
-    // it.
+    // (issue #102). RUFH-FIX [step 146]: the peek also does not wait for the upload lock. Always on: the fork builds
+    // the route either way, and a client that does not know the token ignores it.
     return `min-size=1, max-age=${maxAge}, max-append-size=${upload.maxAppendSize}${recover}, peek=?1`;
   }
 }

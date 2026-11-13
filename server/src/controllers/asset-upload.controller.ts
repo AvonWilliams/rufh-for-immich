@@ -276,7 +276,7 @@ export class AssetUploadController {
   @ApiHeader({
     name: ImmichHeader.Peek,
     description:
-      'Structured boolean. When `?1` the answer does not abort the request in flight for this upload; a HEAD without it behaves as before.',
+      'Structured boolean. When `?1` the answer is read-only: it does not wait for or abort a request in flight for this upload, and `Upload-Offset` is the bytes on disk at that moment, not a committed offset. A HEAD without it behaves as before.',
     required: false,
   })
   @ApiNoContentResponse({
