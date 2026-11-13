@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
+import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/local_asset.repository.dart';
@@ -89,6 +90,7 @@ class RufhUploadWorker {
     required String? livePhotoVideoId,
     required String? iCloudId,
     String? visibility,
+    List<RemoteAssetMetadataItem>? metadata,
     String? checksum,
     required Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
@@ -145,6 +147,7 @@ class RufhUploadWorker {
         livePhotoVideoId: livePhotoVideoId,
         iCloudId: iCloudId,
         visibility: visibility,
+        metadata: metadata,
       );
 
       var row = await _uploads.getByLocalAssetId(key);

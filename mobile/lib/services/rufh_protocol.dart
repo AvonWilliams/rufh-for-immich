@@ -5,6 +5,10 @@
 // client side of it. Everything downstream (create/append/status/cancel) builds
 // on these constants and the structured-dictionary serializer.
 
+import 'dart:convert';
+
+import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
+
 const int rufhInteropVersion = 6; // pinned; v6 => upload-complete + application/partial-upload PATCH
 const int rufhDefaultPieceSize = 85 * 1024 * 1024; // 85 MiB
 const String rufhPatchContentType = 'application/partial-upload';
@@ -112,6 +116,28 @@ class RufhPieceSizer {
 /// `sha=:<base64 sha1>:` — RFC 9651 byte-sequence digest.
 String toReprDigest(String base64Sha1) => 'sha=:$base64Sha1:';
 
+/// JSON with every non-ASCII character escaped as `\uXXXX` (a surrogate pair
+/// above U+FFFF), so the result fits an RFC 9651 sf-string. `jsonEncode` writes
+/// non-ASCII as-is, which the server's dictionary parser refuses.
+String asciiJsonEncode(Object? value) {
+  final out = StringBuffer();
+  for (final rune in jsonEncode(value).runes) {
+    if (rune < 0x80) {
+      out.writeCharCode(rune);
+    } else if (rune <= 0xFFFF) {
+      out.write('\\u${rune.toRadixString(16).padLeft(4, '0')}');
+    } else {
+      final offset = rune - 0x10000;
+      final high = 0xD800 + (offset >> 10);
+      final low = 0xDC00 + (offset & 0x3FF);
+      out
+        ..write('\\u${high.toRadixString(16).padLeft(4, '0')}')
+        ..write('\\u${low.toRadixString(16).padLeft(4, '0')}');
+    }
+  }
+  return out.toString();
+}
+
 /// The `x-immich-asset-data` RFC 9651 structured Dictionary members.
 class RufhAssetData {
   const RufhAssetData({
@@ -124,6 +150,7 @@ class RufhAssetData {
     this.livePhotoVideoId,
     this.iCloudId,
     this.visibility,
+    this.metadata,
   });
 
   final String deviceAssetId;
@@ -140,7 +167,13 @@ class RufhAssetData {
   /// does not know the member ignores it (issue #25).
   final String? visibility;
 
+  /// The `mobile-app` items, as the legacy upload's `metadata` field carries
+  /// them; encoded as a JSON array inside one sf-string member. Omitted when
+  /// null, which is every Android upload (issue #69).
+  final List<RemoteAssetMetadataItem>? metadata;
+
   String toStructuredDictionary() {
+    final metadata = this.metadata; // local: a public field does not promote
     final members = <String>[
       _sfString('device-asset-id', deviceAssetId),
       _sfString('device-id', deviceId),
@@ -151,6 +184,7 @@ class RufhAssetData {
       if (livePhotoVideoId != null) _sfString('live-photo-video-id', livePhotoVideoId!),
       if (iCloudId != null) _sfString('icloud-id', iCloudId!),
       if (visibility != null) _sfString('visibility', visibility!),
+      if (metadata != null && metadata.isNotEmpty) _sfString('metadata', asciiJsonEncode(metadata)),
     ];
     return members.join(', ');
   }

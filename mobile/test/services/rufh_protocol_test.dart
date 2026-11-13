@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
 
 void main() {
@@ -198,6 +199,75 @@ void main() {
       // Every byte of the emitted dictionary must be ASCII: an sf-string member
       // rejects non-ASCII, so a raw "é" would make the server answer 400.
       expect(dict.codeUnits.every((unit) => unit < 0x80), isTrue);
+    });
+
+    test('carries the mobile-app metadata items as a JSON array in one member (issue #69)', () {
+      const data = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+        metadata: [
+          RemoteAssetMetadataItem(
+            key: RemoteAssetMetadataKey.mobileApp,
+            value: RemoteAssetMobileAppMetadata(cloudId: 'cloud-1', adjustmentTime: '2024-01-02T00:00:00.000Z'),
+          ),
+        ],
+      );
+
+      // `_sfString` escapes the JSON quotes and backslashes; the member value is
+      // the JSON array the legacy upload sends as its `metadata` field.
+      expect(
+        data.toStructuredDictionary(),
+        contains(
+          r'metadata="[{\"key\":\"mobile-app\",\"value\":{\"iCloudId\":\"cloud-1\",'
+          r'\"adjustmentTime\":\"2024-01-02T00:00:00.000Z\"}}]"',
+        ),
+      );
+    });
+
+    test('escapes a non-ASCII metadata value so the dictionary stays ASCII', () {
+      const data = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+        metadata: [
+          RemoteAssetMetadataItem(
+            key: RemoteAssetMetadataKey.mobileApp,
+            value: RemoteAssetMobileAppMetadata(cloudId: 'café 🎞'),
+          ),
+        ],
+      );
+
+      final dict = data.toStructuredDictionary();
+      // The JSON escape is `é`; `_sfString` doubles the backslash on the wire.
+      expect(dict, contains(r'caf\\u00e9'));
+      expect(dict, contains(r'\\ud83c\\udf9e'));
+      expect(dict.codeUnits.every((unit) => unit < 0x80), isTrue);
+    });
+
+    test('emits no metadata member when the list is null or empty', () {
+      const data = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+      );
+      const empty = RufhAssetData(
+        deviceAssetId: 'a',
+        deviceId: 'd',
+        filename: 'f',
+        fileCreatedAt: '2024-01-01T00:00:00Z',
+        fileModifiedAt: '2024-01-01T00:00:00Z',
+        metadata: [],
+      );
+
+      expect(data.toStructuredDictionary(), isNot(contains('metadata')));
+      expect(empty.toStructuredDictionary(), isNot(contains('metadata')));
     });
 
     test('percent-encodes a literal percent so it round-trips unambiguously', () {

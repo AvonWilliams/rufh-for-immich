@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
-import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
@@ -24,6 +23,7 @@ import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/storage.provider.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
+import 'package:immich_mobile/services/asset_metadata_builder.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:immich_mobile/services/upload_capability.service.dart';
@@ -446,20 +446,12 @@ class ForegroundUploadService {
         fields['livePhotoVideoId'] = livePhotoVideoId;
       }
 
-      // Add cloudId metadata only to the still image, not the motion video, becasue when the sync id happens, the motion video can get associated with the wrong still image.
-      if (CurrentPlatform.isIOS && asset.cloudId != null) {
-        fields['metadata'] = jsonEncode([
-          RemoteAssetMetadataItem(
-            key: RemoteAssetMetadataKey.mobileApp,
-            value: RemoteAssetMobileAppMetadata(
-              cloudId: asset.cloudId,
-              createdAt: asset.createdAt.toIso8601String(),
-              adjustmentTime: asset.adjustmentTime?.toIso8601String(),
-              latitude: asset.latitude?.toString(),
-              longitude: asset.longitude?.toString(),
-            ),
-          ),
-        ]);
+      // The mobile-app sidecar, built once for both paths. It goes on the
+      // still image only, never the motion video, because when the sync id
+      // happens, the motion video can get associated with the wrong still.
+      final metadata = buildMobileAppMetadata(asset);
+      if (metadata != null) {
+        fields['metadata'] = jsonEncode(metadata);
       }
 
       final onProgress = callbacks.onProgress;
@@ -477,6 +469,7 @@ class ForegroundUploadService {
               isFavorite: asset.isFavorite,
               livePhotoVideoId: livePhotoVideoId,
               iCloudId: asset.cloudId,
+              metadata: metadata,
               checksum: asset.checksum,
               abortTrigger: cancelToken?.future,
               onProgress: progress,

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -261,6 +262,78 @@ void main() {
 
         expect(assetDataHeaders, hasLength(1));
         expect(assetDataHeaders[0], isNot(contains('visibility')));
+      });
+
+      // #69: the app sends the iOS mobile-app sidecar on the resumable start as
+      // well, so a still keeps its metadata when it goes the resumable way.
+      Future<LocalAsset> mockPhotoFile() async {
+        final asset = LocalAsset(
+          id: 'image1',
+          name: 'image1.jpg',
+          type: AssetType.image,
+          createdAt: DateTime.utc(2025, 1, 2, 3, 4, 5),
+          updatedAt: DateTime.utc(2025, 1, 3),
+          playbackStyle: AssetPlaybackStyle.image,
+          isEdited: false,
+          cloudId: 'cloud-1',
+          adjustmentTime: DateTime.utc(2025, 1, 4, 5, 6, 7),
+        );
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('photo.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'photo.jpg');
+        return asset;
+      }
+
+      test('carries the same metadata items as the legacy multipart', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final asset = await mockPhotoFile();
+
+        // Legacy multipart first: its `metadata` field is the reference.
+        await Store.delete(StoreKey.uploadCapability);
+        final captured = captureFields();
+        await sut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+        final legacyItems = jsonDecode(captured.single['metadata']!) as List;
+
+        // Then the resumable start, whose metadata member must decode to the
+        // same array.
+        await Store.put(
+          StoreKey.uploadCapability,
+          jsonEncode(const UploadCapability(mode: UploadCapabilityMode.rufh).toJson()),
+        );
+        await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(assetDataHeaders, hasLength(1));
+        final member = RegExp(r'metadata="((?:[^"\\]|\\.)*)"').firstMatch(assetDataHeaders.single);
+        expect(member, isNotNull, reason: assetDataHeaders.single);
+        final unescaped = member!.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\\', r'\');
+        expect(jsonDecode(unescaped), legacyItems);
+        expect(legacyItems, [
+          {
+            'key': 'mobile-app',
+            'value': {
+              'iCloudId': 'cloud-1',
+              'createdAt': '2025-01-02T03:04:05.000Z',
+              'adjustmentTime': '2025-01-04T05:06:07.000Z',
+            },
+          },
+        ]);
+      });
+
+      test('sends no metadata member on Android', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final asset = await mockPhotoFile();
+
+        await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(assetDataHeaders, hasLength(1));
+        expect(assetDataHeaders.single, isNot(contains('metadata')));
       });
 
       // #67: a real fallback is marked so the server can tell it from the
