@@ -195,6 +195,46 @@ class RufhUploadWorker {
             case RufhStatus.incomplete:
               uploadId = created.uploadId!;
               offset = created.offset ?? 0;
+              // RUFH-FIX [step 148]: a duplicate reservation carries the length
+              // it was created with. When that length differs from this file,
+              // the reservation belongs to other content (a file changed in
+              // place behind a stale cached checksum) and no number of retries
+              // can finish it: take the #46 fresh-checksum restart now instead
+              // of sending into a 460 (issue #114). A failed or busy HEAD keeps
+              // today's behaviour.
+              if (created.status == RufhStatus.incomplete) {
+                final head = await _getOffset(uploadId, abortTrigger);
+                final declared = head.uploadLength;
+                if (head.status == RufhStatus.appended && declared != null && declared != fileSize) {
+                  // The reservation was created from the caller's cached
+                  // checksum; the restart uses the file's current SHA-1.
+                  final fresh = await _hashFileSha1(file);
+                  if (fresh == null) {
+                    return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
+                  }
+                  if (reservationKey == null) {
+                    await _repairCachedChecksum(deviceAssetId, cachedChecksum, fresh);
+                  }
+                  var cancelled = await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+                  if (cancelled == RufhCancelResult.unknown) {
+                    cancelled = await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
+                  }
+                  if (cancelled == RufhCancelResult.unknown) {
+                    _logger.warning(
+                      'upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=unconfirmed-cancel',
+                    );
+                    return UploadResult.deferred(
+                      reason: 'The duplicate reservation could not be cancelled; keeping it for the next run',
+                    );
+                  }
+                  _logger.info(
+                    'upload.restart deviceAssetId=$deviceAssetId uploadId=$uploadId reason=duplicate-length '
+                    'declared=$declared local=$fileSize',
+                  );
+                  base64Sha1 = fresh;
+                  continue;
+                }
+              }
               await _upsert(key, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
               // The reservation is stored now; without this the check after
               // the append loop never runs for a fresh create, and a create

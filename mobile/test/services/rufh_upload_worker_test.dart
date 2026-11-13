@@ -2032,11 +2032,144 @@ void main() {
     );
 
     expect(posts, 1);
-    expect(heads, 1);
+    // One HEAD to compare the duplicate's declared length (step 148; this
+    // answer carries none, so the upload is adopted), one before the empty
+    // completing PATCH (issue #20).
+    expect(heads, 2);
     expect(patches, 1); // the empty completing PATCH (issue #20), answered 500 here
     expect(result.isSuccess, false);
     // The reservation survives so a later run can learn the outcome via HEAD.
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('restarts with the file hash when the adopted duplicate declares another length', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1', checksum: 'stale-cached');
+
+    var posts = 0;
+    var heads = 0;
+    var deletes = 0;
+    final digests = <String?>[];
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'POST':
+          if (request.url.path.endsWith('/upload')) {
+            posts++;
+            digests.add(request.headers['repr-digest']);
+            if (posts == 1) {
+              return http.Response('', 409, headers: {'location': '$_endpoint/upload/uuid-old', 'upload-offset': '20'});
+            }
+            return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-new'});
+          }
+          return http.Response('', 404);
+        case 'HEAD':
+          heads++;
+          return http.Response(
+            '',
+            204,
+            headers: {'upload-offset': '20', 'upload-length': '500', 'upload-complete': '?0'},
+          );
+        case 'DELETE':
+          deletes++;
+          return http.Response('', 204);
+        case 'PATCH':
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: 'stale-cached',
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(heads, 1);
+    expect(deletes, 1);
+    expect(posts, 2);
+    expect(digests.last, 'sha=:${await _sha1Of(file)}:');
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  test('adopts a duplicate of the same length with one HEAD and resumes', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(List<int>.generate(100, (i) => i));
+    await seedLocalAsset('local-1');
+
+    var posts = 0;
+    var heads = 0;
+    var deletes = 0;
+    final appendOffsets = <int>[];
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'POST':
+          posts++;
+          return http.Response('', 409, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '20'});
+        case 'HEAD':
+          heads++;
+          return http.Response(
+            '',
+            204,
+            headers: {'upload-offset': '20', 'upload-length': '100', 'upload-complete': '?0'},
+          );
+        case 'DELETE':
+          deletes++;
+          return http.Response('', 204);
+        case 'PATCH':
+          appendOffsets.add(int.parse(request.headers['upload-offset']!));
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1,
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(posts, 1);
+    expect(heads, 1);
+    expect(deletes, 0);
+    expect(appendOffsets, [20]);
 
     await tempDir.delete(recursive: true);
   });
