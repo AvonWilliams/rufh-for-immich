@@ -412,6 +412,7 @@ class RufhUploadWorker {
                 counters: counters,
                 deviceAssetId: deviceAssetId,
                 cachedChecksum: cachedChecksum,
+                checksum: base64Sha1,
                 ownAssetRow: reservationKey == null,
                 onProgress: onProgress,
                 abortTrigger: abortTrigger,
@@ -607,6 +608,7 @@ class RufhUploadWorker {
                 counters: counters,
                 deviceAssetId: deviceAssetId,
                 cachedChecksum: cachedChecksum,
+                checksum: base64Sha1,
                 ownAssetRow: reservationKey == null,
                 onProgress: onProgress,
                 abortTrigger: abortTrigger,
@@ -669,6 +671,7 @@ class RufhUploadWorker {
     required _AppendCounters counters,
     required String deviceAssetId,
     required String? cachedChecksum,
+    required String checksum,
     required bool ownAssetRow,
     void Function(int bytes, int totalBytes)? onProgress,
     required Future<void>? abortTrigger,
@@ -720,6 +723,7 @@ class RufhUploadWorker {
       file: file,
       fileSize: fileSize,
       offset: offset,
+      checksum: checksum,
       resumeRecover: resumeRecover,
       maxAppendSize: maxAppendSize,
       counters: counters,
@@ -737,6 +741,7 @@ class RufhUploadWorker {
     required File file,
     required int fileSize,
     required int offset,
+    required String checksum,
     required bool resumeRecover,
     required int? maxAppendSize,
     required _AppendCounters counters,
@@ -892,6 +897,23 @@ class RufhUploadWorker {
               return _RecoveryResult(
                 outcome: _RecoveryOutcome.success,
                 result: UploadResult.success(remoteAssetId: appended.assetId ?? uploadId),
+              );
+            case RufhStatus.alreadyCompleted:
+              // RUFH-FIX [step 147]: a ladder resend can find the upload already
+              // completed and removed, exactly as an append can; answer it the
+              // way the main loop does, so the run ends in success instead of
+              // an item error (issue #115).
+              await _uploads.deleteByLocalAssetId(key);
+              final existingId = await _client.findExistingAsset(checksum, abortTrigger: abortTrigger);
+              if (existingId != null) {
+                return _RecoveryResult(
+                  outcome: _RecoveryOutcome.success,
+                  result: UploadResult.success(remoteAssetId: existingId),
+                );
+              }
+              return _RecoveryResult(
+                outcome: _RecoveryOutcome.failed,
+                result: UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded'),
               );
             case RufhStatus.appended:
               // Every accepted piece resets the busy and stalled budgets.

@@ -2917,6 +2917,64 @@ void main() {
     }
   });
 
+  test('a ladder resend answered completed-upload ends in success, not an item error', () async {
+    await seedLocalAsset('local-1');
+    final (dir, file) = await tempFile(1000);
+    await seedReservation(file);
+
+    var appends = 0;
+    var duplicateChecks = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'HEAD') {
+        return http.Response('', 204, headers: {'upload-offset': '0', 'upload-complete': '?0'});
+      }
+      if (request.method == 'PATCH') {
+        appends++;
+        if (appends == 1) {
+          return http.Response('', 460, headers: {'upload-offset': '1000'});
+        }
+        return http.Response(
+          jsonEncode({'type': 'https://iana.org/assignments/http-problem-types#completed-upload'}),
+          400,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/truncate')) {
+        final target = int.parse(request.headers['upload-offset']!);
+        return http.Response('', 204, headers: {'upload-offset': '$target'});
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/assets/asset-9')) {
+        return http.Response(jsonEncode({'id': 'asset-9', 'libraryId': null}), 200);
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/assets/bulk-upload-check')) {
+        duplicateChecks++;
+        return http.Response(
+          jsonEncode({
+            'results': [
+              {'id': 'rufh', 'action': 'reject', 'reason': 'duplicate', 'assetId': 'asset-9', 'isTrashed': false},
+            ],
+          }),
+          200,
+        );
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      recoveryRollbackTiers: [10],
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(result.remoteAssetId, 'asset-9');
+    expect(duplicateChecks, 1);
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await dir.delete(recursive: true);
+  });
+
   test('logs one upload.done when a recovered append completes', () async {
     final level = Logger.root.level;
     addTearDown(() => Logger.root.level = level);
