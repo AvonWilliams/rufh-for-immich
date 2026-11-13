@@ -73,6 +73,7 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         return;
       }
 
+      // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
       // RUFH-FIX [step 32]: no dump for a timed-out wait for an upload lock, which logs one line: utils/upload-lock.ts
       if (isUploadLockTimeout(event.error, event.query.sql)) {
         return;

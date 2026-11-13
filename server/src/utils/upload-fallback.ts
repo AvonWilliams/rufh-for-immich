@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ImmichHeader } from 'src/enum.js';
 
+// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
 // RUFH-FIX [step 134]: counts the legacy uploads that the resumable app makes because it could not use the resumable
 // path (build-plan S10, issue #67). Only the client knows that a `POST /api/assets` is a fallback, so the app marks it
 // with `x-immich-upload-fallback: <reason>`; this middleware counts the marked requests and passes every request on

@@ -542,6 +542,7 @@ export class DatabaseRepository {
       await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
     } catch (error) {
       if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
+        // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
         // RUFH-FIX [step 32]: the one log line of this timeout; the query log skips its dump: utils/upload-lock.ts
         this.logger.warn(`Upload ${uuid} is busy: gave up waiting for its lock after ${UUID_LOCK_TIMEOUT}`);
         // RUFH-FIX [step 30]: Postgres can grant the lock at the moment it cancels the wait; the connection then went

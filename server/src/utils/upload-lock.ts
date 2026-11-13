@@ -42,6 +42,7 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
   `.execute(connection);
 };
 
+// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
 // RUFH-FIX [step 32]: tells the query log (`getKyselyConfig` in utils/database.ts) that a failed query is a wait for
 // a per-upload lock that ended with the lock timeout of step 14 (issue #6, point 2). That wait is an expected event:
 // the request answers `503 "Upload is busy, try again later"` and the client tries again. The query log printed it

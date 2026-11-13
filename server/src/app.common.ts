@@ -59,6 +59,7 @@ export async function configureExpress(
 
   // RUFH-FIX [step 134]: count the legacy uploads the resumable app marks as a fallback (build-plan S10, issue #67).
   // API only: the maintenance worker has no telemetry and no upload routes. See utils/upload-fallback.ts.
+  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
   if (ssr === ApiService) {
     const telemetry = app.get(TelemetryRepository);
     const fallbackLogger = await app.resolve(LoggingRepository);
@@ -72,6 +73,7 @@ export async function configureExpress(
   }
 
   if (configRepository.isDev()) {
+    // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
     // RUFH-FIX [#63]: the resumable-upload protocol returns its state in headers (Upload-Offset, Location,
     // Retry-After, Upload-Complete, Upload-Limit, Upload-Length, Accept-Patch). A browser client on another origin
     // (the dev web app runs on its own port) can read them only when the server lists them here; otherwise the
