@@ -1,6 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { parseDictionary } from 'structured-headers';
 import z from 'zod';
+import { AssetMetadataUpsertItemSchema } from 'src/dtos/asset.dto.js';
 import { AssetVisibilitySchema, ImmichHeader } from 'src/enum.js';
 import { isoDatetimeToDate } from 'src/validation.js';
 
@@ -15,6 +16,40 @@ export enum Header {
   UploadOffset = 'upload-offset',
 }
 
+// RUFH-FIX [step 144]: the metadata items travel as a JSON array inside an RFC 9651 sf-string, because a Dictionary
+// member cannot hold objects (issue #69). The sf-string is ASCII-only, so a client escapes non-ASCII as `\uXXXX`; a
+// raw non-ASCII byte fails the dictionary parse and answers 400 before reaching here. The limits and the item shape
+// are the legacy route's: `AssetMetadataUpsertItemSchema` is the one the `metadata` field validates with.
+const MAX_METADATA_ITEMS = 50;
+const MAX_METADATA_BYTES = 4096;
+
+const assetDataMetadata = z.string().transform((value, ctx) => {
+  // the raw member value: the bytes between the quotes of the sf-string
+  if (Buffer.byteLength(value, 'utf8') > MAX_METADATA_BYTES) {
+    ctx.addIssue({ code: 'custom', message: `must be at most ${MAX_METADATA_BYTES} bytes` });
+    return z.NEVER;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    ctx.addIssue({ code: 'custom', message: 'must be a JSON array of metadata items' });
+    return z.NEVER;
+  }
+  if (!Array.isArray(parsed)) {
+    ctx.addIssue({ code: 'custom', message: 'must be a JSON array of metadata items' });
+    return z.NEVER;
+  }
+  const items = z.array(AssetMetadataUpsertItemSchema).max(MAX_METADATA_ITEMS).safeParse(parsed);
+  if (!items.success) {
+    for (const issue of items.error.issues) {
+      ctx.addIssue({ code: 'custom', message: issue.message });
+    }
+    return z.NEVER;
+  }
+  return items.data;
+});
+
 const UploadAssetDataSchema = z.object({
   deviceAssetId: z.string().min(1),
   deviceId: z.string().min(1),
@@ -27,6 +62,9 @@ const UploadAssetDataSchema = z.object({
   // RUFH-FIX step 64: same values as the legacy upload's `visibility` field, so a live-photo motion video can be
   // created hidden instead of showing on the timeline until its still completes (issue #78)
   visibility: AssetVisibilitySchema.optional(),
+  // RUFH-FIX [step 144]: the same items the legacy `metadata` field takes, carried as a JSON array in an sf-string
+  // member because an RFC 9651 Dictionary cannot nest objects; validated with the legacy item schema (issue #69)
+  metadata: assetDataMetadata.optional(),
 });
 
 export class UploadAssetDataDto extends createZodDto(UploadAssetDataSchema) {}
@@ -63,6 +101,7 @@ const assetData = structuredDictionary.transform((dict, ctx) => {
     livePhotoVideoId: dict.get('live-photo-video-id')?.[0],
     iCloudId: dict.get('icloud-id')?.[0],
     visibility: dict.get('visibility')?.[0],
+    metadata: dict.get('metadata')?.[0],
   });
   if (!result.success) {
     for (const issue of result.error.issues) {

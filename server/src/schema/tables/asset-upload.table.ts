@@ -70,6 +70,12 @@ export class AssetUploadTable {
   @Column({ nullable: true })
   iCloudId!: string | null;
 
+  // RUFH-FIX [step 144]: the metadata items the start carried, held until the asset exists (issue #69). Same shape as
+  // the legacy `POST /assets` `metadata` field, so the completion writes them with the same upsert. Nullable: an
+  // upload without items stores nothing, and the completion then writes nothing.
+  @Column({ type: 'jsonb', nullable: true })
+  metadata!: { key: string; value: Record<string, unknown> }[] | null;
+
   // RUFH-FIX step 64: the visibility the asset is created with, as sent by the client (issue #78). Same type and
   // default as `asset.visibility`, so a client that sends none gets the timeline, as before.
   @Column({ enum: asset_visibility_enum, default: AssetVisibility.Timeline })

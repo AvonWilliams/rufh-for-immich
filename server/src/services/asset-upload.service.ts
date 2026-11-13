@@ -775,6 +775,8 @@ export class AssetUploadService extends BaseService {
           isFavorite: assetData.isFavorite,
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
+          // RUFH-FIX [step 144]: held on the record until the asset exists (issue #69)
+          metadata: assetData.metadata,
           visibility: assetData.visibility,
           // RUFH-FIX [step 114]: the shared link that starts the upload, if any (issue #112, fix (a))
           sharedLinkId: auth.sharedLink?.id ?? null,
@@ -903,6 +905,16 @@ export class AssetUploadService extends BaseService {
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
     // RUFH-FIX [step 124]: the upload became an asset (issue #108)
     this.mismatches.forget(id);
+
+    // RUFH-FIX [step 144]: the client's metadata items are written now, with the same upsert the legacy upload uses
+    // (issue #69). Until completion the asset is not a finished asset, so its metadata must not be published to sync
+    // early. Placed where the legacy route writes them, right after the asset row and before the file time.
+    if (upload?.metadata?.length) {
+      const metadata = upload.metadata;
+      await this.runEffect('AssetMetadata', id, async () => {
+        await this.assetRepository.upsertMetadata(id, metadata);
+      });
+    }
 
     // RUFH-FIX [step 132]: the effects after the commit, in the legacy order and each in its own try (issue #109).
     // The file time is set first, so the metadata job, which stores the file's mtime as `fileModifiedAt`, cannot read

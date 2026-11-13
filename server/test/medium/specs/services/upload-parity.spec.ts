@@ -40,8 +40,8 @@ import { getKyselyDB } from 'test/utils.js';
 //
 // Known gaps, NOT asserted because the resumable protocol has no carrier for them yet:
 // - sidecar/XMP files: the legacy DTO carries `sidecarData`, the resumable start DTO does not.
-// - generic `metadata` (asset_metadata rows): only the mobile `iCloudId` is carried by the resumable start DTO.
 // - `duration`: the legacy DTO carries it, the resumable start DTO does not.
+// (`metadata` was a gap until step 144: the resumable asset data carries it now, issue #69.)
 //
 // Scope of the event comparison:
 // - `AssetHide` IS asserted (the live photo test).
@@ -195,6 +195,7 @@ const legacyUpload = (
     livePhotoVideoId,
     visibility,
     isFavorite,
+    metadata,
   }: {
     checksum: Buffer;
     size: number;
@@ -204,6 +205,8 @@ const legacyUpload = (
     livePhotoVideoId?: string;
     visibility?: AssetVisibility;
     isFavorite?: boolean;
+    // RUFH-FIX [step 144]: the same items the resumable start carries (issue #69)
+    metadata?: Array<{ key: string; value: Record<string, unknown> }>;
   },
 ) =>
   test.legacy.uploadAsset(
@@ -215,6 +218,7 @@ const legacyUpload = (
       livePhotoVideoId,
       visibility,
       isFavorite,
+      metadata,
       assetData: Buffer.from('data'),
     } as any,
     mediumFactory.uploadFile({ checksum, size, originalName, originalPath }),
@@ -318,6 +322,10 @@ const normalisedRows = (rows: Record<string, unknown>[], ids: IdMap) =>
     .map((row) => normalise(row, ids) as Record<string, unknown>)
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
+// RUFH-FIX [step 144]: the rows the legacy `metadata` field and the resumable `metadata` member both write (issue #69)
+const metadataRows = (db: Kysely<DB>, assetId: string) =>
+  db.selectFrom('asset_metadata').select(['key', 'value']).where('assetId', '=', assetId).orderBy('key').execute();
+
 const albumAssets = (db: Kysely<DB>, albumId: string) =>
   db.selectFrom('album_asset').select(['albumId', 'assetId']).where('albumId', '=', albumId).execute();
 
@@ -394,6 +402,36 @@ describe('legacy upload and resumable upload parity', () => {
     // the same column default on both paths. The broad comparison above proves the rows are identical, NOT that EXIF
     // extraction works.
     expect(legacyExif.fileSizeInByte).toEqual(PHOTO_SIZE);
+  });
+
+  // RUFH-FIX [step 144]: the same items on both wires leave the same `asset_metadata` rows (issue #69)
+  it('should write the same asset_metadata rows for the same metadata items', async () => {
+    const test = setup();
+    const legacyOwner = await newOwner(test);
+    const resumableOwner = await newOwner(test);
+    const checksum = randomBytes(20);
+    const metadata = [
+      { key: 'mobile-app', value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T03:04:05.000Z' } },
+      { key: 'other-app', value: { note: 'passes through' } },
+    ];
+
+    const legacy = await legacyUpload(test, factory.auth({ user: { id: legacyOwner.id } }), {
+      checksum,
+      size: PHOTO_SIZE,
+      originalName: 'photo.jpg',
+      originalPath: '/legacy/photo.jpg',
+      filename: 'photo.jpg',
+      metadata,
+    });
+    expect(legacy.status).toBe(AssetMediaStatus.CREATED);
+
+    const resumableAuth = factory.auth({ user: { id: resumableOwner.id } });
+    const id = await startUpload(test, resumableAuth, checksum, { assetData: { metadata } });
+    const res = await completeUpload(test, resumableAuth, id, checksum);
+    expect(res.status).toHaveBeenCalledWith(200);
+
+    expect(await metadataRows(defaultDatabase, id)).toEqual(await metadataRows(defaultDatabase, legacy.id));
+    expect(await metadataRows(defaultDatabase, id)).toHaveLength(2);
   });
 
   it('should link, hide and announce a live photo the same way', async () => {

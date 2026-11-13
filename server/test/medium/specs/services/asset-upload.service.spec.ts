@@ -232,6 +232,10 @@ const getAssets = ({ ctx }: Context, ownerId: string) =>
 const getUploads = ({ ctx }: Context, ownerId: string) =>
   ctx.database.selectFrom('asset_upload').select(['id', 'path']).where('ownerId', '=', ownerId).execute();
 
+// RUFH-FIX [step 144]: the rows the legacy `metadata` field also writes (issue #69)
+const getMetadata = ({ ctx }: Context, assetId: string) =>
+  ctx.database.selectFrom('asset_metadata').select(['key', 'value']).where('assetId', '=', assetId).execute();
+
 const getQuota = async ({ ctx }: Context, userId: string) => {
   const user = await ctx.database
     .selectFrom('user')
@@ -479,6 +483,55 @@ describe(AssetUploadService.name, () => {
     await test.sut.cancelUpload(auth, id, cancel);
     expect(cancel.send).toHaveBeenCalledWith(completedUploadProblem);
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
+  });
+
+  // RUFH-FIX [step 144]: the items sent at the start reach `asset_metadata` when the asset is created (issue #69)
+  it('should write the metadata items when the upload completes', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const metadata = [
+      { key: 'mobile-app', value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' } },
+      { key: 'other-app', value: { note: 'passes through' } },
+    ];
+    const id = await startUpload(test, auth, checksum, SIZE, { metadata });
+
+    const res = await finishUpload(test, auth, id, checksum);
+
+    expect(res.send).toHaveBeenCalledWith({ id });
+    expect(await getMetadata(test, id)).toEqual(expect.arrayContaining(metadata));
+  });
+
+  // RUFH-FIX [step 144]: the client's mobile-app item wins; the server's `{iCloudId}` entry is not merged into it (#69)
+  it('should keep the client mobile-app item instead of the derived iCloud id', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const checksum = randomBytes(20);
+    const metadata = [{ key: 'mobile-app', value: { iCloudId: 'from-client', adjustmentTime: null } }];
+    const id = await startUpload(test, auth, checksum, SIZE, { metadata, iCloudId: 'derived' });
+
+    await finishUpload(test, auth, id, checksum);
+
+    expect(await getMetadata(test, id)).toEqual([{ key: 'mobile-app', value: metadata[0].value }]);
+  });
+
+  // RUFH-FIX [step 144]: nothing is published before the asset exists, and a cancel publishes nothing (issue #69)
+  it('should leave no metadata behind when the upload is cancelled', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20), SIZE, {
+      metadata: [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }],
+    });
+
+    const res = createRes();
+    await test.sut.cancelUpload(auth, id, res);
+
+    expect(res.status).toHaveBeenCalledWith(204);
+    expect(await getMetadata(test, id)).toEqual([]);
+    await expect(getAssets(test, user.id)).resolves.toEqual([]);
   });
 
   // RUFH-FIX [#96]: a metadata-queue failure after the asset is committed must not fail the upload (issue #96)

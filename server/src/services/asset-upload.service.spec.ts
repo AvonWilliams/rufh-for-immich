@@ -34,6 +34,8 @@ const newUpload = () => ({
   size: 100,
   // RUFH-FIX [#88]: the completion reads the motion video of a live photo before it creates the asset
   livePhotoVideoId: null,
+  // RUFH-FIX [step 144]: the completion reads the items the start stored (issue #69)
+  metadata: null,
 });
 const newCompletedAsset = () => newUpload();
 // RUFH-FIX [step 124]: the headers a response sends: the last value set for each name (issue #108)
@@ -751,6 +753,16 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [step 144]: the metadata waits on the upload record, because the asset does not exist yet (issue #69)
+    it('should store the metadata items on the upload record', async () => {
+      const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
+      const dto = { ...startDto, assetData: { ...startDto.assetData, metadata } };
+
+      await sut.startUpload(authStub.user1, newRequest(data), createRes(), dto);
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ id: assetId, metadata }));
+    });
+
     it('should not create an asset when an upload starts', async () => {
       const res = createRes();
       const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
@@ -1241,6 +1253,43 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.setHeader).toHaveBeenCalledWith('X-Immich-Asset-Id', id);
       expect(res.send).toHaveBeenCalledWith({ id });
+    });
+
+    // RUFH-FIX [step 144]: the items are written at completion, with the legacy upsert, not at the start (issue #69)
+    it('should apply the metadata items when the upload completes', async () => {
+      const metadata = [
+        { key: 'mobile-app', value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' } },
+      ];
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), metadata });
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, finalDto as any);
+
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(id, metadata);
+    });
+
+    it('should not call upsertMetadata when the upload carries none', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, finalDto as any);
+
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 144]: legacy returns the existing asset on a checksum duplicate and writes no metadata (issue #69)
+    it('should write no metadata when the completion hits an existing asset', async () => {
+      const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), metadata });
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, finalDto as any);
+
+      expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
 
     it('should pass the shared link of the completing request', async () => {
@@ -3357,6 +3406,19 @@ describe(AssetUploadService.name, () => {
         undefined,
       );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
+    });
+
+    // RUFH-FIX [step 144]: the job that finishes a whole file completes it by the same path, metadata included (#69)
+    it('should apply the metadata items when a job completes the upload', async () => {
+      const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), metadata });
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+
+      const result = await sut.finaliseUpload({ id: assetId, ownerId: authStub.user1.user.id });
+
+      expect(result).toBe(JobStatus.Success);
+      expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(assetId, metadata);
     });
 
     // RUFH-FIX [#88]: same rule as removeStaleUpload

@@ -147,13 +147,25 @@ export class AssetUploadRepository {
     { name: 'scoped to a shared link', params: [DummyValue.UUID, DummyValue.UUID, DummyValue.UUID] },
   )
   get(id: string, ownerId: string, sharedLinkId?: string) {
-    return this.db
-      .selectFrom('asset_upload')
-      .select(['path', 'size', 'checksum', 'fileModifiedAt', 'createdAt', 'updatedAt', 'livePhotoVideoId'])
-      .where('id', '=', id)
-      .where('ownerId', '=', ownerId)
-      .$if(sharedLinkId !== undefined, (qb) => qb.where('sharedLinkId', '=', sharedLinkId!))
-      .executeTakeFirst();
+    return (
+      this.db
+        .selectFrom('asset_upload')
+        // RUFH-FIX [step 144]: `metadata` is read so the completion can write the items once the asset exists (issue #69)
+        .select([
+          'path',
+          'size',
+          'checksum',
+          'fileModifiedAt',
+          'createdAt',
+          'updatedAt',
+          'livePhotoVideoId',
+          'metadata',
+        ])
+        .where('id', '=', id)
+        .where('ownerId', '=', ownerId)
+        .$if(sharedLinkId !== undefined, (qb) => qb.where('sharedLinkId', '=', sharedLinkId!))
+        .executeTakeFirst()
+    );
   }
 
   // RUFH-FIX [#53]: staleness is checked in the database with the same clock that stamps `updatedAt`, so a clock
@@ -276,7 +288,11 @@ export class AssetUploadRepository {
 
       await tx.insertInto('asset_exif').values({ assetId: id, fileSizeInByte: upload.size }).execute();
 
-      if (upload.iCloudId) {
+      // RUFH-FIX [step 144]: the derived `{iCloudId}` entry is written only when the client sent no `mobile-app` item
+      // of its own. A client item wins whole and is never merged with this one; the service writes it after the
+      // commit, with the legacy upsert (issue #69).
+      const clientMobileApp = (upload.metadata ?? []).some((item) => item.key === AssetMetadataKey.MobileApp);
+      if (upload.iCloudId && !clientMobileApp) {
         await tx
           .insertInto('asset_metadata')
           .values({ assetId: id, key: AssetMetadataKey.MobileApp, value: { iCloudId: upload.iCloudId } })

@@ -117,6 +117,8 @@ describe(AssetUploadRepository.name, () => {
         // RUFH-FIX [#99]: step 77 (#88) made `get` read the motion video for the completion check; the fixture
         // does not set one.
         livePhotoVideoId: null,
+        // RUFH-FIX [step 144]: `get` also reads the items the completion writes (issue #69); this fixture has none.
+        metadata: null,
       });
       await expect(sut.getByChecksum(user.id, upload.checksum)).resolves.toEqual({
         id: upload.id,

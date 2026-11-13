@@ -91,6 +91,89 @@ describe('StartUploadSchema', () => {
   });
 });
 
+// RUFH-FIX [step 144]: the iOS `mobile-app` sidecar travels as a JSON array in an sf-string member (issue #69)
+const MOBILE_APP_ITEM = {
+  key: 'mobile-app',
+  value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' },
+};
+const startHeadersWith = (members: Record<string, string>) => ({
+  ...startHeaders(),
+  'x-immich-asset-data': serializeDictionary({
+    filename: 'test-image.jpg',
+    'device-asset-id': 'rufh',
+    'device-id': 'test',
+    'file-created-at': '2025-01-02T00:00:00Z',
+    'file-modified-at': '2025-01-01T00:00:00Z',
+    ...members,
+  }),
+});
+// the same dictionary with a raw non-ASCII byte in the member, which `serializeDictionary` would refuse to produce
+const rawNonAsciiHeader =
+  'device-asset-id="rufh", device-id="test", filename="test-image.jpg", ' +
+  'file-created-at="2025-01-02T00:00:00Z", file-modified-at="2025-01-01T00:00:00Z", ' +
+  'metadata="[{\\"key\\":\\"mobile-app\\",\\"value\\":{\\"iCloudId\\":\\"é\\"}}]"';
+
+describe('StartUploadSchema asset data metadata', () => {
+  it('should carry the metadata items as parsed JSON', () => {
+    const result = StartUploadDto.schema.safeParse(startHeadersWith({ metadata: JSON.stringify([MOBILE_APP_ITEM]) }));
+
+    expect(result.success).toBe(true);
+    expect(result.data?.assetData.metadata).toEqual([MOBILE_APP_ITEM]);
+  });
+
+  it('should leave metadata undefined when the member is absent', () => {
+    const result = StartUploadDto.schema.safeParse(startHeaders());
+
+    expect(result.success).toBe(true);
+    expect(result.data?.assetData.metadata).toBeUndefined();
+  });
+
+  it('should reject JSON that does not parse', () => {
+    expect(StartUploadDto.schema.safeParse(startHeadersWith({ metadata: '[{"key":' })).success).toBe(false);
+  });
+
+  it('should reject a value that is not an array', () => {
+    expect(StartUploadDto.schema.safeParse(startHeadersWith({ metadata: '{"key":"mobile-app"}' })).success).toBe(false);
+  });
+
+  it('should reject an item that fails the legacy schema', () => {
+    expect(
+      StartUploadDto.schema.safeParse(startHeadersWith({ metadata: JSON.stringify([{ key: 'mobile-app' }]) })).success,
+    ).toBe(false);
+    expect(
+      StartUploadDto.schema.safeParse(startHeadersWith({ metadata: JSON.stringify([{ key: 1, value: {} }]) })).success,
+    ).toBe(false);
+  });
+
+  it('should reject more than 50 items', () => {
+    const items = Array.from({ length: 51 }, (_, index) => ({ key: `key-${index}`, value: {} }));
+
+    expect(StartUploadDto.schema.safeParse(startHeadersWith({ metadata: JSON.stringify(items) })).success).toBe(false);
+  });
+
+  it('should accept exactly 50 items', () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({ key: `key-${index}`, value: {} }));
+
+    const result = StartUploadDto.schema.safeParse(startHeadersWith({ metadata: JSON.stringify(items) }));
+
+    expect(result.success).toBe(true);
+    expect(result.data?.assetData.metadata).toHaveLength(50);
+  });
+
+  it('should reject a member value over 4096 bytes', () => {
+    const value = JSON.stringify([{ key: 'k', value: { text: 'x'.repeat(4096) } }]);
+    expect(Buffer.byteLength(value)).toBeGreaterThan(4096);
+
+    expect(StartUploadDto.schema.safeParse(startHeadersWith({ metadata: value })).success).toBe(false);
+  });
+
+  it('should refuse a raw non-ASCII byte with a validation error, not a throw', () => {
+    const result = StartUploadDto.schema.safeParse({ ...startHeaders(), 'x-immich-asset-data': rawNonAsciiHeader });
+
+    expect(result.success).toBe(false);
+  });
+});
+
 // RUFH-FIX [step 104]: the truncate route requires both offsets; a missing or non-integer value is a 400 (issue #104)
 const truncateHeaders = () => ({ 'upload-offset': '1024', 'x-immich-upload-expected-offset': '2048' });
 
