@@ -7885,11 +7885,12 @@ export function cancelUpload({ id, key, slug }: {
         method: "DELETE"
     }));
 }
-export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
+export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion, xRufhPeek }: {
     id: string;
     key?: string;
     slug?: string;
     uploadDraftInteropVersion: string;
+    xRufhPeek?: string;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}${QS.query(QS.explode({
         key,
@@ -7898,7 +7899,8 @@ export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
         ...opts,
         method: "HEAD",
         headers: oazapfts.mergeHeaders(opts?.headers, {
-            "upload-draft-interop-version": uploadDraftInteropVersion
+            "upload-draft-interop-version": uploadDraftInteropVersion,
+            "x-rufh-peek": xRufhPeek
         })
     }));
 }

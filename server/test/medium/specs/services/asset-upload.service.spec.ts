@@ -169,6 +169,34 @@ const refusedStartUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buf
   return res;
 };
 
+// RUFH-FIX [step 143]: a PATCH that is receiving its body and holds the upload lock, for a status read beside it
+// (issue #102)
+const receivingPatch = async () => {
+  const test = setup();
+  const { user } = await test.ctx.newUser();
+  const auth = factory.auth({ user: { id: user.id } });
+  const id = await startUpload(test, auth, randomBytes(20));
+  test.storage.stat.mockResolvedValue({ size: 100 } as any);
+  test.storage.createOrAppendWriteStream.mockClear();
+  const serverSend = test.ctx.getMock(WebsocketRepository).serverSend;
+
+  const req = new PassThrough();
+  const appendingRes = createRes();
+  const appending = test.sut.resumeUpload(auth, req, appendingRes, id, {
+    uploadOffset: 100,
+    contentLength: 100,
+    uploadComplete: false,
+    version: 8,
+  } as any);
+  // the plain status read cuts this request; keep the rejection handled while the test waits for that
+  appending.catch(() => void 0);
+  await vitest.waitFor(() => expect(test.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
+  // the PATCH's own registration signals the other API processes; only what the status read adds matters here
+  serverSend.mockClear();
+
+  return { test, auth, id, req, appendingRes, appending, serverSend };
+};
+
 const startUploads = async (test: Context, auth: AuthDto, count: number) => {
   const ids: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -627,6 +655,41 @@ describe(AssetUploadService.name, () => {
     expect(truncatingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
     expect(appendingRes.status).toHaveBeenCalledWith(204);
     expect(appendingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
+  });
+
+  // RUFH-FIX [step 143]: a status read with `x-rufh-peek: ?1` leaves the request in flight alone, a plain one still
+  // cuts it (issue #102)
+  describe('a status read while a PATCH is receiving', () => {
+    it('should not abort the PATCH when the status read asks to peek', async () => {
+      const { test, auth, id, req, appendingRes, appending, serverSend } = await receivingPatch();
+
+      const peekRes = createRes();
+      const peek = test.sut.getUploadStatus(auth, peekRes, id, { version: 8, peek: true } as any);
+      await sleep(100);
+
+      expect(serverSend).not.toHaveBeenCalled();
+      expect(req.destroyed).toBe(false);
+
+      req.end(Buffer.alloc(100));
+      await Promise.all([appending, peek]);
+
+      expect(appendingRes.status).toHaveBeenCalledWith(204);
+      expect(peekRes.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should abort the PATCH for a plain status request', async () => {
+      const { test, auth, id, req, appending, serverSend } = await receivingPatch();
+
+      const res = createRes();
+      const status = test.sut.getUploadStatus(auth, res, id, { version: 8 } as any);
+
+      await vitest.waitFor(() => expect(req.destroyed).toBe(true));
+      await expect(appending).rejects.toThrow();
+      await status;
+
+      expect(serverSend).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
   });
 
   it('should report a completed resumable upload as a duplicate to a later legacy upload', async () => {

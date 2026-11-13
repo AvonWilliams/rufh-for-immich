@@ -40,6 +40,8 @@ export enum ImmichHeader {
   UploadFallback = 'x-immich-upload-fallback',
   // RUFH-FIX [step 104]: the client's expected offset, sent on the truncate route (issue #104)
   UploadExpectedOffset = 'x-immich-upload-expected-offset',
+  // RUFH-FIX [step 143]: opt-in read-only status request on HEAD (issue #102)
+  Peek = 'x-rufh-peek',
 }
 
 export enum ImmichQuery {

@@ -974,7 +974,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.socket.write).toHaveBeenCalledWith(
         expect.stringContaining(
-          'Upload-Limit: min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1\r\n',
+          'Upload-Limit: min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1, peek=?1\r\n',
         ),
       );
     });
@@ -1305,7 +1305,10 @@ describe(AssetUploadService.name, () => {
         expect(res.status).toHaveBeenCalledWith(460);
         expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
         expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
-        expect(res.setHeader).toHaveBeenCalledWith('Upload-Limit', expect.stringContaining('resume-recover=?1'));
+        expect(res.setHeader).toHaveBeenCalledWith(
+          'Upload-Limit',
+          expect.stringContaining('resume-recover=?1, peek=?1'),
+        );
         expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
         expect(res.send).toHaveBeenCalledWith('File on server does not match provided checksum');
         expect(mocks.storage.unlink).not.toHaveBeenCalled();
@@ -1667,8 +1670,32 @@ describe(AssetUploadService.name, () => {
 
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1',
+        'min-size=1, max-age=255600, max-append-size=104857600, resume-recover=?1, peek=?1',
       );
+    });
+
+    // RUFH-FIX [step 143]: a plain status request still aborts the request that is writing, as it did (issue #102)
+    it('should abort a running request for a plain status request', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(authStub.user1, createRes(), id, { version: 8 } as any);
+
+      expect(mocks.websocket.serverSend).toHaveBeenCalledWith('UploadAbort', {
+        assetId: id,
+        abortTime: expect.any(Date),
+      });
+    });
+
+    // RUFH-FIX [step 143]: the opt-in status read leaves the request in flight alone (issue #102)
+    it('should not abort a running request when the client asks to peek', async () => {
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
+
+      await sut.getUploadStatus(authStub.user1, createRes(), id, { version: 8, peek: true } as any);
+
+      expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
+      expect(mocks.database.withUuidLock).toHaveBeenCalled();
     });
 
     it('should answer 404 when there is neither an upload nor an asset', async () => {
@@ -1691,7 +1718,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1, peek=?1',
       );
     });
 
@@ -1704,7 +1731,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Accept-Patch', 'application/partial-upload');
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1, peek=?1',
       );
     });
 
@@ -1717,7 +1744,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1',
+        'min-size=1, max-age=259200, max-append-size=104857600, resume-recover=?1, peek=?1',
       );
     });
 
@@ -1729,7 +1756,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.setHeader).toHaveBeenCalledWith(
         'Upload-Limit',
-        'min-size=1, max-age=259200, max-append-size=104857600',
+        'min-size=1, max-age=259200, max-append-size=104857600, peek=?1',
       );
     });
   });

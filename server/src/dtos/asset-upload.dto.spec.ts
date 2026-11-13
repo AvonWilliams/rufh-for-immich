@@ -1,8 +1,10 @@
 import { serializeDictionary } from 'structured-headers';
-import { ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
+import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 
 // RUFH-FIX [step 98]: the checksum-recovery opt-in is a structured boolean on the completing PATCH only (issue #103)
 const RESUME_HEADER = 'x-immich-upload-resume';
+// RUFH-FIX [step 143]: the read-only status opt-in on HEAD (issue #102)
+const PEEK_HEADER = 'x-rufh-peek';
 
 const resumeHeaders = () => ({
   'content-length': '4',
@@ -50,6 +52,31 @@ describe('ResumeUploadSchema resume-recover header', () => {
 
   it('should reject a malformed structured boolean', () => {
     const result = ResumeUploadDto.schema.safeParse({ ...resumeHeaders(), [RESUME_HEADER]: 'true' });
+
+    expect(result.success).toBe(false);
+  });
+});
+
+// RUFH-FIX [step 143]: a client can ask HEAD for a status that does not abort the request in flight (issue #102)
+const statusHeaders = () => ({ 'upload-draft-interop-version': '8' });
+
+describe('GetUploadStatusSchema peek header', () => {
+  it('should accept the structured true value', () => {
+    const result = GetUploadStatusDto.schema.safeParse({ ...statusHeaders(), [PEEK_HEADER]: '?1' });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.peek).toBe(true);
+  });
+
+  it('should leave the field undefined when the header is absent', () => {
+    const result = GetUploadStatusDto.schema.safeParse(statusHeaders());
+
+    expect(result.success).toBe(true);
+    expect(result.data?.peek).toBeUndefined();
+  });
+
+  it('should reject a value that is not a structured boolean', () => {
+    const result = GetUploadStatusDto.schema.safeParse({ ...statusHeaders(), [PEEK_HEADER]: '1' });
 
     expect(result.success).toBe(false);
   });

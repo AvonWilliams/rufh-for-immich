@@ -168,9 +168,16 @@ const TruncateUploadSchema = z
 
 export class TruncateUploadDto extends createZodDto(TruncateUploadSchema) {}
 
+// RUFH-FIX [step 143]: `x-rufh-peek: ?1` asks for a status read that leaves the request in flight alone (issue #102)
 const GetUploadStatusSchema = z
-  .object({ [Header.InteropVersion]: z.coerce.number().int().min(3) })
-  .transform((headers) => ({ version: headers[Header.InteropVersion] }))
+  .object({
+    [Header.InteropVersion]: z.coerce.number().int().min(3),
+    [ImmichHeader.Peek]: z.string().optional(),
+  })
+  .transform((headers, ctx) => ({
+    version: headers[Header.InteropVersion],
+    peek: parseStructuredBoolean(headers[ImmichHeader.Peek], ImmichHeader.Peek, ctx),
+  }))
   .meta({ id: 'GetUploadStatusDto' });
 
 export class GetUploadStatusDto extends createZodDto(GetUploadStatusSchema) {}

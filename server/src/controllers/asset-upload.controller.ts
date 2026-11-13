@@ -69,7 +69,7 @@ const apiLocation = { description: 'URL of the upload resource', schema: { type:
 const apiUploadOffsetResponse = { description: 'Current byte offset of the upload', schema: { type: 'string' } };
 const apiUploadLimitResponse = {
   description:
-    'Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery',
+    'Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only',
   schema: { type: 'string' },
 };
 const apiUploadLengthResponse = { description: 'Total length of the upload in bytes', schema: { type: 'string' } };
@@ -272,6 +272,13 @@ export class AssetUploadController {
   @Head(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader(apiInteropVersion)
+  // RUFH-FIX [step 143]: the opt-in read-only form of this route (issue #102)
+  @ApiHeader({
+    name: ImmichHeader.Peek,
+    description:
+      'Structured boolean. When `?1` the answer does not abort the request in flight for this upload; a HEAD without it behaves as before.',
+    required: false,
+  })
   @ApiNoContentResponse({
     description: 'The current state of the upload.',
     headers: {

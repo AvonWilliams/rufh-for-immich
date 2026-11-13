@@ -17124,7 +17124,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17141,7 +17141,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17284,7 +17284,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17461,6 +17461,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Structured boolean. When `?1` the answer does not abort the request in flight for this upload; a HEAD without it behaves as before.",
+            "in": "header",
+            "name": "x-rufh-peek",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17486,7 +17495,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17567,7 +17576,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17584,7 +17593,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17824,7 +17833,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17841,7 +17850,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }
@@ -17912,7 +17921,7 @@
                 }
               },
               "Upload-Limit": {
-                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery",
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
                 "schema": {
                   "type": "string"
                 }

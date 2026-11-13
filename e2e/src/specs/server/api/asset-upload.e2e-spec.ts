@@ -110,7 +110,8 @@ describe('/upload', () => {
     uploadMaxAgeSeconds = uploadConfig.maxAgeHours * 3600;
     // RUFH-FIX [step 99]: the capability token is appended when backup.upload.resumeRecover is on, which is the
     // default (issue #103)
-    uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}, resume-recover=?1`;
+    // RUFH-FIX [step 143]: the peek token says a HEAD can be read-only (issue #102)
+    uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}, resume-recover=?1, peek=?1`;
   });
 
   afterAll(() => {
@@ -1126,7 +1127,7 @@ describe('/upload', () => {
       expect(retry.text).toBe('');
       expect(retry.headers['upload-offset']).toBe('512');
       expect(retry.headers['upload-limit']).toMatch(
-        /^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1$/,
+        /^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1, peek=\?1$/,
       );
       expect(retry.headers['cache-control']).toBe('no-store');
 
@@ -1451,7 +1452,9 @@ describe('/upload', () => {
       expect(maxAge).toBeGreaterThan(uploadMaxAgeSeconds - 60);
       expect(maxAge).toBeLessThanOrEqual(uploadMaxAgeSeconds);
       // RUFH-FIX [step 101]: the capability token is appended when backup.upload.resumeRecover is on (issue #103)
-      expect(headers['upload-limit']).toMatch(/^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1$/);
+      expect(headers['upload-limit']).toMatch(
+        /^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1, peek=\?1$/,
+      );
       expect(headers['cache-control']).toBe('no-store');
     });
 
