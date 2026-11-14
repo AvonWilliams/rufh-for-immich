@@ -1,0 +1,259 @@
+name: RUFH migration check
+
+# Fork-only gate. Upstream's CI does not run this. Four of this fork's migrations are not upstream's, so a release
+# that cannot be reached from stock, reached from the previous tag, or left behind for stock must not ship.
+#
+# Triggers on every rufh-v* tag and by hand. It pulls the published image for the tag (built by docker-rufh.yml from
+# the same tag), so it checks the exact bytes users get. The harness in .github/migration-check/ is the one in
+# rufh-notes/migtest/ and runs unchanged; this file only packages it.
+#
+# The image build and this check start together on a tag push, so every job retries the pull until the image exists.
+
+on:
+  push:
+    tags: ['rufh-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Fork image tag to check, for example rufh-v25'
+        required: true
+      stock_image:
+        description: 'Stock Immich server image for the exit check; must be at or newer than the fork upstream base (v3.4.1)'
+        required: false
+        default: 'ghcr.io/immich-app/immich-server:v3.4.1'
+
+# RUFH-FIX step 152: no workflow-wide token rights; each job asks for what it needs (issue #110)
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  static:
+    name: Static checks (ORDER, prefixes, destructive statements)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Resolve tags
+        id: t
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          prev=$(git tag --list 'rufh-v*' --sort=-v:refname | grep -vx "$tag" | head -1)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+          echo "Checking \`$tag\` against \`$prev\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the static checks
+        run: |
+          python3 .github/migration-check/static_checks.py "$GITHUB_WORKSPACE" \
+            "${{ steps.t.outputs.tag }}" "${{ steps.t.outputs.prev }}"
+
+  scenario-a:
+    name: Stock to the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check stock to the tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          STOCK: ${{ inputs.stock_image || 'ghcr.io/immich-app/immich-server:release' }}
+        run: |
+          set -o pipefail
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" .github/migration-check/run.sh A 2>&1 | tee migration-a.log
+          echo "### A: stock -> \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-a
+          retention-days: 14
+          path: |
+            migration-a.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  scenario-b:
+    name: Previous tag to the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the previous tag
+        id: t
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          prev=$(git tag --list 'rufh-v*' --sort=-v:refname | grep -vx "$tag" | head -1)
+          if [ -z "$prev" ]; then echo "no previous rufh-v* tag to upgrade from" >&2; exit 1; fi
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Check the previous tag to the tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -o pipefail
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" .github/migration-check/run.sh B "${{ steps.t.outputs.prev }}" 2>&1 | tee migration-b.log
+          echo "### B: \`${{ steps.t.outputs.prev }}\` -> \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-b
+          retention-days: 14
+          path: |
+            migration-b.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  scenario-r2:
+    name: Rollback by image swap
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the previous tag
+        id: t
+        run: |
+          tag="${{ inputs.tag || github.ref_name }}"
+          prev=$(git tag --list 'rufh-v*' --sort=-v:refname | grep -vx "$tag" | head -1)
+          if [ -z "$prev" ]; then echo "no previous rufh-v* tag to swap back to" >&2; exit 1; fi
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Check the image-swap rollback
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -o pipefail
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" .github/migration-check/run.sh R2 "${{ steps.t.outputs.prev }}" 2>&1 | tee migration-r2.log
+          echo "### R2: \`${{ steps.t.outputs.prev }}\` <-> \`$TAG\`, image swap" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "R2 SKIPPED" migration-r2.log; then
+            grep "R2 SKIPPED" migration-r2.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+          fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-r2
+          retention-days: 14
+          path: |
+            migration-r2.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  scenario-c:
+    name: Exit to stock
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the exit to stock
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          STOCK: ${{ inputs.stock_image || 'ghcr.io/immich-app/immich-server:v3.4.1' }}
+        run: |
+          set -o pipefail
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" .github/migration-check/run.sh C 2>&1 | tee migration-c.log
+          echo "### C: \`$TAG\` -> stock exit script" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-c
+          retention-days: 14
+          path: |
+            migration-c.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
