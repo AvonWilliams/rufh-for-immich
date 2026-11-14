@@ -417,6 +417,51 @@ void main() {
         expect(fallbacks, ['not-supported']);
       });
 
+      // #121: the server is at its unfinished-upload cap. The photo is saved
+      // now on the legacy path and marked with its own reason, so deferring
+      // does not stall the item for as long as the cap lasts.
+      test('a 429 too-many-unfinished-uploads marks the re-try with its own reason', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final photoFile = await writeFile('capped.jpg');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(false);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'capped.jpg');
+        final fallbacks = captureFallbackReasons();
+
+        final capped = ForegroundUploadService(
+          mockUploadRepository,
+          mockStorageRepository,
+          mockBackupRepository,
+          mockConnectivityApi,
+          mockAssetMediaRepository,
+          mockAssetService,
+          db.rufhUploadRepository,
+          rufhWorker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(
+              httpClient: MockClient((request) async {
+                if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+                  return http.Response(
+                    jsonEncode({'type': 'https://immich.app/problems#too-many-unfinished-uploads'}),
+                    429,
+                    headers: {'content-type': 'application/problem+json'},
+                  );
+                }
+                return http.Response('', 404);
+              }),
+            ),
+          ),
+        );
+
+        await capped.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+
+        expect(fallbacks, ['too-many-unfinished']);
+      });
+
       // #9: an item left for the next run is not an upload error, so the
       // background retry counter and the UI must not see one.
       test('a deferred item is not reported as an upload error', () async {

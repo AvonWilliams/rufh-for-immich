@@ -2356,6 +2356,54 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('a 429 too-many-unfinished-uploads falls back to the legacy upload (issue #121)', () async {
+    // The server is at its cap of unfinished uploads or reserved bytes and
+    // creates nothing. Deferring would stall the photo for as long as the
+    // cap lasts (up to 72 hours of the user's own stale rows), so the item
+    // must go out on the legacy path now, marked with its own reason.
+    final (dir, file) = await tempFile(100);
+    var posts = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+        posts++;
+        return http.Response(
+          jsonEncode({'type': 'https://immich.app/problems#too-many-unfinished-uploads'}),
+          429,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      headRetryDelay: Duration.zero,
+    );
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: await _sha1Of(file),
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(posts, 1);
+    expect(result.isSuccess, false);
+    expect(result.isDeferred, false);
+    expect(result.isLegacyFallback, true);
+    expect(result.fallbackReason, 'too-many-unfinished');
+
+    await dir.delete(recursive: true);
+  });
+
   test('repairs the local asset checksum when the file no longer matches it', () async {
     // issue #46: the stale value the caller passed came from the local asset
     // row, and nothing ever recomputes it. The run that proves it stale must

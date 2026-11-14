@@ -25,6 +25,7 @@ enum RufhStatus {
   inconsistentLength, // 400 inconsistent-upload-length
   quotaExceeded, // 400 quota-exceeded type, or the legacy quota message
   busy, // 503, Retry-After
+  tooManyUploads, // 429, the caller is at the cap of unfinished uploads or reserved bytes
   legacyFallback, // 405
   stalled, // no body progress on a PATCH for the whole stall window
   failure, // anything else / network error
@@ -186,6 +187,12 @@ class RufhClient {
             retryAfterSeconds: _parseRetryAfter(headers[hRetryAfter]),
             statusCode: status,
           );
+        case 429:
+          // RUFH-FIX [#121]: the caller holds the maximum number of unfinished
+          // uploads or reserved bytes. Nothing was written; the answer clears
+          // once old reservations age out, so the item is deferred, not failed.
+          await response.stream.drain();
+          return const RufhResult(RufhStatus.tooManyUploads, statusCode: 429);
         case 404:
         case 405:
           // A create cannot hit an existing upload, so 404 here means the

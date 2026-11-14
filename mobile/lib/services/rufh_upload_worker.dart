@@ -291,6 +291,12 @@ class RufhUploadWorker {
                 return UploadResult.success(remoteAssetId: existingId);
               }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
+            case RufhStatus.tooManyUploads:
+              // RUFH-FIX [#121]: no reservation was created, but the cap is
+              // the user's own stale rows and can last up to 72 hours. The
+              // photo must be saved, so go out on the legacy path now and mark
+              // the reason instead of deferring.
+              return UploadResult.legacyFallback(reason: vUploadFallbackTooManyUnfinished);
             case RufhStatus.quotaExceeded:
               // Recognised by problem type or the legacy message; the run stops
               // on the flag as well as the text (issues #23, #32).

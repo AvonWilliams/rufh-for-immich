@@ -41,6 +41,11 @@ const String vUploadResumeOptIn = '?1';
 const String hUploadFallback = 'x-immich-upload-fallback';
 const String vUploadFallbackNotSupported = 'not-supported';
 
+// RUFH-FIX [#121]: the resumable start was refused because the user is at the
+// cap of unfinished uploads; the item goes out on the legacy path now instead
+// of waiting for the cap to clear.
+const String vUploadFallbackTooManyUnfinished = 'too-many-unfinished';
+
 /// Largest single PATCH the client will send. Bounded by the server's advertised
 /// `max-append-size` (S1 default 100 MiB): 85 MiB leaves headroom under the
 /// tunnel's 100 MB body cap while keeping the number of requests low. Part size

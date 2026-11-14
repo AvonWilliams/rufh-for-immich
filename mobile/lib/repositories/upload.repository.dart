@@ -181,6 +181,11 @@ class UploadResult {
   /// the problem `type` or the legacy message, so old and new servers both
   /// stop the backup run (issues #23, #32).
   final bool isQuotaExceeded;
+
+  /// Set with [isLegacyFallback]: the reason the caller should mark the legacy
+  /// upload with, so the server can tell why the resumable path was not used
+  /// (`x-immich-upload-fallback`, server issue #67).
+  final String? fallbackReason;
   final String? remoteAssetId;
   final String? errorMessage;
   final int? statusCode;
@@ -192,6 +197,7 @@ class UploadResult {
     this.isLegacyFallback = false,
     this.isDeferred = false,
     this.isQuotaExceeded = false,
+    this.fallbackReason,
     this.remoteAssetId,
     this.errorMessage,
     this.statusCode,
@@ -223,9 +229,11 @@ class UploadResult {
     return UploadResult(isSuccess: false, isCancelled: false, isDeferred: true, errorMessage: reason);
   }
 
-  /// The server does not support resumable upload (405). The caller should
-  /// retry via the legacy multipart path rather than fail the asset.
-  factory UploadResult.legacyFallback() {
-    return const UploadResult(isSuccess: false, isCancelled: false, isLegacyFallback: true);
+  /// The server does not support resumable upload (405), or refused it for a
+  /// reason the legacy path survives (429 at the unfinished-upload cap). The
+  /// caller should retry via the legacy multipart path rather than fail the
+  /// asset. [reason] becomes the upload's fallback marker.
+  factory UploadResult.legacyFallback({String? reason}) {
+    return UploadResult(isSuccess: false, isCancelled: false, isLegacyFallback: true, fallbackReason: reason);
   }
 }
