@@ -263,7 +263,7 @@ settle() {
 
 fp() {
   settle
-  fp "$1"
+  $PY fingerprint --phase "$1"
 }
 
 scenario_a() {
