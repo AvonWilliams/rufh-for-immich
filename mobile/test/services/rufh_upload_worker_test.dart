@@ -459,6 +459,186 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
+  // #51: the app's cache cleanup can delete the temporary export between runs.
+  // The reservation (upload id + offset) survives, so re-acquire the file and
+  // continue the same upload instead of failing the item.
+  test('re-acquires a deleted export and resumes the same reservation', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final bytes = List<int>.generate(100, (i) => i);
+    final fresh = File('${tempDir.path}/asset.bin');
+    await fresh.writeAsBytes(bytes);
+    await seedLocalAsset('local-1');
+
+    // The run is handed the path the cleanup deleted; the row still names the
+    // upload the server holds at offset 40.
+    final missing = File('${tempDir.path}/cleaned/asset.bin');
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: _sha1OfBytes(bytes),
+        sourceModifiedAt: DateTime.utc(2024, 1, 1),
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var heads = 0;
+    var creates = 0;
+    final headPaths = <String>[];
+    final appendOffsets = <int>[];
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'HEAD':
+          heads++;
+          headPaths.add(request.url.path);
+          return http.Response(
+            '',
+            204,
+            headers: {'upload-offset': '40', 'upload-length': '100', 'upload-complete': '?0'},
+          );
+        case 'PATCH':
+          appendOffsets.add(int.parse(request.headers['upload-offset']!));
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        case 'POST':
+          creates++;
+          return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      return http.Response('', 404);
+    });
+
+    var reacquires = 0;
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: missing,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: DateTime.utc(2024, 1, 1),
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1OfBytes(bytes),
+      reacquireFile: () async {
+        reacquires++;
+        return fresh;
+      },
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(result.errorMessage, isNull); // no failure reported for the item
+    expect(reacquires, 1); // re-exported once
+    expect(heads, 1);
+    expect(headPaths.single, '/api/upload/uuid-1'); // the stored upload, not a new one
+    expect(appendOffsets, [40]); // resumes from the server offset
+    expect(creates, 0); // no second reservation
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
+  // #51: the live failure. The stat and the hashes succeed, then the export is
+  // deleted before the first piece is read. Re-acquire it and resume the same
+  // upload from the offset the HEAD just reported.
+  test('re-acquires an export deleted before the first piece read', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
+    final bytes = List<int>.generate(100, (i) => i);
+    final file = File('${tempDir.path}/asset.bin');
+    await file.writeAsBytes(bytes);
+    final fresh = File('${tempDir.path}/reexport.bin');
+    await fresh.writeAsBytes(bytes);
+    await seedLocalAsset('local-1');
+    // ignore: avoid_slow_async_io
+    final stat = await file.stat();
+
+    await db.rufhUploadRepository.upsert(
+      RufhUploadEntityCompanion.insert(
+        localAssetId: 'local-1',
+        server: _endpoint,
+        uploadUrl: 'uuid-1',
+        uploadLength: 100,
+        checksum: _sha1OfBytes(bytes),
+        sourceModifiedAt: stat.modified,
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    var heads = 0;
+    var creates = 0;
+    var deletes = 0;
+    final appendOffsets = <int>[];
+    final client = MockClient((request) async {
+      switch (request.method) {
+        case 'HEAD':
+          heads++;
+          // The cleanup lands after the stat and the source check, before the
+          // first PATCH opens the file.
+          await file.delete();
+          return http.Response(
+            '',
+            204,
+            headers: {'upload-offset': '40', 'upload-length': '100', 'upload-complete': '?0'},
+          );
+        case 'PATCH':
+          appendOffsets.add(int.parse(request.headers['upload-offset']!));
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        case 'POST':
+          creates++;
+          return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+        case 'DELETE':
+          deletes++;
+          return http.Response('', 204);
+      }
+      return http.Response('', 404);
+    });
+
+    var reacquires = 0;
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+    );
+
+    final result = await worker.run(
+      file: file,
+      originalFileName: 'photo.jpg',
+      deviceAssetId: 'local-1',
+      deviceId: 'device-1',
+      fileCreatedAt: DateTime.utc(2024, 1, 1),
+      fileModifiedAt: stat.modified,
+      isFavorite: false,
+      livePhotoVideoId: null,
+      iCloudId: null,
+      checksum: _sha1OfBytes(bytes),
+      reacquireFile: () async {
+        reacquires++;
+        return fresh;
+      },
+      abortTrigger: null,
+      logContext: 'test',
+    );
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(result.remoteAssetId, 'asset-1');
+    expect(result.errorMessage, isNull); // the item is not reported as failed
+    expect(reacquires, 1); // re-exported once, at the first piece
+    expect(heads, 1);
+    expect(appendOffsets, [40]); // resumed from the server offset, same upload
+    expect(creates, 0); // no second reservation
+    expect(deletes, 0); // the reservation was never released
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+
+    await tempDir.delete(recursive: true);
+  });
+
   test('completes a whole but unfinalised upload with an empty completing PATCH', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');

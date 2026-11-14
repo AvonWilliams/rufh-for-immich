@@ -94,6 +94,10 @@ class RufhUploadWorker {
     String? checksum,
     required Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
+    // RUFH-FIX [step 149]: re-exports the file when the temporary copy it was
+    // read from has been deleted (issue #51). Optional: without it the worker
+    // behaves exactly as before.
+    Future<File?> Function()? reacquireFile,
     required String logContext,
   }) async {
     // The reservation row is keyed on this, not deviceAssetId: a live photo
@@ -113,10 +117,17 @@ class RufhUploadWorker {
     final resumeRecover = capability?.resumeRecover ?? false;
 
     try {
-      // ignore: avoid_slow_async_io
-      final stat = await file.stat();
-      final fileSize = stat.size;
-      final fileMtime = stat.modified;
+      // RUFH-FIX [step 149]: the worker is handed a path into the app's own
+      // temporary export directory, which its cache cleanup can delete between
+      // runs (issue #51). Re-acquire the file and carry on with the same
+      // reservation instead of failing the item.
+      final initial = await _statOrReacquire(file, reacquireFile, deviceAssetId);
+      var currentFile = initial.file;
+      var fileSize = initial.stat.size;
+      var fileMtime = initial.stat.modified;
+      // Set once the export has been re-acquired, so the first-piece path
+      // below never asks for a second one.
+      var reacquired = initial.reacquired;
 
       // One `upload.done` line per completed upload; the asset id defaults to
       // the upload id when the server keeps it (HEAD-complete path).
@@ -130,7 +141,7 @@ class RufhUploadWorker {
       // repr-digest and the resume guard both use the file's SHA-1. Prefer the
       // caller's cached checksum (background hash) and only re-hash when absent.
       final cachedChecksum = (checksum?.isNotEmpty ?? false) ? checksum : null;
-      final initialChecksum = cachedChecksum ?? await _hashFileSha1(file);
+      final initialChecksum = cachedChecksum ?? await _hashFileSha1(currentFile);
       if (initialChecksum == null) {
         return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
       }
@@ -158,7 +169,7 @@ class RufhUploadWorker {
       // one URL to another on the same server must resume, not restart
       // (issue #45); a genuinely different server answers 404 to the HEAD.
       if (row != null) {
-        final source = await _sourceCheck(row, fileSize, file);
+        final source = await _sourceCheck(row, fileSize, currentFile);
         if (source.changed) {
           if (reservationKey == null) {
             await _repairCachedChecksum(deviceAssetId, cachedChecksum, source.checksum);
@@ -201,7 +212,7 @@ class RufhUploadWorker {
           if ((created.status == RufhStatus.completed || created.status == RufhStatus.alreadyCompleted) &&
               cachedChecksum != null &&
               cachedChecksum == base64Sha1) {
-            final fresh = await _hashFileSha1(file);
+            final fresh = await _hashFileSha1(currentFile);
             if (fresh == null) {
               return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
             }
@@ -232,7 +243,7 @@ class RufhUploadWorker {
                 if (head.status == RufhStatus.appended && declared != null && declared != fileSize) {
                   // The reservation was created from the caller's cached
                   // checksum; the restart uses the file's current SHA-1.
-                  final fresh = await _hashFileSha1(file);
+                  final fresh = await _hashFileSha1(currentFile);
                   if (fresh == null) {
                     return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
                   }
@@ -384,17 +395,70 @@ class RufhUploadWorker {
           final pieceNow = sizer.current;
           final end = offset + pieceNow - 1 < fileSize ? offset + pieceNow - 1 : fileSize - 1;
           final watch = stopwatchFactory()..start();
-          final result = await _client.append(
-            uploadId: uploadId,
-            offset: offset,
-            file: file,
-            start: offset,
-            end: end,
-            isLast: end == fileSize - 1,
-            resumeRecover: resumeRecover,
-            abortTrigger: abortTrigger,
-            onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
-          );
+          RufhResult result;
+          try {
+            result = await _client.append(
+              uploadId: uploadId,
+              offset: offset,
+              file: currentFile,
+              start: offset,
+              end: end,
+              isLast: end == fileSize - 1,
+              resumeRecover: resumeRecover,
+              abortTrigger: abortTrigger,
+              onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
+            );
+          } on FileSystemException catch (error) {
+            // RUFH-FIX [step 149]: the export was deleted between the stat and
+            // the first piece read (issue #51). Re-acquire it once and resume
+            // the same upload from the offset the server already reported.
+            if (reacquired || !_isMissingFile(error) || reacquireFile == null) {
+              rethrow;
+            }
+            reacquired = true;
+            final fresh = await reacquireFile();
+            if (fresh == null) {
+              rethrow;
+            }
+            // ignore: avoid_slow_async_io
+            final freshStat = await fresh.stat();
+            if (freshStat.type == FileSystemEntityType.notFound) {
+              rethrow;
+            }
+            final freshHash = await _hashFileSha1(fresh);
+            if (freshHash == null) {
+              return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
+            }
+            if (freshStat.size == fileSize && freshHash == base64Sha1) {
+              _logger.info('upload.reacquire deviceAssetId=$deviceAssetId reason=missing-export');
+              currentFile = fresh;
+              continue;
+            }
+            // The re-exported file is not the content this upload holds: take
+            // the same fresh-checksum restart a changed source takes.
+            _logger.info('upload.reacquire deviceAssetId=$deviceAssetId reason=missing-export-changed');
+            if (row == null) {
+              rethrow;
+            }
+            final discarded = await _discard(key, row, abortTrigger);
+            if (discarded == RufhCancelResult.unknown) {
+              _logger.warning(
+                'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
+              );
+              return UploadResult.deferred(
+                reason: 'The old reservation could not be cancelled; keeping it for the next run',
+              );
+            }
+            if (reservationKey == null) {
+              await _repairCachedChecksum(deviceAssetId, cachedChecksum, freshHash);
+            }
+            base64Sha1 = freshHash;
+            fileSize = freshStat.size;
+            fileMtime = freshStat.modified;
+            currentFile = fresh;
+            row = null;
+            break appendLoop;
+          }
           watch.stop();
 
           _logger.info(
@@ -475,7 +539,7 @@ class RufhUploadWorker {
                 result.offset,
                 key: key,
                 uploadId: uploadId,
-                file: file,
+                file: currentFile,
                 fileSize: fileSize,
                 resumeRecover: resumeRecover,
                 maxAppendSize: capability?.maxAppendSize,
@@ -647,7 +711,7 @@ class RufhUploadWorker {
             final done = await _client.append(
               uploadId: uploadId,
               offset: fileSize,
-              file: file,
+              file: currentFile,
               start: fileSize,
               end: fileSize - 1,
               isLast: true,
@@ -671,7 +735,7 @@ class RufhUploadWorker {
                 done.offset,
                 key: key,
                 uploadId: uploadId,
-                file: file,
+                file: currentFile,
                 fileSize: fileSize,
                 resumeRecover: resumeRecover,
                 maxAppendSize: capability?.maxAppendSize,
@@ -1205,6 +1269,51 @@ class RufhUploadWorker {
       return result;
     }
     return const RufhResult(RufhStatus.busy);
+  }
+
+  /// RUFH-FIX [step 149]: true when [error] is the OS saying the file is gone.
+  /// A missing path has to be treated as re-acquirable; any other file error
+  /// (permissions, I/O) is a real failure.
+  static bool _isMissingFile(Object error) =>
+      error is PathNotFoundException || (error is FileSystemException && error.osError?.errorCode == 2);
+
+  /// RUFH-FIX [step 149]: stats [file], asking the caller for a fresh export
+  /// once when the temporary file has been deleted (issue #51). `File.stat()`
+  /// reports a missing path as [FileSystemEntityType.notFound] instead of
+  /// throwing, so both shapes are handled. With no fresh export the original
+  /// (missing) stat is returned, so the run fails exactly as it did before.
+  Future<({File file, FileStat stat, bool reacquired})> _statOrReacquire(
+    File file,
+    Future<File?> Function()? reacquireFile,
+    String deviceAssetId,
+  ) async {
+    FileStat stat;
+    try {
+      // ignore: avoid_slow_async_io
+      stat = await file.stat();
+    } on FileSystemException catch (error) {
+      if (!_isMissingFile(error)) {
+        rethrow;
+      }
+      final fresh = await reacquireFile?.call();
+      if (fresh == null) {
+        rethrow;
+      }
+      _logger.info('upload.reacquire deviceAssetId=$deviceAssetId reason=missing-export');
+      // ignore: avoid_slow_async_io
+      return (file: fresh, stat: await fresh.stat(), reacquired: true);
+    }
+    if (stat.type != FileSystemEntityType.notFound) {
+      return (file: file, stat: stat, reacquired: false);
+    }
+    final fresh = await reacquireFile?.call();
+    if (fresh == null) {
+      return (file: file, stat: stat, reacquired: false);
+    }
+    _logger.info('upload.reacquire deviceAssetId=$deviceAssetId reason=missing-export');
+    // A second missing export is left to the usual error path.
+    // ignore: avoid_slow_async_io
+    return (file: fresh, stat: await fresh.stat(), reacquired: true);
   }
 
   /// SHA-1 (base64) of the file's bytes, matching the server's

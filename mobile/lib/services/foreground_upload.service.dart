@@ -471,6 +471,9 @@ class ForegroundUploadService {
               iCloudId: asset.cloudId,
               metadata: metadata,
               checksum: asset.checksum,
+              // RUFH-FIX [step 149]: re-export the asset's file when the
+              // temporary copy is deleted before the worker reads it (#51).
+              reacquireFile: () => _storageRepository.getFileForAsset(asset.id),
               abortTrigger: cancelToken?.future,
               onProgress: progress,
               logContext: 'asset[${asset.localId}]',
