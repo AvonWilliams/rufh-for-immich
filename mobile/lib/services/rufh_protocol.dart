@@ -1,9 +1,8 @@
 // Resumable-upload (RUFH) protocol constants and wire helpers.
 //
-// Pure Dart, no I/O and no Flutter imports. The server wire contract is
-// documented in `rufh-notes/RUFH-PROTOCOL-SPEC.md`; this module encodes the
-// client side of it. Everything downstream (create/append/status/cancel) builds
-// on these constants and the structured-dictionary serializer.
+// Pure Dart, no I/O and no Flutter imports. This module encodes the client side
+// of the server wire contract. Everything downstream (create/append/status/
+// cancel) builds on these constants and the structured-dictionary serializer.
 
 import 'dart:convert';
 
