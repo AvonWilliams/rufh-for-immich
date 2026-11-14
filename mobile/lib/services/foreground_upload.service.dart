@@ -313,6 +313,10 @@ class ForegroundUploadService {
 
       final isAvailableLocally = await _storageRepository.isAssetAvailableLocally(asset.id);
 
+      // RUFH-FIX [step 159]: how the motion video is re-exported when its temporary copy is deleted before the
+      // worker reads it (#52). Set on the branch that first obtains the file.
+      Future<File?> Function()? reacquireMotionFile;
+
       if (!isAvailableLocally && CurrentPlatform.isIOS) {
         _logger.info("Loading iCloud asset ${asset.id} - ${asset.name}");
 
@@ -328,6 +332,7 @@ class ForegroundUploadService {
         try {
           file = await _storageRepository.loadFileFromCloud(asset.id, progressHandler: progressHandler);
           if (entity.isLivePhoto) {
+            reacquireMotionFile = () => _storageRepository.loadMotionFileFromCloud(asset.id);
             livePhotoFile = await _storageRepository.loadMotionFileFromCloud(
               asset.id,
               progressHandler: progressHandler,
@@ -347,6 +352,7 @@ class ForegroundUploadService {
 
         // For live photos, get the motion video file
         if (entity.isLivePhoto) {
+          reacquireMotionFile = () => _storageRepository.getMotionFileForAsset(asset);
           livePhotoFile = await _storageRepository.getMotionFileForAsset(asset);
           if (livePhotoFile == null) {
             _logger.warning("Failed to obtain motion part of the livePhoto - ${asset.name}");
@@ -402,6 +408,8 @@ class ForegroundUploadService {
                 livePhotoVideoId: null,
                 iCloudId: null,
                 visibility: AssetVisibility.hidden.toString(),
+                // RUFH-FIX [step 159]: re-export the motion video the way it was first obtained (#52).
+                reacquireFile: reacquireMotionFile,
                 abortTrigger: cancelToken?.future,
                 onProgress: livePhotoProgress,
                 logContext: 'livePhotoVideo[${asset.localId}]',

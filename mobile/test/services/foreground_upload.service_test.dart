@@ -247,6 +247,41 @@ void main() {
         verifyZeroInteractions(mockUploadRepository);
       });
 
+      // #52: the motion export can be deleted before the worker reads it, as
+      // the still's can (#51). The motion upload re-exports it through the
+      // storage repository and carries on.
+      test('re-exports a missing motion video and uploads the pair', () async {
+        final asset = LocalAssetStub.image1;
+        final mockEntity = MockAssetEntity();
+        final stillFile = await writeFile('still.heic');
+        final videoFile = await writeFile('motion.mov');
+        final missingVideo = File('${tempDir.path}/cleaned/motion.mov');
+
+        when(() => mockEntity.isLivePhoto).thenReturn(true);
+        when(() => mockStorageRepository.getAssetEntityForAsset(asset)).thenAnswer((_) async => mockEntity);
+        when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
+        when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => stillFile);
+        // First resolution hands out a path that is already gone; the second
+        // (the re-export) returns the real file.
+        final motionResults = [missingVideo, videoFile];
+        when(
+          () => mockStorageRepository.getMotionFileForAsset(asset),
+        ).thenAnswer((_) async => motionResults.removeAt(0));
+        when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'live.heic');
+        final errors = <String>[];
+
+        await rufhSut.uploadSingleAsset(
+          asset,
+          null,
+          callbacks: UploadCallbacks(onError: (_, message) => errors.add(message)),
+        );
+
+        expect(errors, isEmpty);
+        verify(() => mockStorageRepository.getMotionFileForAsset(asset)).called(2);
+        expect(assetDataHeaders, hasLength(2));
+        expect(assetDataHeaders[1], contains('live-photo-video-id="uuid-1"'));
+      });
+
       test('sends no visibility for a regular photo', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
