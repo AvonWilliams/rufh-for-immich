@@ -423,10 +423,15 @@ def psql(sql, database="immich", container=DB_CONTAINER):
 
 
 def table_columns(table):
+    # updatedAt moves on every write. The user row also carries upload accounting: the smoke test that proves each
+    # tag works charges the admin user's quota and bumps that row's update counter, so between two fingerprints it
+    # differs by exactly the bytes smoke uploaded. Excluded in every phase, before and after alike: the rollback
+    # claim is about schema and stored data, and an accounting column must not decide it.
+    skip = ["updatedAt"] + (["quotaUsageInBytes", "updateId"] if table == "user" else [])
     sql = (
         "SELECT string_agg(quote_ident(column_name), ',' ORDER BY ordinal_position) "
         "FROM information_schema.columns WHERE table_schema='public' "
-        f"AND table_name='{table}' AND column_name <> 'updatedAt'"
+        f"AND table_name='{table}' AND column_name <> ALL (ARRAY[{', '.join(repr(c) for c in skip)}])"
     )
     out = psql(sql).strip()
     return out or None
