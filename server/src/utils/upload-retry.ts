@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { Observable, tap } from 'rxjs';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 
 // RUFH-FIX [step 31]: the two `503` answers of the per-upload lock carry a `Retry-After` header, so that a client
 // knows how long to wait before it asks again (issue #6, point 3). They are "Upload is busy, try again later" (the
@@ -44,13 +45,36 @@ export const UPLOAD_RETRY_AFTER_SECONDS = 5;
 
 @Injectable()
 export class UploadRetryAfterInterceptor implements NestInterceptor {
+  constructor(private telemetryRepository: TelemetryRepository) {}
+
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const res = context.switchToHttp().getResponse<Response>();
     return next.handle().pipe(
       tap({
         error: (error: unknown) => {
-          if (error instanceof ServiceUnavailableException) {
-            res.setHeader('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
+          if (!(error instanceof ServiceUnavailableException)) {
+            return;
+          }
+          res.setHeader('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
+          // RUFH-FIX [step 158]: the two lock refusals are thrown by `DatabaseRepository.acquireUuidLock` and the
+          // per-process upload limit, not sent by the service, so this interceptor is the common point that sees
+          // them (issue #119). Counting here keeps telemetry out of `database.repository.ts`, a file every test
+          // constructs. The messages are the two constants those two paths throw.
+          // RUFH-FIX [step 158]: this interceptor is class-scoped, so it also wraps HEAD, DELETE and truncate of the
+          // same upload. Those wait behind a completing upload on the same lock and can time out, but they are not
+          // upload attempts, so `immich.uploads.failed` must not count them. The header stays on every route.
+          const handler = context.getHandler();
+          if (handler.name !== 'startUpload' && handler.name !== 'resumeUpload') {
+            return;
+          }
+          if (error.message === 'Upload is busy, try again later') {
+            this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+              attributes: { reason: 'lock-timeout' },
+            });
+          } else if (error.message === 'Too many uploads are running, try again later') {
+            this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+              attributes: { reason: 'lock-limit' },
+            });
           }
         },
       }),

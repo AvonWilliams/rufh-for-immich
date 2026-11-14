@@ -6,9 +6,11 @@ import request from 'supertest';
 import { AssetUploadController } from 'src/controllers/asset-upload.controller.js';
 import { ErrorInterceptor } from 'src/middleware/error.interceptor.js';
 import { LoggingInterceptor } from 'src/middleware/logging.interceptor.js';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS } from 'src/utils/upload-retry.js';
+import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 import { factory } from 'test/small.factory.js';
 import { ControllerContext, controllerSetup, mockBaseService } from 'test/utils.js';
 
@@ -37,7 +39,11 @@ describe(AssetUploadController.name, () => {
   const service = mockBaseService(AssetUploadService);
 
   beforeAll(async () => {
-    ctx = await controllerSetup(AssetUploadController, [{ provide: AssetUploadService, useValue: service }]);
+    ctx = await controllerSetup(AssetUploadController, [
+      { provide: AssetUploadService, useValue: service },
+      // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
+      { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
+    ]);
     return () => ctx.close();
   });
 
@@ -653,6 +659,8 @@ describe(AssetUploadController.name, () => {
     beforeAll(async () => {
       app = await controllerSetup(AssetUploadController, [
         { provide: AssetUploadService, useValue: service },
+        // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
+        { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
         { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
       ]);

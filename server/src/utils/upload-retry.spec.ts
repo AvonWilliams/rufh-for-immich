@@ -9,15 +9,33 @@ import { lastValueFrom, of, throwError } from 'rxjs';
 import { describe, expect, it } from 'vitest';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS, UploadRetryAfterInterceptor } from 'src/utils/upload-retry.js';
+import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 
-// runs the interceptor around a handler and gives back the response it was handed and what the caller gets
-const intercept = (handle: CallHandler['handle']) => {
-  const res = { setHeader: vitest.fn() };
-  const context = { switchToHttp: () => ({ getResponse: () => res }) } as unknown as ExecutionContext;
-  return { res, result: lastValueFrom(new UploadRetryAfterInterceptor().intercept(context, { handle })) };
+// RUFH-FIX [step 158]: the names of the upload controller's handlers, so that the interceptor sees the route a
+// failure came from (issue #119)
+const handlers = {
+  startUpload: () => 'started',
+  resumeUpload: () => 'continued',
+  statusUpload: () => 'status',
 };
 
-const failWith = (error: unknown) => intercept(() => throwError(() => error));
+// runs the interceptor around a handler and gives back the response it was handed, the telemetry mock and what the
+// caller gets
+const intercept = (handle: CallHandler['handle'], handler: () => unknown = handlers.startUpload) => {
+  const res = { setHeader: vitest.fn() };
+  const telemetry = newTelemetryRepositoryMock();
+  const context = {
+    switchToHttp: () => ({ getResponse: () => res }),
+    getHandler: () => handler,
+  } as unknown as ExecutionContext;
+  return {
+    res,
+    telemetry,
+    result: lastValueFrom(new UploadRetryAfterInterceptor(telemetry as any).intercept(context, { handle })),
+  };
+};
+
+const failWith = (error: unknown, handler?: () => unknown) => intercept(() => throwError(() => error), handler);
 
 describe('UPLOAD_RETRY_AFTER_SECONDS', () => {
   it('should be a whole number of seconds, and not zero', () => {
@@ -43,6 +61,49 @@ describe(UploadRetryAfterInterceptor.name, () => {
 
     await expect(result).rejects.toBe(error);
     expect(res.setHeader).toHaveBeenCalledExactlyOnceWith('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
+  });
+
+  // RUFH-FIX [step 158]: the two lock refusals are thrown outside the service, so this interceptor is the common point
+  // that counts them (issue #119)
+  it('should count the lock timeout refusal', async () => {
+    const error = new ServiceUnavailableException('Upload is busy, try again later');
+    const { result, telemetry } = failWith(error);
+
+    await expect(result).rejects.toBe(error);
+    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
+      attributes: { reason: 'lock-timeout' },
+    });
+  });
+
+  it('should count the upload limit refusal', async () => {
+    const error = await createUploadLockLimit(0)(() => Promise.resolve()).catch((error: unknown) => error);
+    const { result, telemetry } = failWith(error);
+
+    await expect(result).rejects.toBe(error);
+    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
+      attributes: { reason: 'lock-limit' },
+    });
+  });
+
+  it('should count a lock timeout that comes from a resume', async () => {
+    const error = new ServiceUnavailableException('Upload is busy, try again later');
+    const { result, telemetry } = failWith(error, handlers.resumeUpload);
+
+    await expect(result).rejects.toBe(error);
+    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
+      attributes: { reason: 'lock-timeout' },
+    });
+  });
+
+  // RUFH-FIX [step 158]: the interceptor is class-scoped, so HEAD, DELETE and truncate reach it too. They wait on the
+  // same lock but are not upload attempts, so they get the header and no count (issue #119)
+  it('should set Retry-After for a handler that is not an upload attempt, and not count the refusal', async () => {
+    const error = new ServiceUnavailableException('Upload is busy, try again later');
+    const { res, result, telemetry } = failWith(error, handlers.statusUpload);
+
+    await expect(result).rejects.toBe(error);
+    expect(res.setHeader).toHaveBeenCalledExactlyOnceWith('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
+    expect(telemetry.api.addToCounter).not.toHaveBeenCalled();
   });
 
   it('should leave the status and the body of the error alone', async () => {

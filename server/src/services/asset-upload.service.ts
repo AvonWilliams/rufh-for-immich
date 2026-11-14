@@ -211,7 +211,14 @@ export class AssetUploadService extends BaseService {
         req.on('data', (data: Buffer) => hash.update(data));
         writeStream.on('finish', () => (checksumBuffer = hash.digest()));
       }
-      await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      try {
+        await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
+      } finally {
+        // RUFH-FIX [step 158]: a creation POST writes the body too (single-request complete upload, conventional
+        // upload, and the creation-with-first-part flow), so its bytes are counted like a PATCH's (issue #119)
+        const bytesReceived = (writeStream as Writable & { bytesWritten?: number }).bytesWritten ?? 0;
+        this.telemetryRepository.api.addToCounter('immich.uploads.bytes_received', bytesReceived);
+      }
       // RUFH-FIX [step 124]: a start that replaces the file of an existing upload changes it (issue #108)
       this.mismatches.changed(id);
       // RUFH-FIX [#87]: see resumeUpload: a body that grew past the cap while it arrived
@@ -308,6 +315,10 @@ export class AssetUploadService extends BaseService {
       // (and was charged quota for).
       const declaredLength = size ?? uploadLength;
       if (declaredLength !== undefined && newLength > declaredLength) {
+        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+          attributes: { reason: 'other' },
+        });
         res.status(400).send('Upload would exceed declared length');
         return;
       }
@@ -361,6 +372,11 @@ export class AssetUploadService extends BaseService {
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
       } finally {
+        // RUFH-FIX [step 158]: count the bytes that actually reached the disk, including the ones of a request that
+        // was cut off (issue #119). The storage repository returns an `fs.WriteStream`, which has `bytesWritten`;
+        // `Writable` does not, so the count is read through the narrower type.
+        const bytesReceived = (writeStream as Writable & { bytesWritten?: number }).bytesWritten ?? 0;
+        this.telemetryRepository.api.addToCounter('immich.uploads.bytes_received', bytesReceived);
         // RUFH-FIX [step 124]: bytes may have arrived, so a known mismatch no longer describes the file (issue #108)
         this.mismatches.changed(id);
         // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
@@ -739,6 +755,10 @@ export class AssetUploadService extends BaseService {
     const type = mimeTypes.assetType(path);
 
     if (type === AssetType.Other) {
+      // RUFH-FIX [step 158]: count the refusal before it becomes the 400 (issue #119)
+      this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+        attributes: { reason: 'unsupported-type' },
+      });
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
@@ -801,6 +821,12 @@ export class AssetUploadService extends BaseService {
         }
         // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
         this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
+        // RUFH-FIX [step 158]: a new reservation exists now, so count the start (issue #119). The duplicate paths above
+        // return before this line and are not counted.
+        this.telemetryRepository.api.addToCounter('immich.uploads.started', 1);
+        // RUFH-FIX [step 158]: the number of open reservations is not exported as a gauge: the API and microservices
+        // workers hold their own registry, so a start lands in one and a job-driven completion or cleanup in the other,
+        // and a per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM asset_upload` instead.
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
         if (error instanceof BadRequestException) {
@@ -854,12 +880,24 @@ export class AssetUploadService extends BaseService {
     if (upload?.livePhotoVideoId) {
       const motion = await this.assetRepository.getById(upload.livePhotoVideoId);
       if (!motion) {
+        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+          attributes: { reason: 'other' },
+        });
         throw new BadRequestException('Live photo video not found');
       }
       if (motion.ownerId !== ownerId) {
+        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+          attributes: { reason: 'other' },
+        });
         throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
       }
       if (motion.type !== AssetType.Video) {
+        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+          attributes: { reason: 'other' },
+        });
         throw new BadRequestException('Live photo video must be a video');
       }
       // RUFH-FIX [step 128]: a guest upload is checked against its link again: the link must still reach the video
@@ -911,6 +949,9 @@ export class AssetUploadService extends BaseService {
     // RUFH-BUILD [S10]: release the declared bytes now that the row is gone (issue #67). Placed after the false
     // returns above so a duplicate or already-completed path does not double-decrement.
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
+    // RUFH-FIX [step 158]: the upload became an asset, so count the completion (issue #119). The false returns above
+    // do not count.
+    this.telemetryRepository.api.addToCounter('immich.uploads.completed', 1);
     // RUFH-FIX [step 124]: the upload became an asset (issue #108)
     this.mismatches.forget(id);
 
@@ -1171,6 +1212,10 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendInconsistentLength(res: Response): void {
+    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'other' },
+    });
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
       title: 'inconsistent length values for upload',
@@ -1179,6 +1224,10 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [step 133]: the declared length is above the largest upload the server takes (issue #105)
   private sendMaxSizeExceeded(res: Response): void {
+    // RUFH-FIX [step 158]: count the refusal under one reason for both 413 answers (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'too-large' },
+    });
     res.status(413).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#max-size-exceeded',
       title: 'declared upload length exceeds the max size',
@@ -1188,6 +1237,10 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [#87]: the part is larger than the `max-append-size` this server advertises in `Upload-Limit`.
   private sendAppendTooLarge(res: Response): void {
+    // RUFH-FIX [step 158]: the same `too-large` reason as a declared length above the max size (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'too-large' },
+    });
     res.status(413).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
       title: 'request body exceeds the max append size',
@@ -1198,6 +1251,10 @@ export class AssetUploadService extends BaseService {
   // on these routes is a problem body. The type is what a client should follow; `message` repeats the old string so a
   // client that compares it, as ours does today, keeps working.
   private sendQuotaExceeded(res: Response): void {
+    // RUFH-FIX [step 158]: count the refusal (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'quota' },
+    });
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
       title: 'Quota has been exceeded!',
@@ -1213,6 +1270,10 @@ export class AssetUploadService extends BaseService {
   // cancel the old reservations that caused the cap (issue #121).
   // Sent before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {
+    // RUFH-FIX [step 158]: count the refusal (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'too-many-unfinished' },
+    });
     res.status(429).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
       title: 'too many unfinished uploads',
@@ -1253,6 +1314,10 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendAlreadyCompleted(res: Response): void {
+    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'other' },
+    });
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#completed-upload',
       title: 'upload is already completed',
@@ -1279,9 +1344,14 @@ export class AssetUploadService extends BaseService {
       this.accessRepository.asset.checkSharedLinkAccess(sharedLinkId, ids),
       this.accessRepository.asset.checkOwnerAccess(ownerId, ids, false),
     ]);
-    if (!throughLink.intersection(owned).has(livePhotoVideoId)) {
-      throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
+    if (throughLink.intersection(owned).has(livePhotoVideoId)) {
+      return;
     }
+    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'other' },
+    });
+    throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
   }
 
   // RUFH-FIX [step 116]: the same conflict as sendIncompleteUpload, for a shared-link guest whose link did not start
@@ -1334,6 +1404,10 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [step 105]: the requested truncate target is outside the file (negative or past its end). A distinct
   // problem type tells a recovering client this is neither `completed-upload` nor an inconsistent length (issue #104).
   private sendTargetOutOfRange(res: Response, target: number, current: number): void {
+    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'other' },
+    });
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
       title: 'truncate target is outside the upload',
@@ -1361,6 +1435,11 @@ export class AssetUploadService extends BaseService {
     // RUFH-BUILD [S10]: count every 460 checksum mismatch, whether the upload is removed (legacy) or kept for
     // recovery (issue #67, #103).
     this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
+    // RUFH-FIX [step 158]: and as a failed upload outcome, with both the kept and the removed mismatch counted
+    // (issue #119)
+    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
+      attributes: { reason: 'checksum-mismatch' },
+    });
     if (keep) {
       // RUFH-FIX [step 100]: the caller opted in, so the file and the row stay and the answer carries the
       // authoritative offset (the size of the file on disk) for a bounded tail rollback (issue #103). There is no

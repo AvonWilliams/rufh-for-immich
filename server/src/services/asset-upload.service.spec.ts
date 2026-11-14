@@ -42,7 +42,18 @@ const newCompletedAsset = () => newUpload();
 const sentHeaders = (res: any) => Object.fromEntries(res.setHeader.mock.calls as [string, string][]);
 const newChecksumError = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), { constraint_name: constraint });
-const newWriteStream = () => new Writable({ write: (_chunk, _encoding, callback) => callback() });
+// RUFH-FIX [step 158]: the real stream is an `fs.WriteStream`, which counts its bytes for the outcome metric (issue
+// #119); a plain `Writable` has no `bytesWritten`, so the mock counts what it was given.
+const newWriteStream = () => {
+  const stream = new Writable({
+    write: (chunk, _encoding, callback) => {
+      stream.bytesWritten += chunk.length;
+      callback();
+    },
+  }) as Writable & { bytesWritten: number };
+  stream.bytesWritten = 0;
+  return stream;
+};
 const newRequest = (data?: string) => {
   const req = new PassThrough();
   req.end(data);
@@ -93,6 +104,17 @@ const tooManyUploadsProblem = {
   type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
   title: 'too many unfinished uploads',
 };
+// RUFH-FIX [step 158]: the arguments of a counted failure and a resumable start for the outcome metrics (issue #119)
+const uploadFailure = (reason: string) => ['immich.uploads.failed', 1, { attributes: { reason } }];
+const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
+  assetData: { filename: 'test.jpg' },
+  checksum: Buffer.from('checksum'),
+  uploadLength: 4,
+  uploadComplete: false,
+  contentLength: 4,
+  version: 8,
+  ...overrides,
+});
 
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
@@ -3621,6 +3643,290 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.checksum_failures', 1);
+    });
+  });
+
+  // RUFH-FIX [step 158]: outcome metrics for the resumable-upload path (issue #119): starts, completions, refusals and
+  // the bytes that actually reached the disk, so an operator can see the health of the path, not only its traffic.
+  describe('upload outcome metrics (#119)', () => {
+    const assetId = factory.uuid();
+    const path = `/upload/${assetId}/file.jpg`;
+    const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
+
+    it('should count a new upload as started', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+
+      await sut.onStart(authStub.user1, outcomeStartDto() as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.started', 1);
+    });
+
+    it('should not count a duplicate start as started', async () => {
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
+
+      const result = await sut.onStart(authStub.user1, outcomeStartDto() as any);
+
+      expect(result).toMatchObject({ isDuplicate: true, isComplete: true });
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
+    });
+
+    it('should not count an unfinished duplicate start as started', async () => {
+      mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
+      mocks.assetUpload.getByChecksum.mockResolvedValue({ id: factory.uuid(), path, updatedAt: new Date() });
+
+      const result = await sut.onStart(authStub.user1, outcomeStartDto() as any);
+
+      expect(result).toMatchObject({ isDuplicate: true, isComplete: false });
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
+    });
+
+    it('should count a completion', async () => {
+      await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.completed', 1);
+    });
+
+    it('should not count an already-completed upload', async () => {
+      mocks.assetUpload.complete.mockResolvedValue(undefined);
+
+      const result = await sut.onComplete({
+        id: assetId,
+        path,
+        fileModifiedAt,
+        ownerId: authStub.user1.user.id,
+        size: 1024,
+      });
+
+      expect(result).toBe(false);
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.completed', 1);
+    });
+
+    it('should count a quota refusal', async () => {
+      mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
+
+      await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('quota'));
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
+    });
+
+    it('should count a too-many-unfinished refusal', async () => {
+      mocks.assetUpload.create.mockResolvedValue('too-many-unfinished-uploads');
+
+      await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-many-unfinished'));
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
+    });
+
+    it('should count a checksum mismatch refusal, keeping its own counter', async () => {
+      const res = createRes();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+      mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, assetId, {
+        uploadOffset: 100,
+        contentLength: 0,
+        uploadComplete: true,
+        uploadLength: undefined,
+        version: 8,
+      } as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('checksum-mismatch'));
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.checksum_failures', 1);
+    });
+
+    it('should count an oversized part refusal', async () => {
+      mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { maxAppendSize: 2 } } } as any);
+
+      await sut.startUpload(authStub.user1, newRequest('data'), createRes(), outcomeStartDto() as any);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+    });
+
+    it('should count a declared length above the max size refusal', async () => {
+      await sut.startUpload(
+        authStub.user1,
+        newRequest(),
+        createRes(),
+        outcomeStartDto({ uploadLength: UPLOAD_MAX_SIZE + 1, contentLength: 0 }) as any,
+      );
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+    });
+
+    it('should count an unsupported file type refusal', async () => {
+      await expect(
+        sut.onStart(authStub.user1, outcomeStartDto({ assetData: { filename: 'document.xyz' } }) as any),
+      ).rejects.toThrow('unsupported file type');
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('unsupported-type'));
+    });
+
+    it('should count the bytes a resumed PATCH actually wrote, not the declared length', async () => {
+      const res = createRes();
+      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any);
+
+      // the client declares 10 bytes but its request body carries 4; the counter must follow the disk
+      await expect(
+        sut.resumeUpload(authStub.user1, newRequest('data'), res, assetId, {
+          uploadOffset: 0,
+          contentLength: 10,
+          uploadComplete: false,
+          uploadLength: undefined,
+          version: 8,
+        } as any),
+      ).rejects.toThrow('Request closed before all data received');
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.bytes_received', 4);
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.bytes_received', 10);
+    });
+
+    it('should count the bytes of a complete creation POST', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+
+      await sut.startUpload(
+        authStub.user1,
+        newRequest('data'),
+        createRes(),
+        outcomeStartDto({
+          uploadComplete: true,
+          uploadLength: 4,
+          contentLength: 4,
+          checksum: createHash('sha1').update('data').digest(),
+        }) as any,
+      );
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.bytes_received', 4);
+    });
+
+    it('should count the bytes of a creation POST that carries the first part', async () => {
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
+
+      await sut.startUpload(
+        authStub.user1,
+        newRequest('data'),
+        createRes(),
+        outcomeStartDto({ uploadComplete: false, uploadLength: 10, contentLength: 4 }) as any,
+      );
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.bytes_received', 4);
+    });
+
+    // RUFH-FIX [step 158]: the 400 refusals that have no reason of their own are counted as `other`, so the four
+    // counters describe every refusal (issue #119)
+    it('should count an inconsistent length refusal', async () => {
+      const res = createRes();
+      mocks.crypto.randomUUID.mockReturnValue(assetId);
+
+      await sut.startUpload(
+        authStub.user1,
+        newRequest(),
+        res,
+        outcomeStartDto({ uploadComplete: true, uploadLength: 10, contentLength: 4 }) as any,
+      );
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.assetUpload.create).not.toHaveBeenCalled();
+    });
+
+    it('should count a part that would exceed the declared length', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 90 } as any);
+
+      await sut.resumeUpload(authStub.user1, newRequest(), res, assetId, {
+        uploadOffset: 90,
+        contentLength: 20,
+        uploadComplete: false,
+        uploadLength: undefined,
+        version: 8,
+      } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    });
+
+    it('should count an already-completed refusal', async () => {
+      const res = createRes();
+      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
+
+      await sut.startUpload(authStub.user1, newRequest(), res, outcomeStartDto() as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+    });
+
+    it('should count a truncate target outside the file', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(newUpload());
+      mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+      await sut.truncateUpload(authStub.user1, res, assetId, { target: -1, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+    });
+
+    it.each([
+      { name: 'a missing motion video', motion: undefined, message: 'Live photo video not found' },
+      {
+        name: 'a motion video of another user',
+        motion: { ownerId: authStub.admin.user.id, type: AssetType.Video },
+        message: /Not found or no asset\.update permission/,
+      },
+      {
+        name: 'a motion asset that is not a video',
+        motion: { ownerId: authStub.user1.user.id, type: AssetType.Image },
+        message: 'Live photo video must be a video',
+      },
+    ])('should count a live photo rejection for $name', async ({ motion, message }) => {
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: factory.uuid() });
+      mocks.asset.getById.mockResolvedValue(motion as any);
+
+      await expect(
+        sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
+      ).rejects.toThrow(message);
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+    });
+
+    it('should count a guest completion whose link no longer reaches the motion video', async () => {
+      const videoId = factory.uuid();
+      mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: videoId });
+      mocks.asset.getById.mockResolvedValue({
+        id: videoId,
+        ownerId: authStub.user1.user.id,
+        type: AssetType.Video,
+      } as any);
+      mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([videoId]));
+
+      await expect(
+        sut.onComplete({
+          id: assetId,
+          path,
+          fileModifiedAt,
+          ownerId: authStub.user1.user.id,
+          size: 1024,
+          sharedLink: { id: factory.uuid(), albumId: null },
+        }),
+      ).rejects.toThrow('Not found or no asset.update permission');
+
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
     });
   });
 });
