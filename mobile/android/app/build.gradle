@@ -37,11 +37,15 @@ android {
   }
 
   defaultConfig {
-    applicationId "app.alextran.immich"
+    // RUFH-APP-ID: fork application id. Revert to "app.alextran.immich" to ship as the official app;
+    // see rufh-notes/app-id-register.md for every place the id or name is set.
+    applicationId "app.alextran.immich.rufh"
     minSdk = 26
     targetSdk = flutter.targetSdkVersion
     versionCode flutter.versionCode
     versionName flutter.versionName
+    // RUFH-APP-ID: launcher/display name. Set before this change and kept; the release build type overrides it
+    // for PR builds only. See rufh-notes/app-id-register.md.
     resValue "string", "app_name", "immich-RUFH"
     buildConfigField "boolean", "PASSKEYS", "true"
   }

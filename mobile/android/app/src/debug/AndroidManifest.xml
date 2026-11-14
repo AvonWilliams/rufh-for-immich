@@ -5,6 +5,7 @@
     -->
   <uses-permission android:name="android.permission.INTERNET" />
 
-  <application android:label="Immich-Debug" tools:replace="android:label">
+  <!-- RUFH-APP-ID: launcher label for debug builds; was "Immich-Debug". See rufh-notes/app-id-register.md. -->
+  <application android:label="immich-RUFH" tools:replace="android:label">
   </application>
 </manifest>
