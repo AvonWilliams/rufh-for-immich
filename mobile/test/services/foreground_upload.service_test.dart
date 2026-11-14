@@ -30,6 +30,7 @@ import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:path/path.dart' as p;
 
 import '../api.mocks.dart';
 import '../fixtures/asset.stub.dart';
@@ -450,6 +451,96 @@ void main() {
         await serviceRefusingRufh(tempDir).uploadShareIntent([file]);
 
         expect(fallbacks, ['not-supported']);
+      });
+
+      // #52: pins the share-intent limit. A share has no asset id to re-export
+      // from, so there is no re-acquire: a file that is gone when the worker
+      // reads it fails the item through onError and never throws.
+      test('a share-intent file that is missing fails through onError and sends no upload', () async {
+        final missing = File('${tempDir.path}/cleaned/shared.jpg');
+        when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+        final errors = <String>[];
+        final successes = <String>[];
+
+        await rufhSut.uploadShareIntent(
+          [missing],
+          onSuccess: (_, remoteId) => successes.add(remoteId),
+          onError: (_, message) => errors.add(message),
+        );
+
+        expect(errors, hasLength(1));
+        expect(successes, isEmpty);
+        expect(assetDataHeaders, isEmpty); // no asset POST went out
+        verifyZeroInteractions(mockUploadRepository); // and no legacy fallback
+      });
+
+      // #52: pins the share-intent limit. Nothing re-acquires a share, so the
+      // recovery is to share it again: the same path gives the same key, the
+      // second run takes the stored reservation (HEAD, resume) and does not
+      // create a new upload.
+      test('sharing the same path twice resumes the stored reservation', () async {
+        final file = await writeFile('shared.jpg');
+        when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
+        final key = p.hash(file.path).toString();
+        final methods = <String>[];
+        final headPaths = <String>[];
+        var failPatch = true;
+        final server = MockClient((request) async {
+          methods.add(request.method);
+          switch (request.method) {
+            case 'POST':
+              return http.Response(
+                '',
+                201,
+                headers: {'location': 'http://demo.immich.app/api/upload/uuid-1', 'upload-offset': '0'},
+              );
+            case 'HEAD':
+              headPaths.add(request.url.path);
+              return http.Response(
+                '',
+                204,
+                headers: {'upload-offset': '0', 'upload-length': '64', 'upload-complete': '?0'},
+              );
+            case 'PATCH':
+              if (failPatch) {
+                return http.Response('', 500);
+              }
+              return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+          }
+          return http.Response('', 404);
+        });
+        final service = ForegroundUploadService(
+          mockUploadRepository,
+          mockStorageRepository,
+          mockBackupRepository,
+          mockConnectivityApi,
+          mockAssetMediaRepository,
+          mockAssetService,
+          db.rufhUploadRepository,
+          rufhWorker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(httpClient: server),
+          ),
+        );
+
+        // First share: the piece fails, so the reservation is left behind
+        // under the key of the path.
+        await service.uploadShareIntent([file], onError: (_, _) {});
+        final stored = await db.rufhUploadRepository.getByLocalAssetId(key);
+        expect(stored, isNotNull);
+        expect(methods.where((m) => m == 'POST'), hasLength(1));
+
+        // Second share of the same path.
+        methods.clear();
+        headPaths.clear();
+        failPatch = false;
+        final successes = <String>[];
+        await service.uploadShareIntent([file], onSuccess: (_, remoteId) => successes.add(remoteId));
+
+        expect(successes, ['asset-1']);
+        expect(headPaths, ['/upload/uuid-1']); // the stored upload is asked about
+        expect(methods, isNot(contains('POST'))); // no new reservation
+        expect(await db.rufhUploadRepository.getByLocalAssetId(key), isNull); // released on success
       });
 
       // #121: the server is at its unfinished-upload cap. The photo is saved
