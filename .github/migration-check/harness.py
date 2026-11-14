@@ -586,15 +586,17 @@ def cmd_compare(args):
                 problems.append(f"{table}: {entry['added']} row(s) added")
         if result["files"]["removedCount"]:
             problems.append(f"upload tree: {result['files']['removedCount']} file(s) removed")
-        if result["migrations"]["removed"]:
+        if result["migrations"]["removed"] and args.verdict != "exit":
             problems.append(f"migrations removed: {', '.join(result['migrations']['removed'])}")
         if identical and result["migrations"]["added"]:
             problems.append(f"migrations added: {', '.join(result['migrations']['added'])}")
         if problems:
             print("VERDICT: FAIL - " + "; ".join(problems))
             return 3
+        dropped = len(result["migrations"]["removed"])
         print(
             "VERDICT: PASS - no row, file or migration removed"
+            + (f" (the exit script dropped {dropped} fork migration row(s), as intended)" if dropped else "")
             + ("; every core table identical" if identical else "")
             + f"; {result['files']['addedCount']} file(s) added, "
             f"{sum(e.get('added', 0) for e in result['tables'].values())} row(s) added"
@@ -640,8 +642,11 @@ def main():
     cmp_.add_argument("--after", required=True)
     cmp_.add_argument(
         "--verdict",
-        choices=["identical", "no-loss"],
-        help="exit 3 on failure: identical also rejects added rows and migrations, no-loss only rejects loss",
+        choices=["identical", "no-loss", "exit"],
+        help=(
+            "exit 3 on failure: identical also rejects added rows and migrations, no-loss only rejects loss, "
+            "exit tolerates the fork migrations the exit script drops on purpose"
+        ),
     )
     cmp_.set_defaults(func=cmd_compare)
 

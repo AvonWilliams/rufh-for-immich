@@ -237,13 +237,21 @@ seed() {
 # Seeding queues thumbnail and probe jobs that rewrite asset and asset_file rows a few seconds later. A dump or a
 # fingerprint taken while they run captures a state that never existed; wait until nothing changed for 10 seconds.
 settle() {
+  # Hashing every column of the tables the fingerprint compares. Watching only asset."updateId" was not enough:
+  # the thumbnail and probe jobs write thumbhash, checksum and asset_file rows without touching it, so a slower
+  # machine took a dump or a fingerprint while they were still running.
   local last="" now stable=0
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 24); do
     now=$(docker exec "$DB" psql -U postgres -d immich -At -c \
-      "SELECT md5(coalesce(string_agg(\"updateId\"::text, ',' ORDER BY id), '')) FROM asset")
-    if [ "$now" = "$last" ]; then
+      "SELECT md5(coalesce(string_agg(t, '|' ORDER BY t), '')) FROM (
+         SELECT 'a:'||x::text AS t FROM asset x
+         UNION ALL SELECT 'e:'||x::text FROM asset_exif x
+         UNION ALL SELECT 'f:'||x::text FROM asset_file x
+         UNION ALL SELECT 'al:'||x::text FROM album x
+       ) s")
+    if [ -n "$now" ] && [ "$now" = "$last" ]; then
       stable=$((stable + 1))
-      if [ "$stable" -ge 2 ]; then echo "jobs settled ($now)"; return 0; fi
+      if [ "$stable" -ge 3 ]; then echo "jobs settled ($now)"; return 0; fi
     else
       stable=0
     fi
@@ -251,6 +259,11 @@ settle() {
     sleep 5
   done
   echo "jobs did not settle; continuing anyway" >&2
+}
+
+fp() {
+  settle
+  fp "$1"
 }
 
 scenario_a() {
@@ -262,14 +275,14 @@ scenario_a() {
   start_db; start_redis
   start_server "$STOCK"
   seed
-  $PY fingerprint --phase stock-pre
+  fp stock-pre
   log "upgrade to $TARGET"
   docker rm -f "$SERVER" >/dev/null
   start_server "$FORK:$TARGET"
-  $PY fingerprint --phase fork-post
+  fp fork-post
   $PY compare --before stock-pre --after fork-post --verdict no-loss
   $PY smoke --url "$BASE"
-  $PY fingerprint --phase fork-post-smoke
+  fp fork-post-smoke
   log "Scenario A done: results under $OUT"
 }
 
@@ -283,14 +296,14 @@ scenario_b() {
   start_server "$FORK:$tag"
   seed
   $PY extras --url "$BASE" || echo "extras failed on $tag"
-  $PY fingerprint --phase "$tag-pre"
+  fp "$tag-pre"
   dump_db "$OUT/db-$tag.dump"
   remove_image "$FORK:$tag"
   log "upgrade $tag dump to $TARGET"
   reset_db "$OUT/db-$tag.dump"
   pull "$FORK:$TARGET"
   start_server "$FORK:$TARGET"
-  $PY fingerprint --phase "$tag-post"
+  fp "$tag-post"
   $PY compare --before "$tag-pre" --after "$tag-post" --verdict no-loss
   $PY resume --url "$BASE" || echo "resume of the pre-upgrade unfinished upload failed"
   $PY smoke --url "$BASE"
@@ -306,7 +319,7 @@ scenario_c() {
   start_db; start_redis
   start_server "$STOCK"
   seed
-  $PY fingerprint --phase c-stock-pre
+  fp c-stock-pre
   dump_db "$OUT/c-stock-pre.dump"
 
   local free
@@ -316,7 +329,7 @@ scenario_c() {
   docker rm -f "$SERVER" >/dev/null
   start_server "$FORK:$TARGET"
   $PY extras --url "$BASE"
-  $PY fingerprint --phase c-fork
+  fp c-fork
   dump_db "$OUT/c-fork.dump"
   remove_image "$FORK:$TARGET"
 
@@ -330,7 +343,7 @@ scenario_c() {
   log "2. stock server on the pre-upgrade dump (data intactness)"
   reset_db "$OUT/c-stock-pre.dump"
   start_server "$STOCK"
-  $PY fingerprint --phase c-restore-pre
+  fp c-restore-pre
   $PY compare --before c-stock-pre --after c-restore-pre --verdict no-loss
   docker rm -f "$SERVER" >/dev/null
 
@@ -338,10 +351,10 @@ scenario_c() {
   reset_db "$OUT/c-fork.dump"
   docker exec -i "$DB" psql -U postgres -d immich -v ON_ERROR_STOP=1 < "$HERE/rufh-exit.sql"
   start_server "$STOCK"
-  $PY fingerprint --phase c-after-exit
+  fp c-after-exit
   # The exit script removes only fork objects, so the right comparison is the fork database just before it ran,
   # not the stock database from before the upgrade (which the fork's own test uploads have since changed).
-  $PY compare --before c-fork --after c-after-exit --verdict no-loss
+  $PY compare --before c-fork --after c-after-exit --verdict exit
   echo "--- schema-check after exit:"
   docker logs "$SERVER" 2>&1 | grep -i "migration\|schema" | tail -20
   log "Scenario C done: results under $OUT"
@@ -356,7 +369,7 @@ scenario_r() {
   start_db; start_redis
   start_server "$FORK:rufh-v22" always
   seed
-  $PY fingerprint --phase r-pre
+  fp r-pre
 
   log "1. backup, documented command, plus the same state as a legacy whole-cluster dump"
   dump_one "$OUT/r-pre.sql.gz"
@@ -369,7 +382,7 @@ scenario_r() {
   docker rm -f "$SERVER" >/dev/null
   start_server "$FORK:rufh-v23" always
   $PY postupgrade --url "$BASE"
-  $PY fingerprint --phase r-post
+  fp r-post
   $PY compare --before r-pre --after r-post
 
   log "3. rollback: stop the server, confirm no connections, documented restore, verify"
@@ -386,7 +399,7 @@ scenario_r() {
   echo "row counts after restore: $(row_counts)(dump: asset 23, album 1)"
 
   log "4. fingerprint the restored database with the server still stopped, then boot rufh-v22"
-  $PY fingerprint --phase r-rollback
+  fp r-rollback
   $PY compare --before r-pre --after r-rollback --verdict identical
   remove_image "$FORK:rufh-v23"
   load_image "$saved"
@@ -405,7 +418,7 @@ scenario_r() {
   count=$(migration_count)
   echo "kysely_migrations after the legacy restore: $count (expect 107)"
   [ "$count" = "107" ] || { echo "STOP: wrong migration count after the legacy restore" >&2; exit 5; }
-  $PY fingerprint --phase r-legacy
+  fp r-legacy
   $PY compare --before r-pre --after r-legacy --verdict identical
   remove_image "$FORK:rufh-v23"
   load_image "$saved"
@@ -425,7 +438,7 @@ scenario_r2() {
   start_db; start_redis
   start_server "$FORK:$prev" always
   seed
-  $PY fingerprint --phase r2-pre
+  fp r2-pre
   local before after
   before=$(migration_count)
   echo "kysely_migrations before: $before"
@@ -442,7 +455,7 @@ scenario_r2() {
     echo "R2 SKIPPED: $TARGET applies a migration ($before -> $after); use the dump-restore rollback"
     return 0
   fi
-  $PY fingerprint --phase r2-upgraded
+  fp r2-upgraded
   $PY compare --before r2-pre --after r2-upgraded --verdict no-loss
   $PY smoke --url "$BASE"
 
@@ -451,7 +464,7 @@ scenario_r2() {
   remove_image "$FORK:$TARGET"
   load_image "$saved"
   start_server "$FORK:$prev" always
-  $PY fingerprint --phase r2-rollback
+  fp r2-rollback
   # Rollback claim: the schema and data written by the newer tag are intact on the older one. Compare with the
   # newer tag's state, not with the state before it booted (jobs and the smoke test run in between).
   $PY compare --before r2-upgraded --after r2-rollback --verdict no-loss
