@@ -1005,11 +1005,10 @@ export class AssetUploadService extends BaseService {
     // list: its listener would never take it off again (issue #47). The request it displaced is still aborted.
     if (!req.closed) {
       this.activeRequests.set(assetId, held);
-      req.on('close', () => {
-        if (this.activeRequests.get(assetId) === held) {
-          this.activeRequests.delete(assetId);
-        }
-      });
+      // RUFH-FIX [step 151]: the same restore runs whether the request is taken off the list on its way out of the
+      // handler or by its own socket closing first; a caller that never passed the ownership check must not take the
+      // request it displaced with it (issue #123).
+      req.on('close', () => this.releaseRequest(assetId, held, previous));
     }
     return { held, previous };
   }
@@ -1030,7 +1029,16 @@ export class AssetUploadService extends BaseService {
 
   // RUFH-FIX [#80]: a caller without the upload leaves the list as it found it, so the request it displaced stays
   // abortable. Itself it aborted nothing (the ownership check comes first, issue #13).
+  // RUFH-FIX [step 151]: shared with the close listener, which can run while the ownership check is still going
+  // (issue #123).
   private unregisterRequest(assetId: string, { held, previous }: UploadRequestRegistration) {
+    this.releaseRequest(assetId, held, previous);
+  }
+
+  // RUFH-FIX [step 151]: take a request this caller put on the list off it, and put back the request that request
+  // displaced when that one is still open. Only the entry this caller registered is touched: a newer request that has
+  // taken its place is left alone (issue #123).
+  private releaseRequest(assetId: string, held: HeldUploadRequest, previous?: HeldUploadRequest) {
     if (this.activeRequests.get(assetId) !== held) {
       return;
     }

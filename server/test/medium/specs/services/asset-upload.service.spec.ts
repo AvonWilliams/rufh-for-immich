@@ -1,6 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { UPLOAD_MAX_OPEN_PER_LINK } from 'src/constants.js';
@@ -796,6 +797,48 @@ describe(AssetUploadService.name, () => {
       expect(serverSend).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
     });
+  });
+
+  // RUFH-FIX [step 151]: a foreign PATCH that never passed the ownership check must not take the owner's request off
+  // the list of running requests when its socket closes first (issue #123)
+  it('should keep the owner request abortable when a foreign PATCH closes during its ownership check', async () => {
+    const { test, auth, id, req, appending } = await receivingPatch();
+    const { user: stranger } = await test.ctx.newUser();
+    const strangerAuth = factory.auth({ user: { id: stranger.id } });
+    const repository = test.ctx.get(AssetUploadRepository);
+    const read = repository.get.bind(repository);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const spy = vitest.spyOn(repository, 'get').mockImplementationOnce(async (...args: any[]) => {
+      await gate;
+      return (read as any)(...args);
+    });
+
+    const strangerReq = new PassThrough();
+    const res = createRes();
+    const strangerPatch = test.sut.resumeUpload(strangerAuth, strangerReq, res, id, {
+      uploadOffset: 100,
+      contentLength: 100,
+      uploadComplete: false,
+      version: 8,
+    } as any);
+    await vitest.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+
+    // the foreign socket closes while its ownership check is still running
+    strangerReq.destroy();
+    await once(strangerReq, 'close');
+    release();
+    await strangerPatch;
+    expect(res.status).toHaveBeenCalledWith(404);
+
+    // the owner's request is still on the list, so a plain status read can cut it
+    const statusRes = createRes();
+    const status = test.sut.getUploadStatus(auth, statusRes, id, { version: 8 } as any);
+    await vitest.waitFor(() => expect(req.destroyed).toBe(true));
+    await expect(appending).rejects.toThrow();
+    await status;
+
+    expect(statusRes.status).toHaveBeenCalledWith(204);
   });
 
   it('should report a completed resumable upload as a duplicate to a later legacy upload', async () => {

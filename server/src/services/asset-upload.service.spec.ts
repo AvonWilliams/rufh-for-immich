@@ -640,6 +640,30 @@ describe(AssetUploadService.name, () => {
       expect(ownerEntry.req.destroyed).toBe(false);
     });
 
+    // RUFH-FIX [step 151]: a request that never passed the ownership check must not take the owner's entry with it
+    // when its socket closes first (issue #123)
+    it('should keep the older request abortable when the caller without the upload closes its socket', async () => {
+      const gate = blockedGet();
+      const ownerReq = new PassThrough();
+      const ownerEntry = holdUploadRequest(ownerReq, new Date());
+      (sut as any).activeRequests.set(id, ownerEntry);
+      mocks.assetUpload.get.mockImplementationOnce(async () => {
+        await gate.released;
+      });
+
+      const strangerReq = new PassThrough();
+      const stranger = sut.resumeUpload(authStub.admin, strangerReq, createRes(), id, patchDto as any);
+      await vitest.waitFor(() => expect(mocks.assetUpload.get).toHaveBeenCalledTimes(1));
+      strangerReq.destroy();
+      await once(strangerReq, 'close');
+      gate.release();
+      await stranger;
+
+      expect((sut as any).activeRequests.get(id)).toBe(ownerEntry);
+      expect(ownerEntry.req).toBe(ownerReq);
+      expect(ownerReq.destroyed).toBe(false);
+    });
+
     it('should not apply an abort event from another API process to a request without a start time', () => {
       const req = new PassThrough();
       (sut as any).activeRequests.set(id, holdUploadRequest(req));
