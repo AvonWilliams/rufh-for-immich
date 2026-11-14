@@ -2275,6 +2275,51 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('does not accept a completed duplicate built from a stale cached checksum (issue #120)', () async {
+    // The caller's cached checksum is stale and there is no reservation. The
+    // server holds an asset with the stale checksum, so the create is answered
+    // "already uploaded". Accepting it would report the edited file as uploaded
+    // without sending its bytes.
+    final (dir, file) = await tempFile(100);
+    final fresh = await _sha1Of(file);
+    final cached = _sha1OfBytes(List<int>.generate(100, (i) => 250 - i));
+    await seedLocalAsset('local-1', checksum: cached);
+
+    final digests = <String?>[];
+    var posts = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+        posts++;
+        digests.add(request.headers['repr-digest']);
+        if (posts == 1) {
+          return http.Response(jsonEncode({'id': 'asset-old'}), 200);
+        }
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-2', 'upload-offset': '0'});
+      }
+      if (request.method == 'PATCH') {
+        return http.Response(jsonEncode({'id': 'asset-new'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      localAssets: db.localAssetRepository,
+      client: RufhClient(httpClient: client),
+    );
+    final result = await runWorker(worker, file, checksum: cached);
+
+    expect(result.isSuccess, true, reason: result.errorMessage);
+    expect(result.remoteAssetId, 'asset-new');
+    expect(posts, 2);
+    expect(digests.first, 'sha=:$cached:');
+    expect(digests.last, 'sha=:$fresh:');
+    final row = await (db.select(db.localAssetEntity)..where((e) => e.id.equals('local-1'))).getSingle();
+    expect(row.checksum, fresh);
+
+    await dir.delete(recursive: true);
+  });
+
   test('repairs the local asset checksum when the file no longer matches it', () async {
     // issue #46: the stale value the caller passed came from the local asset
     // row, and nothing ever recomputes it. The run that proves it stale must

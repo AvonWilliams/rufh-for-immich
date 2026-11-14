@@ -190,6 +190,25 @@ class RufhUploadWorker {
         int offset;
         if (row == null) {
           final created = await _create(assetData, fileSize, base64Sha1, abortTrigger);
+          // RUFH-FIX [#120]: a duplicate answer names an asset by the checksum
+          // this run sent. When that checksum came from the caller's cache and
+          // the file no longer matches it, the asset is the file's old version,
+          // not this one; accepting it would report the edited file as uploaded
+          // without sending its bytes. Re-hash and create again with the
+          // current value. A hash failure keeps the old behaviour.
+          if ((created.status == RufhStatus.completed || created.status == RufhStatus.alreadyCompleted) &&
+              cachedChecksum != null &&
+              cachedChecksum == base64Sha1) {
+            final fresh = await _hashFileSha1(file);
+            if (fresh != null && fresh != base64Sha1) {
+              if (reservationKey == null) {
+                await _repairCachedChecksum(deviceAssetId, cachedChecksum, fresh);
+              }
+              _logger.info('upload.restart deviceAssetId=$deviceAssetId reason=duplicate-stale-checksum');
+              base64Sha1 = fresh;
+              continue;
+            }
+          }
           switch (created.status) {
             case RufhStatus.created:
             case RufhStatus.incomplete:
