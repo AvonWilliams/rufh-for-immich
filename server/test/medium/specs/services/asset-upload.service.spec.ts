@@ -710,6 +710,40 @@ describe(AssetUploadService.name, () => {
     expect(appendingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
   });
 
+  // RUFH-FIX [step 150]: a caller without the upload is answered without waiting for the lock another request holds
+  // (issue #123)
+  it('should answer a foreign truncate without waiting for the lock the owner holds', async () => {
+    const test = setup();
+    const { user } = await test.ctx.newUser();
+    const auth = factory.auth({ user: { id: user.id } });
+    const id = await startUpload(test, auth, randomBytes(20));
+    const { user: stranger } = await test.ctx.newUser();
+    const strangerAuth = factory.auth({ user: { id: stranger.id } });
+    test.storage.stat.mockResolvedValue({ size: 100 } as any);
+
+    // the owner's upload lock is held until the test releases it
+    let acquired!: () => void;
+    const holding = new Promise<void>((resolve) => (acquired = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const holdingLock = test.ctx.get(DatabaseRepository).withUuidLock(id, async () => {
+      acquired();
+      await held;
+    });
+    await holding;
+
+    const res = createRes();
+    const started = Date.now();
+    await test.sut.truncateUpload(strangerAuth, res, id, { target: 0, expected: 100 } as any);
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(Date.now() - started).toBeLessThan(2000);
+
+    release();
+    await holdingLock;
+    await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
+  });
+
   // RUFH-FIX [step 143]: a status read with `x-rufh-peek: ?1` leaves the request in flight alone, a plain one still
   // cuts it (issue #102)
   describe('a status read while a PATCH is receiving', () => {

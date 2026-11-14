@@ -1606,6 +1606,30 @@ describe(AssetUploadService.name, () => {
       expect(res.status).not.toHaveBeenCalledWith(204);
       expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
     });
+
+    // RUFH-FIX [step 150]: the ownership read comes before the upload lock, so a caller without the upload is
+    // answered without waiting for another request's lock (issue #123)
+    it('should read the upload before it takes the lock', async () => {
+      const res = createRes();
+
+      await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
+
+      const read = mocks.assetUpload.get.mock.invocationCallOrder[0];
+      const lock = mocks.database.withUuidLock.mock.invocationCallOrder[0];
+      expect(read).toBeLessThan(lock);
+      expect(res.status).toHaveBeenCalledWith(204);
+    });
+
+    it('should not take the lock at all for a caller without the upload', async () => {
+      const res = createRes();
+      mocks.assetUpload.get.mockResolvedValue(void 0);
+      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+
+      await sut.truncateUpload(authStub.admin, res, id, { target: 64, expected: 100 } as any);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+    });
   });
 
   describe('cancelUpload', () => {

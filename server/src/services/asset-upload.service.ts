@@ -452,6 +452,14 @@ export class AssetUploadService extends BaseService {
     res.setHeader('Cache-Control', 'no-store');
     this.logger.verboseFn(() => `Truncating upload ${id} to ${dto.target}`);
     const { backup } = await this.getConfig({ withCache: true });
+    // RUFH-FIX [step 150]: a caller without the upload is answered before the upload lock is taken, so it neither
+    // queues behind another request's lock nor delays a real one (issue #123). The read inside the lock stays and is
+    // the one the rest of this route uses: the row can complete, be cancelled or be removed between the two reads.
+    const visible = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
+    if (!visible) {
+      return this.sendNoUpload(auth, id, res);
+    }
+
     return this.databaseRepository.withUuidLock(id, async () => {
       // RUFH-FIX [step 115]: scoped to the guest's link (issues #14, #112)
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
