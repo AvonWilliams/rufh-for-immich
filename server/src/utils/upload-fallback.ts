@@ -8,7 +8,7 @@ import { ImmichHeader } from 'src/enum.js';
 // unchanged. The legacy route and its service are not touched. A standard client never sends the header and is
 // never counted; a standard server ignores the header.
 // The reasons the app sends; anything else is counted as `other`, so the metric names stay bounded.
-const UPLOAD_FALLBACK_REASONS = new Set(['not-supported', 'refused', 'error']);
+const UPLOAD_FALLBACK_REASONS = new Set(['not-supported', 'refused', 'error', 'too-many-unfinished']);
 
 export const countUploadFallbacks =
   (count: (reason: string) => void) => (req: Request, _res: Response, next: NextFunction) => {

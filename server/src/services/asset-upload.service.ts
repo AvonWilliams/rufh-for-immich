@@ -1206,10 +1206,12 @@ export class AssetUploadService extends BaseService {
   }
 
   // RUFH-FIX [step 119]: the caller holds the maximum number of unfinished uploads, or reserved bytes, per user or
-  // link (issue #112). 429 with its own problem type: not 404 or 405 (the app switches to the legacy upload on those),
-  // not the quota type (the app stops the whole run), not 503 (utils/upload-retry.ts adds `Retry-After` to every 503,
-  // and the app would wait and retry at once). No `Retry-After`: the client cancels its stale uploads; it does not
-  // wait. Sent before any body is read, like the quota refusal.
+  // link (issue #112). 429 with its own problem type: not 404 or 405 (the app switches the whole server to legacy on
+  // those), not the quota type (the app stops the whole run), not 503 (utils/upload-retry.ts adds `Retry-After` to every
+  // 503, and the app would wait and retry at once). No `Retry-After`: the client uploads this item on the legacy path
+  // with `x-immich-upload-fallback: too-many-unfinished` instead of waiting for the cap to clear, and it does not
+  // cancel the old reservations that caused the cap (issue #121).
+  // Sent before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {
     res.status(429).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',

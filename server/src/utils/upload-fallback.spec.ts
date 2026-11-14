@@ -32,6 +32,18 @@ describe('countUploadFallbacks', () => {
     expect(next).toHaveBeenCalledTimes(3);
   });
 
+  it('should count a reservation-cap fallback by its own reason', () => {
+    const count = vi.fn();
+
+    countUploadFallbacks(count)(
+      request('POST', '/api/assets', { 'x-immich-upload-fallback': 'too-many-unfinished' }),
+      {} as any,
+      vi.fn(),
+    );
+
+    expect(count).toHaveBeenCalledWith('too-many-unfinished');
+  });
+
   it('should count an unknown or malformed reason as other, so the metric names stay bounded', () => {
     const count = vi.fn();
     const middleware = countUploadFallbacks(count);
