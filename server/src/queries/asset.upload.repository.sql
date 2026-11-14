@@ -8,7 +8,8 @@ select
   "fileModifiedAt",
   "createdAt",
   "updatedAt",
-  "livePhotoVideoId"
+  "livePhotoVideoId",
+  "metadata"
 from
   "asset_upload"
 where
@@ -23,7 +24,8 @@ select
   "fileModifiedAt",
   "createdAt",
   "updatedAt",
-  "livePhotoVideoId"
+  "livePhotoVideoId",
+  "metadata"
 from
   "asset_upload"
 where
