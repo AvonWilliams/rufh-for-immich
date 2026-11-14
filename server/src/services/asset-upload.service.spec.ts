@@ -1393,6 +1393,12 @@ describe(AssetUploadService.name, () => {
       it('should not hash the file again when nothing was written since the last kept mismatch', async () => {
         const first = createRes();
         const second = createRes();
+        // RUFH-FIX [step 152]: this compares the two answers header by header, so the time they read must not move
+        // between them. The suite clock starts before the row is built and steps one millisecond per read, so a
+        // sub-second gap made max-age 259201 in one answer and 259200 in the other (issue #116). Pin both, as the
+        // two lifetime tests above do.
+        mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+        mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), updatedAt: new Date('2026-01-01T11:00:00Z') });
 
         await sut.resumeUpload(authStub.user1, newRequest(), first, id, recoveringDto as any);
         mocks.assetUpload.touch.mockClear();
