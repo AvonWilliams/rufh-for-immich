@@ -2320,6 +2320,42 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('does not accept a completed duplicate when the file cannot be re-read (issue #120)', () async {
+    // The answer names an asset by the cached checksum, and the file cannot be
+    // read to prove it is the same content. Reporting success would hide the
+    // edited file exactly as the stale-checksum case did; the item must fail.
+    final (dir, file) = await tempFile(100);
+    final cached = _sha1OfBytes(List<int>.generate(100, (i) => 250 - i));
+    await seedLocalAsset('local-1', checksum: cached);
+
+    var posts = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+        posts++;
+        // The file disappears between the stat and the re-hash.
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+        return http.Response(jsonEncode({'id': 'asset-old'}), 200);
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      localAssets: db.localAssetRepository,
+      client: RufhClient(httpClient: client),
+    );
+    final result = await runWorker(worker, file, checksum: cached);
+
+    expect(result.isSuccess, false);
+    expect(result.isDeferred, false);
+    expect(result.errorMessage, contains('hash'));
+    expect(posts, 1);
+
+    await dir.delete(recursive: true);
+  });
+
   test('repairs the local asset checksum when the file no longer matches it', () async {
     // issue #46: the stale value the caller passed came from the local asset
     // row, and nothing ever recomputes it. The run that proves it stale must

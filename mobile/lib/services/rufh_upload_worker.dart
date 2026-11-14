@@ -195,12 +195,17 @@ class RufhUploadWorker {
           // the file no longer matches it, the asset is the file's old version,
           // not this one; accepting it would report the edited file as uploaded
           // without sending its bytes. Re-hash and create again with the
-          // current value. A hash failure keeps the old behaviour.
+          // current value. A hash failure fails the item: without the re-hash
+          // there is no proof the asset is this file, and accepting it would
+          // hide the same loss.
           if ((created.status == RufhStatus.completed || created.status == RufhStatus.alreadyCompleted) &&
               cachedChecksum != null &&
               cachedChecksum == base64Sha1) {
             final fresh = await _hashFileSha1(file);
-            if (fresh != null && fresh != base64Sha1) {
+            if (fresh == null) {
+              return UploadResult.error(errorMessage: 'Failed to hash asset $deviceAssetId');
+            }
+            if (fresh != base64Sha1) {
               if (reservationKey == null) {
                 await _repairCachedChecksum(deviceAssetId, cachedChecksum, fresh);
               }
