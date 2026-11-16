@@ -124,6 +124,7 @@ export class StorageRepository {
     return fs.truncate(filepath, size);
   }
 
+  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
   // RUFH-FIX [step 103]: shorten a partial upload and make the result durable before the route answers (issue #104).
   // This is separate from `truncate` above, which is for the startup round-down and does not sync.
   async truncateAndSync(filepath: string, size: number): Promise<void> {

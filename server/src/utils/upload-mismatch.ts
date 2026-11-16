@@ -1,3 +1,4 @@
+// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
 // RUFH-FIX [step 123]: what this process knows about the kept checksum mismatches of each upload (issue #108).
 // With recovery on, a completing PATCH whose checksum does not match keeps the file and answers 460. An empty
 // completing PATCH could then be repeated without end, each one a full read of the file inside the upload lock. The

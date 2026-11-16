@@ -184,6 +184,7 @@ const AdminConfigSchemaWithVisibility = z
             // two chunks and stops once the body has arrived. RUFH-FIX step 85: a request that keeps sending data is
             // never cut, however long it takes (issue #95). RUFH routes only.
             requestIdleTimeoutMs: z.int().min(1).describe('Max time between body chunks in ms'),
+            // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
             // RUFH-FIX [step 97]: opt-in recovery on a checksum mismatch at completion (issue #103). Optional with a
             // default so a stored config row written before the field existed still loads.
             resumeRecover: configBool

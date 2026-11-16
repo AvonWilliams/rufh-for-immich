@@ -221,6 +221,7 @@ export class AssetUploadController {
 
   // RUFH-FIX [step 106]: the recovery action after a kept 460. Bodyless, so the idle request timer is not armed
   // (DELETE/HEAD precedent, #43); both offsets are required headers (issue #104).
+  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
   @Post(':id/truncate')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader({

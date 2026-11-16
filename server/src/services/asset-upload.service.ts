@@ -343,6 +343,7 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
+      // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
       // RUFH-FIX [step 124]: an empty completing PATCH on a kept upload whose file has not changed since its last
       // checksum mismatch gets the same kept 460 without reading the file again, and without counting as activity, so
       // a header-only request can no longer buy a full read of the file inside the upload lock (issue #108). Every
@@ -458,6 +459,7 @@ export class AssetUploadService extends BaseService {
     });
   }
 
+  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
   // RUFH-FIX [step 105]: shorten a kept partial upload to a byte boundary, so an opted-in client can discard a damaged
   // tail and re-append it (issue #104). The caller states the offset it believes the upload is at; a stale value is
   // answered with the authoritative offset instead of cutting bytes the caller did not see.
@@ -552,6 +554,7 @@ export class AssetUploadService extends BaseService {
       return;
     }
     const now = await this.databaseRepository.now();
+    // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
     // RUFH-FIX [step 143]: with `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD
     // still aborts, as it did (issue #102)
     if (peek) {

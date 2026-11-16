@@ -167,6 +167,7 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
   [Header.UploadComplete]: z.string().optional(),
   [Header.UploadIncomplete]: z.string().optional(),
   // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery, on the completing PATCH only (issue #103)
+  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
   [ImmichHeader.UploadResume]: z.string().optional(),
 })
   .superRefine((headers, ctx) => {
@@ -191,6 +192,7 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
 
 export class ResumeUploadDto extends createZodDto(ResumeUploadSchema) {}
 
+// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
 // RUFH-FIX [step 104]: the bodyless truncate route requires both offsets (issue #104). A negative target is a
 // syntactically valid integer and reaches the service, which answers the distinct `target-out-of-range` problem; a
 // negative expected offset is invalid at the edge.
@@ -207,6 +209,7 @@ const TruncateUploadSchema = z
 
 export class TruncateUploadDto extends createZodDto(TruncateUploadSchema) {}
 
+// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
 // RUFH-FIX [step 143]: `x-rufh-peek: ?1` asks for a status read that leaves the request in flight alone (issue #102)
 const GetUploadStatusSchema = z
   .object({
