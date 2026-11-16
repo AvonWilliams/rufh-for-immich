@@ -1317,9 +1317,11 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendAlreadyCompleted(res: Response): void {
-    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    // RUFH-FIX [step 162]: an already-completed answer is not a failure like the others. Its own reason keeps it
+    // visible in the failed counter but filterable: a retried completion or a HEAD/DELETE of a finished upload no
+    // longer reads as an error in the aggregate (issue #127).
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'other' },
+      attributes: { reason: 'already-completed' },
     });
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#completed-upload',
