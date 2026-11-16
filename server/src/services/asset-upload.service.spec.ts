@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
 import { UPLOAD_MAX_SIZE } from 'src/constants.js';
-import { StartUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -3722,20 +3721,6 @@ describe(AssetUploadService.name, () => {
       expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
     });
 
-    it('should count an already-completed answer with its own reason', async () => {
-      mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
-
-      await sut.startUpload(
-        authStub.user1,
-        newRequest(),
-        createRes(),
-        Object.assign(new StartUploadDto(), outcomeStartDto()),
-      );
-
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('already-completed'));
-      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith(...uploadFailure('other'));
-    });
-
     it('should count a checksum mismatch refusal, keeping its own counter', async () => {
       const res = createRes();
       mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
@@ -3875,14 +3860,15 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
-    it('should count an already-completed refusal', async () => {
+    it('should count an already-completed refusal with its own reason', async () => {
       const res = createRes();
       mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
 
       await sut.startUpload(authStub.user1, newRequest(), res, outcomeStartDto() as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('already-completed'));
+      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith(...uploadFailure('other'));
     });
 
     it('should count a truncate target outside the file', async () => {
