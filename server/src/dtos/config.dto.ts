@@ -178,7 +178,7 @@ const AdminConfigSchemaWithVisibility = z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
             // RUFH-BUILD [S1]: the largest single PATCH the server accepts, advertised as max-append-size. 100 MiB keeps
-            // us under Cloudflare's 100 MiB cap; our own client still chooses 20 MiB pieces via min(20 MiB, max-append-size).
+            // us under Cloudflare's 100 MiB cap; our own client still chooses 85 MiB pieces via min(85 MiB, max-append-size).
             maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
             // RUFH-BUILD [S2]: request timer, on by default (issue #65). The idle timeout bounds the silence between
             // two chunks and stops once the body has arrived. RUFH-FIX step 85: a request that keeps sending data is
