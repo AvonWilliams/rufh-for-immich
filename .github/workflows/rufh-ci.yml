@@ -2,11 +2,12 @@ name: RUFH CI
 
 # Upstream's test.yml only runs on main, release/* and pull requests, and its token step needs org secrets, so it
 # never runs on this fork's working branch (issue #76). This runs the same server checks through upstream's own mise
-# tasks on every push to rebase/main and to candidate branches such as a rebase in progress (rebase/**), so a branch
-# is checked before rebase/main is moved to it, and by hand.
+# tasks on every push to server/main and to candidate branches such as a rebase in progress (server/rebase/**), so a
+# branch is checked before server/main is moved to it, and by hand.
+# RUFH-FIX step 165: the branches were renamed when the repos were consolidated (rebase/main -> server/main).
 on:
   push:
-    branches: ['rebase/**']
+    branches: ['server/main', 'server/rebase/**']
   workflow_dispatch:
 
 permissions:
