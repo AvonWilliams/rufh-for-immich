@@ -17104,9 +17104,9 @@
         "operationId": "getUploadOptions",
         "parameters": [
           {
-            "description": "When present, the options answer is 200.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17157,83 +17157,83 @@
         "operationId": "startUpload",
         "parameters": [
           {
-            "description": "Non-negative size of the request body in bytes.",
-            "in": "header",
             "name": "content-length",
+            "in": "header",
+            "description": "Non-negative size of the request body in bytes.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "key",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "RFC 9651 structured dictionary containing an `sha` (bytesequence) checksum used to detect duplicate files and validate data integrity.",
-            "in": "header",
             "name": "repr-digest",
+            "in": "header",
+            "description": "RFC 9651 structured dictionary containing an `sha` (bytesequence) checksum used to detect duplicate files and validate data integrity.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "slug",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean indicating whether this request completes the file. Use Upload-Incomplete instead for version <= 3.",
-            "in": "header",
             "name": "upload-complete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request completes the file. Use Upload-Incomplete instead for version <= 3.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Indicates the version of the RUFH protocol supported by the client.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "Indicates the version of the RUFH protocol supported by the client.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
-            "in": "header",
             "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
-            "in": "header",
             "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "RFC 9651 structured dictionary containing asset metadata with the following keys:\n- device-asset-id (string, required): Unique device asset identifier\n- device-id (string, required): Device identifier\n- file-created-at (string/date, required): ISO 8601 date string or Unix timestamp\n- file-modified-at (string/date, required): ISO 8601 date string or Unix timestamp\n- filename (string, required): Original filename\n- is-favorite (boolean, optional): Favorite status\n- live-photo-video-id (string, optional): Live photo ID for assets from iOS devices\n- icloud-id (string, optional): iCloud identifier for assets from iOS devices\n- visibility (string, optional): Asset visibility (archive, timeline, hidden or locked), timeline if absent\n- metadata (string, optional): JSON array of asset metadata items, the same shape the legacy upload's metadata field takes; ASCII only, non-ASCII escaped as \\uXXXX, at most 50 items and 4096 bytes. Applied when the upload completes",
-            "in": "header",
             "name": "x-immich-asset-data",
+            "in": "header",
+            "description": "RFC 9651 structured dictionary containing asset metadata with the following keys:\n- device-asset-id (string, required): Unique device asset identifier\n- device-id (string, required): Device identifier\n- file-created-at (string/date, required): ISO 8601 date string or Unix timestamp\n- file-modified-at (string/date, required): ISO 8601 date string or Unix timestamp\n- filename (string, required): Original filename\n- is-favorite (boolean, optional): Favorite status\n- live-photo-video-id (string, optional): Live photo ID for assets from iOS devices\n- icloud-id (string, optional): iCloud identifier for assets from iOS devices\n- visibility (string, optional): Asset visibility (archive, timeline, hidden or locked), timeline if absent\n- metadata (string, optional): JSON array of asset metadata items, the same shape the legacy upload's metadata field takes; ASCII only, non-ASCII escaped as \\uXXXX, at most 50 items and 4096 bytes. Applied when the upload completes",
             "required": true,
             "schema": {
-              "example": "device-asset-id=\"abc123\", device-id=\"phone1\", filename=\"photo.jpg\", file-created-at=\"2024-01-01T00:00:00Z\", file-modified-at=\"2024-01-01T00:00:00Z\"",
-              "type": "string"
+              "type": "string",
+              "example": "device-asset-id=\"abc123\", device-id=\"phone1\", filename=\"photo.jpg\", file-created-at=\"2024-01-01T00:00:00Z\", file-modified-at=\"2024-01-01T00:00:00Z\""
             }
           }
         ],
@@ -17360,9 +17360,9 @@
         "operationId": "cancelUpload",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17370,17 +17370,17 @@
             }
           },
           {
-            "in": "query",
             "name": "key",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "slug",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -17428,9 +17428,9 @@
         "operationId": "getUploadStatus",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17438,34 +17438,34 @@
             }
           },
           {
-            "in": "query",
             "name": "key",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "slug",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Indicates the version of the RUFH protocol supported by the client.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "Indicates the version of the RUFH protocol supported by the client.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean. When `?1` the answer is read-only: it does not wait for or abort a request in flight for this upload, and `Upload-Offset` is the bytes on disk at that moment, not a committed offset. A HEAD without it behaves as before.",
-            "in": "header",
             "name": "x-rufh-peek",
+            "in": "header",
+            "description": "Structured boolean. When `?1` the answer is read-only: it does not wait for or abort a request in flight for this upload, and `Upload-Offset` is the bytes on disk at that moment, not a committed offset. A HEAD without it behaves as before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17546,9 +17546,9 @@
         "operationId": "getUploadItemOptions",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17556,9 +17556,9 @@
             }
           },
           {
-            "description": "When present, the options answer is 200.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17609,18 +17609,18 @@
         "operationId": "resumeUpload",
         "parameters": [
           {
-            "description": "Non-negative size of the request body in bytes.",
-            "in": "header",
             "name": "content-length",
+            "in": "header",
+            "description": "Non-negative size of the request body in bytes.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17628,70 +17628,70 @@
             }
           },
           {
-            "in": "query",
             "name": "key",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "slug",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean indicating whether this request completes the file. Use Upload-Incomplete instead for version <= 3.",
-            "in": "header",
             "name": "upload-complete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request completes the file. Use Upload-Incomplete instead for version <= 3.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Indicates the version of the RUFH protocol supported by the client.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "Indicates the version of the RUFH protocol supported by the client.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
-            "in": "header",
             "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
-            "in": "header",
             "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Non-negative byte offset indicating the starting position of the data in the request body within the entire file.",
-            "in": "header",
             "name": "upload-offset",
+            "in": "header",
+            "description": "Non-negative byte offset indicating the starting position of the data in the request body within the entire file.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "Structured boolean. When `?1` and the request completes the upload, a checksum mismatch keeps the upload instead of discarding it and the `Upload-Limit` answer carries `resume-recover=?1`.",
-            "in": "header",
             "name": "x-immich-upload-resume",
+            "in": "header",
+            "description": "Structured boolean. When `?1` and the request completes the upload, a checksum mismatch keeps the upload instead of discarding it and the `Upload-Limit` answer carries `resume-recover=?1`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17803,9 +17803,9 @@
         "operationId": "getUploadTruncateOptions",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17813,9 +17813,9 @@
             }
           },
           {
-            "description": "When present, the options answer is 200.",
-            "in": "header",
             "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
             "required": false,
             "schema": {
               "type": "string"
@@ -17866,9 +17866,9 @@
         "operationId": "truncateUpload",
         "parameters": [
           {
-            "in": "path",
             "name": "id",
             "required": true,
+            "in": "path",
             "schema": {
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
@@ -17876,34 +17876,34 @@
             }
           },
           {
-            "in": "query",
             "name": "key",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "in": "query",
             "name": "slug",
             "required": false,
+            "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "The byte offset to shorten the upload to.",
-            "in": "header",
             "name": "upload-offset",
+            "in": "header",
+            "description": "The byte offset to shorten the upload to.",
             "required": true,
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "The offset the client believes the upload is currently at.",
-            "in": "header",
             "name": "x-immich-upload-expected-offset",
+            "in": "header",
+            "description": "The offset the client believes the upload is currently at.",
             "required": true,
             "schema": {
               "type": "string"

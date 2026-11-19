@@ -96,7 +96,7 @@ export class AssetUploadController {
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader({
     name: ImmichHeader.AssetData,
-    description: `RFC 9651 structured dictionary containing asset metadata with the following keys:
+    description: String.raw`RFC 9651 structured dictionary containing asset metadata with the following keys:
 - device-asset-id (string, required): Unique device asset identifier
 - device-id (string, required): Device identifier
 - file-created-at (string/date, required): ISO 8601 date string or Unix timestamp
@@ -106,7 +106,7 @@ export class AssetUploadController {
 - live-photo-video-id (string, optional): Live photo ID for assets from iOS devices
 - icloud-id (string, optional): iCloud identifier for assets from iOS devices
 - visibility (string, optional): Asset visibility (archive, timeline, hidden or locked), timeline if absent
-- metadata (string, optional): JSON array of asset metadata items, the same shape the legacy upload's metadata field takes; ASCII only, non-ASCII escaped as \\uXXXX, at most 50 items and 4096 bytes. Applied when the upload completes`,
+- metadata (string, optional): JSON array of asset metadata items, the same shape the legacy upload's metadata field takes; ASCII only, non-ASCII escaped as \uXXXX, at most 50 items and 4096 bytes. Applied when the upload completes`,
     required: true,
     example:
       'device-asset-id="abc123", device-id="phone1", filename="photo.jpg", file-created-at="2024-01-01T00:00:00Z", file-modified-at="2024-01-01T00:00:00Z"',

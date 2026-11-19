@@ -111,7 +111,7 @@ const startHeadersWith = (members: Record<string, string>) => ({
 const rawNonAsciiHeader =
   'device-asset-id="rufh", device-id="test", filename="test-image.jpg", ' +
   'file-created-at="2025-01-02T00:00:00Z", file-modified-at="2025-01-01T00:00:00Z", ' +
-  'metadata="[{\\"key\\":\\"mobile-app\\",\\"value\\":{\\"iCloudId\\":\\"é\\"}}]"';
+  String.raw`metadata="[{\"key\":\"mobile-app\",\"value\":{\"iCloudId\":\"é\"}}]"`;
 
 describe('StartUploadSchema asset data metadata', () => {
   it('should carry the metadata items as parsed JSON', () => {

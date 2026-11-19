@@ -1,11 +1,8 @@
 import mockfs, { symlink } from 'mock-fs';
 import { R_OK } from 'node:constants';
-import { mkdtempDisposable, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { once } from 'node:events';
 import { createWriteStream as nodeCreateWriteStream } from 'node:fs';
-import fs from 'node:fs/promises';
+import fs, { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vitest } from 'vitest';
