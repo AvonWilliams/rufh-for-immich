@@ -239,7 +239,7 @@ void main() {
 
         await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
 
-        // Video first, created hidden as the legacy upload does (issue #25);
+        // Video first, created hidden as the legacy upload does (issue #153);
         // the still links it and stays on the timeline.
         expect(assetDataHeaders, hasLength(2));
         expect(assetDataHeaders[0], contains('visibility="hidden"'));
@@ -248,8 +248,8 @@ void main() {
         verifyZeroInteractions(mockUploadRepository);
       });
 
-      // #52: the motion export can be deleted before the worker reads it, as
-      // the still's can (#51). The motion upload re-exports it through the
+      // #180: the motion export can be deleted before the worker reads it, as
+      // the still's can (#179). The motion upload re-exports it through the
       // storage repository and carries on.
       test('re-exports a missing motion video and uploads the pair', () async {
         final asset = LocalAssetStub.image1;
@@ -453,7 +453,7 @@ void main() {
         expect(fallbacks, ['not-supported']);
       });
 
-      // #52: pins the share-intent limit. A share has no asset id to re-export
+      // #180: pins the share-intent limit. A share has no asset id to re-export
       // from, so there is no re-acquire: a file that is gone when the worker
       // reads it fails the item through onError and never throws.
       test('a share-intent file that is missing fails through onError and sends no upload', () async {
@@ -474,7 +474,7 @@ void main() {
         verifyZeroInteractions(mockUploadRepository); // and no legacy fallback
       });
 
-      // #52: pins the share-intent limit. Nothing re-acquires a share, so the
+      // #180: pins the share-intent limit. Nothing re-acquires a share, so the
       // recovery is to share it again: the same path gives the same key, the
       // second run takes the stored reservation (HEAD, resume) and does not
       // create a new upload.
@@ -588,7 +588,7 @@ void main() {
         expect(fallbacks, ['too-many-unfinished']);
       });
 
-      // #9: an item left for the next run is not an upload error, so the
+      // #137: an item left for the next run is not an upload error, so the
       // background retry counter and the UI must not see one.
       test('a deferred item is not reported as an upload error', () async {
         final asset = LocalAssetStub.image1;
@@ -636,7 +636,7 @@ void main() {
         expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
       });
 
-      // #36: an unlinked still would be visible on the timeline beside a
+      // #164: an unlinked still would be visible on the timeline beside a
       // hidden video, so a deferred motion video defers the whole pair.
       test('a deferred motion video defers the whole pair without uploading the still', () async {
         final asset = LocalAssetStub.image1;
@@ -852,7 +852,7 @@ void main() {
   });
 
   group('uploadCandidates queue rules (A9)', () {
-    // RUFH-FIX #28: a reservation whose asset reached the server another way is stale; the asset is no longer a
+    // RUFH-FIX #156: a reservation whose asset reached the server another way is stale; the asset is no longer a
     // candidate, so uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
     test('removes reservations of assets the server already has when a run starts', () async {
       await db.delete(db.rufhUploadEntity).go();
@@ -927,7 +927,7 @@ void main() {
       expect(processed, [LocalAssetStub.image2.id, LocalAssetStub.image1.id]);
     });
 
-    test('cancel targets the current run only, a new run is left alone (#1)', () async {
+    test('cancel targets the current run only, a new run is left alone (#129)', () async {
       when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
       when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
       when(

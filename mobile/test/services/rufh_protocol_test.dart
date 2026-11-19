@@ -39,7 +39,7 @@ void main() {
     });
   });
 
-  // #37: bounded adaptive piece size. State only, no I/O.
+  // #165: bounded adaptive piece size. State only, no I/O.
   group('RufhPieceSizer', () {
     test('halves after a cut and stops at the 1 MiB floor', () {
       final sizer = RufhPieceSizer(start: 16 * 1024 * 1024, ceiling: 64 * 1024 * 1024);
@@ -152,7 +152,7 @@ void main() {
       expect(data.toStructuredDictionary(), contains('icloud-id="cloud-id"'));
     });
 
-    test('emits visibility as an sf-string only when set (issue #25)', () {
+    test('emits visibility as an sf-string only when set (issue #153)', () {
       const hidden = RufhAssetData(
         deviceAssetId: 'a',
         deviceId: 'd',

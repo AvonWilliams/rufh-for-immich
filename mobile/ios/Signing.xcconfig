@@ -15,17 +15,17 @@ IMMICH_TEAM_ID = 2W7AC6T8T5
 
 // Root bundle identifier for the Release configuration.
 // Extension suffixes (`.ShareExtension`/`.Widget`) will be appended
-// RUFH-APP-ID (#49): the fork gets its own root id so it installs next to the official app.
+// RUFH-APP-ID (#177): the fork gets its own root id so it installs next to the official app.
 IMMICH_BUNDLE_ID_PROD = app.alextran.immich.rufh
 
 // Root bundle identifier for the Debug and Profile configurations.
 // Build scheme suffixes (`.debug`/`.profile`) will be appended
-// RUFH-APP-ID (#49): kept under the fork's root id; debug becomes app.alextran.immich.rufh.debug.
+// RUFH-APP-ID (#177): kept under the fork's root id; debug becomes app.alextran.immich.rufh.debug.
 IMMICH_BUNDLE_ID_DEV = app.alextran.immich.rufh
 
 // Root App Group identifier.
 // Build scheme suffixes (`.debug`/`.profile`) will be appended
-// RUFH-APP-ID (#49): a group the fork's own team owns; the upstream group cannot be provisioned for it.
+// RUFH-APP-ID (#177): a group the fork's own team owns; the upstream group cannot be provisioned for it.
 IMMICH_GROUP_ID = group.app.immich.rufh.share
 
 // Optional per-developer configuration override

@@ -17,7 +17,7 @@ const String hInteropVersion = 'upload-draft-interop-version';
 const String hUploadLength = 'upload-length';
 const String hUploadOffset = 'upload-offset';
 // RUFH-FIX [step 115]: the caller's current offset on a truncate request. The
-// server answers 409 when it disagrees with the file's actual size (issue #40).
+// server answers 409 when it disagrees with the file's actual size (issue #168).
 const String hUploadExpectedOffset = 'x-immich-upload-expected-offset';
 const String hUploadComplete = 'upload-complete';
 const String hReprDigest = 'repr-digest';
@@ -60,7 +60,7 @@ int pieceSize(int? serverMaxAppendSize) {
   return rufhDefaultPieceSize;
 }
 
-// RUFH-FIX [step 129]: bounded adaptive piece size (issue #37). A fixed 85 MiB
+// RUFH-FIX [step 129]: bounded adaptive piece size (issue #165). A fixed 85 MiB
 // piece is cut at every piece on a link too slow to push it inside the edge's
 // patience; offsets advance but throughput stays below the link rate. The
 // sizer halves on local evidence of a bad link and doubles back after four
@@ -168,7 +168,7 @@ class RufhAssetData {
 
   /// Asset visibility at creation, e.g. `hidden` for a live photo's motion
   /// video, as the legacy upload sends it. Omitted when null. A server that
-  /// does not know the member ignores it (issue #25).
+  /// does not know the member ignores it (issue #153).
   final String? visibility;
 
   /// The `mobile-app` items, as the legacy upload's `metadata` field carries

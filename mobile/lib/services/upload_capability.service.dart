@@ -77,7 +77,7 @@ class UploadCapabilityService {
   /// The cached decision is deliberately kept until the probe is conclusive:
   /// the motivating switch (Wi-Fi to mobile data) is exactly when a probe can
   /// fail, and deleting first would leave RUFH off for the rest of the session
-  /// (issue #44). An inconclusive probe therefore keeps the previous decision,
+  /// (issue #172). An inconclusive probe therefore keeps the previous decision,
   /// and a stale RUFH decision is safe because a stock server answers the
   /// resumable start with 404 and the upload falls back per item.
   Future<void> revalidateAfterEndpointChange(String previousEndpoint) async {

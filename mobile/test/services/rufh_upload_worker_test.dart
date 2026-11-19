@@ -210,7 +210,7 @@ void main() {
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(70, (i) => i));
     // No seedLocalAsset: share-intent files key the row on a path hash with no
-    // local_asset_entity row (issue #2).
+    // local_asset_entity row (issue #130).
 
     final client = MockClient((request) async {
       if (request.method == 'POST') {
@@ -402,7 +402,7 @@ void main() {
     );
 
     // iOS deletes the photo_manager export after every asset and re-exports it
-    // on the next run: same bytes, new mtime (issue #16).
+    // on the next run: same bytes, new mtime (issue #144).
     await file.delete();
     await file.writeAsBytes(bytes);
     await file.setLastModified(stat.modified.add(const Duration(minutes: 5)));
@@ -459,7 +459,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #51: the app's cache cleanup can delete the temporary export between runs.
+  // #179: the app's cache cleanup can delete the temporary export between runs.
   // The reservation (upload id + offset) survives, so re-acquire the file and
   // continue the same upload instead of failing the item.
   test('re-acquires a deleted export and resumes the same reservation', () async {
@@ -546,7 +546,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #51: the live failure. The stat and the hashes succeed, then the export is
+  // #179: the live failure. The stat and the hashes succeed, then the export is
   // deleted before the first piece is read. Re-acquire it and resume the same
   // upload from the offset the HEAD just reported.
   test('re-acquires an export deleted before the first piece read', () async {
@@ -647,7 +647,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    // The server holds all 100 bytes but never finalised the upload (issue #20).
+    // The server holds all 100 bytes but never finalised the upload (issue #148).
     await db.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
@@ -842,7 +842,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #9: an unconfirmed cancel must not lose the upload id, so the next run can
+  // #137: an unconfirmed cancel must not lose the upload id, so the next run can
   // still reach the reservation the server holds.
   test('keeps the old upload id and sends no create when cancel returns 503', () async {
     final (dir, file) = await tempFile(100);
@@ -1005,7 +1005,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #45: an endpoint switch must not throw away a healthy reservation on the
+  // #173: an endpoint switch must not throw away a healthy reservation on the
   // same server; the stored id is HEADed through the current endpoint.
   test('resumes through a new endpoint after an automatic URL switch', () async {
     final (dir, file) = await tempFile(100);
@@ -1231,7 +1231,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #36: a stalled PATCH is deferred, never failed and never cancelled, so the
+  // #164: a stalled PATCH is deferred, never failed and never cancelled, so the
   // reservation and the server upload survive for the next run.
   test('defers a stalled PATCH, keeping the reservation row and the server upload', () async {
     final (dir, file) = await tempFile(100);
@@ -1302,7 +1302,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #37: bounded adaptive piece size. The sizer starts at the server cap and
+  // #165: bounded adaptive piece size. The sizer starts at the server cap and
   // only moves on local evidence: a transport cut, a slow piece, or a 413.
   test('shrinks the piece after a cut and resumes from the server offset', () async {
     final (dir, file) = await tempFile(800);
@@ -1819,7 +1819,7 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
 
-    // Safety net: without a bound the PATCH retry loop never ends (issue #30);
+    // Safety net: without a bound the PATCH retry loop never ends (issue #158);
     // after 20 busy answers a success ends it, so the test fails on the PATCH
     // count and the elapsed time instead of hanging.
     var patches = 0;
@@ -1936,7 +1936,7 @@ void main() {
     await seedLocalAsset('local-1');
 
     // Safety net: without a bound the worker loops PATCH/HEAD forever (issue
-    // #15); after 50 PATCHes the HEAD answers 404, which ends the loop, so the
+    // #143); after 50 PATCHes the HEAD answers 404, which ends the loop, so the
     // test fails on the PATCH count instead of hanging.
     var patches = 0;
     var heads = 0;
@@ -1947,7 +1947,7 @@ void main() {
       if (request.method == 'PATCH') {
         patches++;
         // A 500, not a 413: a 413 now halves the piece instead of spending
-        // the stalled budget, which is a different path (issue #37 review).
+        // the stalled budget, which is a different path (issue #165 review).
         return http.Response('', 500);
       }
       if (request.method == 'HEAD') {
@@ -2055,7 +2055,7 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
 
-    // Safety net as above: after 50 PATCHes the HEAD answers 404 (issue #19).
+    // Safety net as above: after 50 PATCHes the HEAD answers 404 (issue #147).
     var patches = 0;
     final client = MockClient((request) async {
       if (request.method == 'POST') {
@@ -2162,7 +2162,7 @@ void main() {
     await seedLocalAsset('local-1');
 
     // The server holds an unfinished upload of this checksum whose file is
-    // already whole, and the app has no row for it (issue #17). Safety net:
+    // already whole, and the app has no row for it (issue #145). Safety net:
     // without the fix the worker re-POSTs forever; from the 10th POST the
     // server answers "already completed", which ends the run.
     var posts = 0;
@@ -2214,9 +2214,9 @@ void main() {
     expect(posts, 1);
     // One HEAD to compare the duplicate's declared length (step 148; this
     // answer carries none, so the upload is adopted), one before the empty
-    // completing PATCH (issue #20).
+    // completing PATCH (issue #148).
     expect(heads, 2);
-    expect(patches, 1); // the empty completing PATCH (issue #20), answered 500 here
+    expect(patches, 1); // the empty completing PATCH (issue #148), answered 500 here
     expect(result.isSuccess, false);
     // The reservation survives so a later run can learn the outcome via HEAD.
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
@@ -2416,7 +2416,7 @@ void main() {
   });
 
   test('starts with the fresh hash when the file changed under a same-size reservation', () async {
-    // issue #46: the caller passes its cached checksum and the reservation was
+    // issue #174: the caller passes its cached checksum and the reservation was
     // created from it. The bytes changed without the size changing, so the run
     // must upload under the file's current SHA-1 on the first create, not the
     // cached one (today the first create is stale and the run needs a 460 and a
@@ -2585,7 +2585,7 @@ void main() {
   });
 
   test('repairs the local asset checksum when the file no longer matches it', () async {
-    // issue #46: the stale value the caller passed came from the local asset
+    // issue #174: the stale value the caller passed came from the local asset
     // row, and nothing ever recomputes it. The run that proves it stale must
     // write the current SHA-1 back, so the next run (and the standard upload,
     // which reads the same column) sees the right value.
@@ -2831,7 +2831,7 @@ void main() {
       logContext: 'test',
     );
 
-    // Same answer as the legacy upload's duplicate (issue #22).
+    // Same answer as the legacy upload's duplicate (issue #150).
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -2895,7 +2895,7 @@ void main() {
       logContext: 'test',
     );
 
-    // The server removed upload uuid-1; the asset is the existing one (issue #24).
+    // The server removed upload uuid-1; the asset is the existing one (issue #152).
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -2930,7 +2930,7 @@ void main() {
     );
 
     // The upload id may name no asset, so it must not be reported as one; the
-    // next run's create finds the duplicate (issue #24).
+    // next run's create finds the duplicate (issue #152).
     expect(result.isSuccess, false);
     expect(result.remoteAssetId, isNull);
     expect(result.errorMessage, 'Asset already uploaded');
@@ -2978,7 +2978,7 @@ void main() {
     );
 
     // ForegroundUploadService stops the run on exactly this text, as it does
-    // for the legacy upload (issue #23), and the typed flag (issue #32).
+    // for the legacy upload (issue #151), and the typed flag (issue #160).
     expect(result.isSuccess, false);
     expect(result.statusCode, 400);
     expect(result.errorMessage, 'Quota has been exceeded!');
@@ -3076,10 +3076,10 @@ void main() {
       logContext: 'test',
     );
 
-    // Same as a 405 on create or append: no RUFH here, fall back (issue #26).
+    // Same as a 405 on create or append: no RUFH here, fall back (issue #154).
     expect(result.isLegacyFallback, true);
     // The route is gone, so the reservation is released with a DELETE before
-    // the caller retries through the legacy uploader (issue #31).
+    // the caller retries through the legacy uploader (issue #159).
     expect(methods, ['HEAD', 'DELETE']);
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
     expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.legacy);
@@ -3137,7 +3137,7 @@ void main() {
       logContext: 'test',
     );
 
-    // A PATCH 405 releases the reservation and drops the row too (issue #31).
+    // A PATCH 405 releases the reservation and drops the row too (issue #159).
     expect(result.isLegacyFallback, true);
     expect(methods, ['HEAD', 'PATCH', 'DELETE']);
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -3152,7 +3152,7 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
     // A cached RUFH capability: the 404 must not switch this server to legacy
-    // for good, because a RUFH server in maintenance mode also 404s (#18).
+    // for good, because a RUFH server in maintenance mode also 404s (#146).
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
 
@@ -4055,7 +4055,7 @@ void main() {
     expect(deletes, 1);
     expect(creates, 1);
     expect(reprDigest, 'sha=:${await _sha1Of(file)}:');
-    // issue #46: the run that finds the source changed also repairs the cache.
+    // issue #174: the run that finds the source changed also repairs the cache.
     final localRow = await (db.select(db.localAssetEntity)..where((e) => e.id.equals('local-1'))).getSingle();
     expect(localRow.checksum, await _sha1Of(file));
 

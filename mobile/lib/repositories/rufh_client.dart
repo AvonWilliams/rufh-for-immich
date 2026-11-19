@@ -58,7 +58,7 @@ class RufhResult {
 
   // RUFH-FIX [step 127]: the total the server holds for this upload, from the
   // HEAD answer. The worker compares it with the reservation before adopting a
-  // stored id through a new endpoint (issue #45).
+  // stored id through a new endpoint (issue #173).
   final int? uploadLength; // Upload-Length
   final String? assetId; // {id} from 200
   final int? retryAfterSeconds; // from Retry-After on 503
@@ -74,13 +74,13 @@ class RufhClient {
     this._httpClient,
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
-    // RUFH-FIX [step 138]: 45 s, see appendStallTimeout (issue #36)
+    // RUFH-FIX [step 138]: 45 s, see appendStallTimeout (issue #164)
     this.appendStallTimeout = const Duration(seconds: 45),
   });
 
   final http.Client? _httpClient;
 
-  // RUFH app #35: a PATCH has no whole-request timeout. The server has no
+  // RUFH #163: a PATCH has no whole-request timeout. The server has no
   // request ceiling since immich `0d5f7095b`, so a piece that keeps making
   // progress must be allowed to finish however slow the link; a stall is
   // bounded by the transport (60 s read/write) and the server idle timer
@@ -92,13 +92,13 @@ class RufhClient {
   /// failed").
   final Duration headTimeout;
 
-  /// Ceiling on a single create (issue #27). A create sends no bytes and is
+  /// Ceiling on a single create (issue #155). A create sends no bytes and is
   /// short on the server; only a stalled proxy or database makes it long. A
   /// timeout maps to `failure`; if the server did create the upload, the next
   /// run's create answers 409 with its address and resumes it.
   final Duration createTimeout;
 
-  // RUFH-FIX [step 128]: no-body-progress window on an append (issue #36).
+  // RUFH-FIX [step 128]: no-body-progress window on an append (issue #164).
   // A middlebox can keep accepting bytes while the server stops committing
   // them, so neither the transport timeouts nor the server idle timer fire.
   // The only local signal is the request body no longer being pulled; the
@@ -196,7 +196,7 @@ class RufhClient {
         case 404:
         case 405:
           // A create cannot hit an existing upload, so 404 here means the
-          // server has no upload route (stock server, issue #18), like 405.
+          // server has no upload route (stock server, issue #146), like 405.
           await response.stream.drain();
           return RufhResult(RufhStatus.legacyFallback, statusCode: status);
         default:
@@ -221,7 +221,7 @@ class RufhClient {
   /// Finds the id of the user's existing asset with this checksum through the
   /// standard bulk-upload check, so a resumable create that the server answers
   /// "already uploaded" gets the same result as the legacy upload's duplicate
-  /// (issue #22). Returns null when none is found or the request fails.
+  /// (issue #150). Returns null when none is found or the request fails.
   Future<String?> findExistingAsset(String base64Sha1, {Future<void>? abortTrigger}) async {
     final request =
         http.AbortableRequest('POST', Uri.parse('$_endpoint/assets/bulk-upload-check'), abortTrigger: abortTrigger)
@@ -371,7 +371,7 @@ class RufhClient {
           detail: 'PATCH stalled: no request progress for ${appendStallTimeout.inSeconds}s',
         );
       }
-      // RUFH app #35: only a caller cancel reaches here; there is no
+      // RUFH #163: only a caller cancel reaches here; there is no
       // append timeout to map to a failure.
       rethrow;
     } on http.ClientException catch (error) {
@@ -420,7 +420,7 @@ class RufhClient {
           );
         case 405:
           // Same as create and append: something in front of the server does
-          // not allow the upload route (issue #26). The server never sends 405,
+          // not allow the upload route (issue #154). The server never sends 405,
           // and in maintenance mode it answers 404.
           return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
         default:
@@ -470,7 +470,7 @@ class RufhClient {
           return RufhResult(RufhStatus.truncated, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
         case 409:
           // The header is the authoritative offset at response time; the client
-          // never substitutes a locally computed value (issue #40).
+          // never substitutes a locally computed value (issue #168).
           await response.stream.drain();
           return RufhResult(RufhStatus.offsetMismatch, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
         case 400:
@@ -513,7 +513,7 @@ class RufhClient {
   /// Releases the server's reservation and reports whether it is safe to
   /// create a replacement. A missing upload (404) and an already-completed one
   /// (400 `completed-upload`) are both sound end states, but only `removed`
-  /// permits a clean restart. Bounded by [headTimeout] (issue #27): the server
+  /// permits a clean restart. Bounded by [headTimeout] (issue #155): the server
   /// makes a DELETE wait for the same upload lock as a HEAD, and a timeout is
   /// logged like a network error. A caller abort still rethrows, as before.
   Future<RufhCancelResult> cancel({required String uploadId, Future<void>? abortTrigger}) async {
@@ -566,7 +566,7 @@ class RufhClient {
       return const RufhResult(RufhStatus.inconsistentLength, statusCode: 400);
     }
     // The problem type is authoritative; old servers send only the message.
-    // Both must stop the backup run (issues #23, #32).
+    // Both must stop the backup run (issues #151, #160).
     if (type != null && type.endsWith('quota-exceeded')) {
       return const RufhResult(RufhStatus.quotaExceeded, statusCode: 400);
     }
@@ -612,7 +612,7 @@ class RufhClient {
       return null;
     }
     // An explicit zero (or sub-second) delay turns a busy retry into a hot loop
-    // (issue #30); a missing header still falls back to the caller's default.
+    // (issue #158); a missing header still falls back to the caller's default.
     return seconds < 1 ? 1 : seconds;
   }
 }

@@ -9,7 +9,7 @@ class RufhUploadEntity extends Table with DriftDefaultsMixin {
 
   // The key is the client-side device asset id. Share-intent files use a
   // synthetic id (path hash) with no local_asset_entity row, so this is NOT a
-  // foreign key (see issue #2).
+  // foreign key (see issue #130).
   TextColumn get localAssetId => text()();
 
   TextColumn get server => text()();
