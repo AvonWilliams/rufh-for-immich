@@ -8,6 +8,7 @@ import { ImmichHeader } from 'src/enum.js';
 // unchanged. The legacy route and its service are not touched. A standard client never sends the header and is
 // never counted; a standard server ignores the header.
 // The reasons the app sends; anything else is counted as `other`, so the metric names stay bounded.
+// `too-many-unfinished` is sent only by app builds before step 170 (issue #121); it stays so they are still counted.
 const UPLOAD_FALLBACK_REASONS = new Set(['not-supported', 'refused', 'error', 'too-many-unfinished']);
 
 export const countUploadFallbacks =

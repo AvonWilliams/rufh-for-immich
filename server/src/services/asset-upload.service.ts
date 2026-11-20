@@ -1268,9 +1268,9 @@ export class AssetUploadService extends BaseService {
   // RUFH-FIX [step 119]: the caller holds the maximum number of unfinished uploads, or reserved bytes, per user or
   // link (issue #112). 429 with its own problem type: not 404 or 405 (the app switches the whole server to legacy on
   // those), not the quota type (the app stops the whole run), not 503 (utils/upload-retry.ts adds `Retry-After` to every
-  // 503, and the app would wait and retry at once). No `Retry-After`: the client uploads this item on the legacy path
-  // with `x-immich-upload-fallback: too-many-unfinished` instead of waiting for the cap to clear, and it does not
-  // cancel the old reservations that caused the cap (issue #121).
+  // 503, and the app would wait and retry at once). No `Retry-After`: RUFH-FIX [step 170] the client defers this item
+  // to its next run, because the legacy path is only for servers without RUFH; it does not cancel the old reservations
+  // that caused the cap, so the wait lasts until they age out (issue #121).
   // Sent before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {
     // RUFH-FIX [step 158]: count the refusal (issue #119)
