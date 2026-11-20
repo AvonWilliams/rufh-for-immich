@@ -543,10 +543,9 @@ void main() {
         expect(await db.rufhUploadRepository.getByLocalAssetId(key), isNull); // released on success
       });
 
-      // #121: the server is at its unfinished-upload cap. The photo is saved
-      // now on the legacy path and marked with its own reason, so deferring
-      // does not stall the item for as long as the cap lasts.
-      test('a 429 too-many-unfinished-uploads marks the re-try with its own reason', () async {
+      // #121: the server is at its unfinished-upload cap. It supports RUFH, so
+      // the item waits for the next run: no legacy upload and no error.
+      test('a 429 too-many-unfinished-uploads waits without a legacy upload or an error', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
         final photoFile = await writeFile('capped.jpg');
@@ -583,9 +582,15 @@ void main() {
           ),
         );
 
-        await capped.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
+        final errors = <String>[];
+        await capped.uploadSingleAsset(
+          asset,
+          null,
+          callbacks: UploadCallbacks(onError: (_, message) => errors.add(message)),
+        );
 
-        expect(fallbacks, ['too-many-unfinished']);
+        expect(fallbacks, isEmpty);
+        expect(errors, isEmpty);
       });
 
       // #137: an item left for the next run is not an upload error, so the

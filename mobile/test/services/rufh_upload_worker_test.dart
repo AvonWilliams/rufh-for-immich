@@ -2536,11 +2536,10 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('a 429 too-many-unfinished-uploads falls back to the legacy upload (issue #121)', () async {
-    // The server is at its cap of unfinished uploads or reserved bytes and
-    // creates nothing. Deferring would stall the photo for as long as the
-    // cap lasts (up to 72 hours of the user's own stale rows), so the item
-    // must go out on the legacy path now, marked with its own reason.
+  test('a 429 too-many-unfinished-uploads defers the item without a legacy upload (issue #121)', () async {
+    // The server supports RUFH and is enforcing its own cap of unfinished
+    // uploads or reserved bytes; it creates nothing. The legacy path is only
+    // for servers without RUFH, so the item waits for the next run.
     final (dir, file) = await tempFile(100);
     var posts = 0;
     final client = MockClient((request) async {
@@ -2577,9 +2576,9 @@ void main() {
 
     expect(posts, 1);
     expect(result.isSuccess, false);
-    expect(result.isDeferred, false);
-    expect(result.isLegacyFallback, true);
-    expect(result.fallbackReason, 'too-many-unfinished');
+    expect(result.isDeferred, true);
+    expect(result.isLegacyFallback, false);
+    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull); // nothing reserved
 
     await dir.delete(recursive: true);
   });

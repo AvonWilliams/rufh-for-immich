@@ -434,7 +434,7 @@ class ForegroundUploadService {
             cancelToken: cancelToken,
             onProgress: livePhotoProgress,
             logContext: 'livePhotoVideo[${asset.localId}]',
-            fallbackReason: livePhotoResult.fallbackReason ?? vUploadFallbackNotSupported,
+            fallbackReason: vUploadFallbackNotSupported,
           );
         }
 
@@ -498,9 +498,6 @@ class ForegroundUploadService {
       // A stale capability cache can 405 the first upload; retry it on the
       // legacy path so the asset is not wasted.
       if (result.isLegacyFallback) {
-        // The reason travels with the answer: "not supported" for a refused
-        // route, "too-many-unfinished" for a full reservation cap (#121).
-        final fallbackReason = result.fallbackReason ?? vUploadFallbackNotSupported;
         result = await _uploadRepository.uploadFile(
           file: file,
           originalFileName: originalFileName,
@@ -508,7 +505,7 @@ class ForegroundUploadService {
           cancelToken: cancelToken,
           onProgress: progress,
           logContext: 'asset[${asset.localId}]',
-          fallbackReason: fallbackReason,
+          fallbackReason: vUploadFallbackNotSupported,
         );
       }
 
@@ -597,7 +594,7 @@ class ForegroundUploadService {
         if (!result.isLegacyFallback) {
           return result;
         }
-        fallbackReason = result.fallbackReason ?? vUploadFallbackNotSupported;
+        fallbackReason = vUploadFallbackNotSupported;
       }
 
       final fields = {

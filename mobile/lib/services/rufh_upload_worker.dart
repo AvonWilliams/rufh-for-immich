@@ -303,11 +303,12 @@ class RufhUploadWorker {
               }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
             case RufhStatus.tooManyUploads:
-              // RUFH-FIX [#121]: no reservation was created, but the cap is
-              // the user's own stale rows and can last up to 72 hours. The
-              // photo must be saved, so go out on the legacy path now and mark
-              // the reason instead of deferring.
-              return UploadResult.legacyFallback(reason: vUploadFallbackTooManyUnfinished);
+              // RUFH-FIX [step 170]: the server supports RUFH and is enforcing
+              // its cap of unfinished uploads; no reservation was created. The
+              // legacy path is only for servers without RUFH, so the item waits
+              // for the next run (issue #121).
+              _logger.info('upload.defer deviceAssetId=$deviceAssetId reason=too-many-unfinished');
+              return UploadResult.deferred(reason: 'Too many unfinished uploads on the server; the next run retries');
             case RufhStatus.quotaExceeded:
               // Recognised by problem type or the legacy message; the run stops
               // on the flag as well as the text (issues #151, #160).
