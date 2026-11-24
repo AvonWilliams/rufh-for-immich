@@ -1,47 +1,103 @@
-# Resumable uploads for Immich: what we did and why
+# Resumable uploads for Immich
 
-_Draft 1, 2026-10-08. Working text, to be rewritten by hand before it goes anywhere public._
+> **Draft.** The owner rewrites this page in his own words before anything is published. Placeholders look like
+> `[OWNER: ...]`.
 
-## The problem
+This is an unofficial fork of [Immich](https://github.com/immich-app/immich) that adds **resumable uploads**: a large
+photo or video that is cut off halfway carries on from where it stopped instead of starting again. It is not an
+Immich project and is not affiliated with the Immich team.
 
-Big videos do not upload reliably. One dropped connection and the whole file starts again from zero. Behind a Cloudflare tunnel it is worse: anything over 100 MB in one request is refused outright, so a large video can never get through at all.
+The resumable server is the work of **mertalev**, in his pull request
+[immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). His commit is the first fork commit in
+this repository, untouched and under his name. Everything here builds on it: this fork exists to test it, repair it
+and keep it rebased onto each Immich release until resumable uploads land upstream. All credit for the design and the
+original implementation is his.
 
-There is already a pull request upstream that adds resumable uploads to the server (immich-app/immich#22385). It is good work, but it has sat unmerged for a while. So rather than build something of my own, I took that pull request, brought it up to date, tested it hard, and fixed what I found. I did not try to solve it as one big problem. I worked through it one consideration at a time, each one a small step that could be tested on its own.
+## Why this exists
 
-## First consideration: bring it up to date
+[OWNER: your story, in your own words. The points we agreed on:]
 
-The first thing we noticed was how far behind the pull request had fallen. The main project had moved on, the pull request no longer merged cleanly, and the required checks were failing. Nothing else could be trusted until that was sorted.
+- [OWNER: the family server, behind a Cloudflare tunnel that cuts any upload over about 100 MB, so long videos never
+  arrived.]
+- [OWNER: the first answer was a home-made chunked-upload fork; then you learned the Immich maintainers wanted the
+  IETF resumable-upload protocol instead, and found mertalev's pull request, which had gone quiet.]
+- [OWNER: so you took it, rebased it, tested it hard and fixed what you found, and you run it on your own family
+  server.]
+- There is no pull request from this fork to Immich. The work was written with AI assistance, and Immich does not
+  accept AI-written pull requests. It is offered freely instead, with its history and tests, for mertalev or anyone
+  else to pick up.
 
-So before touching anything else we moved it onto the current code, fixed the conflicts, and got the checks green again. No new behaviour, just the same work on today's foundations. We keep doing this as the main project moves, so it never drifts that far again.
+## What it adds
 
-The other idea was to leave it where it was and test it as written. But then every problem we found could have been a problem that only exists on old code.
+- **Server:** an optional set of resumable upload endpoints speaking the IETF Resumable Uploads draft
+  (`application/partial-upload`). A client creates an upload, sends it in pieces and finishes it; the server keeps the
+  bytes it has, so an interrupted transfer resumes from there. The existing `/api/assets` upload is unchanged and
+  still serves every standard client.
+- **Android app** (`immich-RUFH`): the Immich app with a resumable upload path. It installs beside the official app
+  and keeps its own data. Against a server without the resumable path it uploads the normal way.
 
-## Second consideration: do not break anyone
+## Compatibility, both ways
 
-Most people will keep using the normal app, the website and the command line tool. None of those know anything about resumable uploads. So the rule was that everything has to keep working for them, exactly as before.
+- The official Immich apps, web and CLI work against this server exactly as against Immich.
+- This app works against a standard Immich server, through the normal upload.
 
-It has to work the other way round too. A future app that knows about resumable uploads will meet plenty of servers that do not. So it asks the server first, and if the answer is no, it uploads the normal way.
+## Install
 
-Testing showed it did not. A half-finished upload looked like a finished photo to the older upload paths. The command line tool could even delete your local copy of a file the server only had half of.
+**Back up your database first.** Use Immich's documented single-database backup:
 
-The fix was to keep unfinished uploads in a table of their own, away from real photos, until they are complete. We looked at other ways: hiding the half-finished ones behind a filter in every query, having the old upload path delete or take over the half-finished one, or just documenting it. A separate table was the only one where nothing else in the system has to know that unfinished uploads exist.
+```sh
+docker exec -t immich_postgres pg_dump --clean --if-exists --dbname=<DB> --username=<USER> \
+  | gzip > /path/to/backup/immich-before-rufh.sql.gz
+```
 
-## Third consideration: keep our work separate and easy to maintain
+- **Server:** use Immich's normal Docker Compose setup, and set the server image to this fork's image for the release
+  you want (`ghcr.io/<OWNER>/<REPO>-server:<tag>`). Each release is rebased onto an Immich release, and its notes say
+  which.
+- **App:** download the APK from the release, allow installs from that source, and install. It appears as
+  immich-RUFH. Log in with your server's address and your account.
 
-Other people have to review this, and somebody has to maintain it. So we change existing code only where we must, and put our own code in our own files. Every change is one small commit with a plain reason attached, and every problem is written up before it is fixed.
+Never point two different builds at one database at the same time.
 
-## Fourth consideration: get it working, nothing more
+## Leaving the fork
 
-Next was getting a plain resumable upload working from start to finish on a real server. No extras, no hardening. Start an upload, cut it off, pick it up where it stopped, finish it, and check the file is byte for byte the same.
+Going back to standard Immich needs nothing special:
 
-## Fifth consideration: the tunnel
+1. Change the server image back to the standard Immich image of the same release or newer, and restart.
 
-Then the tunnel limits. We measured them instead of guessing. One 150 MB request is refused. A 1 GB file sent in 20 MB pieces goes through fine and arrives intact. A request that runs for about two minutes is cut. So the answer is small pieces with sensible time limits, not one long request.
+That is all. The fork keeps everything of its own in a separate database schema, `rufh`, and nothing of it in Immich's
+own migration list, so standard Immich starts on the same database unchanged. Your photos, videos and albums are
+normal Immich data. Only uploads that were still unfinished at the switch are left behind, unused.
 
-## Sixth consideration: make it hard to break
+To remove every trace of the fork, run this **while the fork image is still running**:
 
-Only then the hardening. What happens if the power goes out mid-upload, if two requests collide, if someone else tries to interfere with your upload, if the file is not the size it claimed to be. Each of these is its own small fix with its own test.
+```sh
+docker exec immich_server immich-admin rufh-purge          # shows what it would remove
+docker exec immich_server immich-admin rufh-purge --yes    # removes it
+```
 
-## Still to come
+It deletes the unfinished uploads, their files and the `rufh` schema, and never touches finished photos or videos.
+`immich-admin rufh-doctor` shows what the fork keeps, at any time.
 
-Counters and logs so an admin can see what is happening, a few settings for the tunnel case, and then the phone app.
+On the app side, uninstall immich-RUFH and install the official Immich app; your library comes back from the server.
+
+Every release is tested for all of this before it is published: standard Immich to the fork and back, a crash in the
+middle of a migration, and Immich's own backup and restore.
+
+## Known limits
+
+- Android only for now. The iOS app builds and runs, but there is no published iOS build.
+- A proxy in front of the server can still cut a long piece; the app resumes from the server's offset and sends
+  smaller pieces after a cut.
+- An unfinished upload holds its storage quota until it finishes, is cancelled, or is cleaned up after 72 idle hours.
+- The upload limits per user and per shared link are provisional.
+
+See the [changelog](rufh/CHANGELOG.md) and the [roadmap](rufh/ROADMAP.md).
+
+## Reporting problems
+
+[OWNER: decide whether issues are open. Suggested:] Open an issue in this repository, with
+`immich-admin rufh-doctor` output and the app log. Please do not report problems with this fork to the Immich team.
+
+## Licence
+
+Immich is licensed under AGPL-3.0. This fork keeps that licence and Immich's copyright notices.
