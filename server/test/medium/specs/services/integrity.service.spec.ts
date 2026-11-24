@@ -29,7 +29,7 @@ const setup = (db?: Kysely<DB>) => {
   });
 };
 
-// RUFH-FIX [step 16]: an unfinished upload is a row in `asset_upload` whose file has no asset row yet.
+// An unfinished upload is a row in `asset_upload` whose file has no asset row yet.
 const newUpload = (ctx: ReturnType<typeof setup>['ctx'], ownerId: string, path: string) => {
   return ctx.database
     .insertInto('rufh.asset_upload')
@@ -211,7 +211,7 @@ describe(IntegrityService.name, () => {
       expect(storage.unlink).toHaveBeenCalledWith('/path/to/file');
     });
 
-    // RUFH-FIX [step 16]: an old report must not let an admin delete a file that an unfinished upload now writes to.
+    // An old report must not let an admin delete a file that an unfinished upload now writes to.
     it('does not delete the file of an unfinished upload', async () => {
       const { sut, ctx } = setup();
       const storage = ctx.getMock(StorageRepository);
@@ -343,7 +343,7 @@ describe(IntegrityService.name, () => {
       });
     });
 
-    // RUFH-FIX [step 16]: the file of an unfinished upload is in the upload folder but has no asset row yet.
+    // The file of an unfinished upload is in the upload folder but has no asset row yet.
     it('should not report the file of an unfinished upload', async () => {
       const { sut, ctx } = setup();
 

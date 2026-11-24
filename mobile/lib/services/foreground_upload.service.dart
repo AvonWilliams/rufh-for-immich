@@ -53,7 +53,7 @@ final foregroundUploadServiceProvider = Provider((ref) {
     ref.watch(assetMediaRepositoryProvider),
     ref.watch(assetServiceProvider),
     db.rufhUploadRepository,
-    // RUFH-FIX [step 140]: the worker repairs a stale cached checksum (issue #174).
+    // The worker repairs a stale cached checksum.
     rufhWorker: RufhUploadWorker(uploads: db.rufhUploadRepository, localAssets: db.localAssetRepository),
   );
 });
@@ -85,7 +85,7 @@ class ForegroundUploadService {
   final RufhUploadWorker _rufhWorker;
   final Logger _logger = Logger('ForegroundUploadService');
 
-  /// Cancellation of the run that is current right now (#129). Each run owns its own
+  /// Cancellation of the run that is current right now. Each run owns its own
   /// token, so a cancelled run can never abort the run that replaced it.
   Completer<void>? _currentCancelToken;
 
@@ -296,7 +296,7 @@ class ForegroundUploadService {
     try {
       final remoteId = (await _assetService.getLocalAsset(asset.id))?.remoteId;
       if (remoteId != null) {
-        // RUFH-FIX #71: the asset is on the server, so a resumable reservation left by a lost answer is stale; the
+        // The asset is on the server, so a resumable reservation left by a lost answer is stale; the
         // worker never runs for this asset again to remove it. A server row, if any, keeps its quota until the
         // server's stale-upload cleanup removes it (backup.upload.maxAgeHours without activity).
         await _rufhUploadRepository.deleteByLocalAssetId(asset.localId!);
@@ -313,8 +313,8 @@ class ForegroundUploadService {
 
       final isAvailableLocally = await _storageRepository.isAssetAvailableLocally(asset.id);
 
-      // RUFH-FIX [step 159]: how the motion video is re-exported when its temporary copy is deleted before the
-      // worker reads it (#180). Set on the branch that first obtains the file.
+      // How the motion video is re-exported when its temporary copy is deleted before the
+      // Worker reads it. Set on the branch that first obtains the file.
       Future<File?> Function()? reacquireMotionFile;
 
       if (!isAvailableLocally && CurrentPlatform.isIOS) {
@@ -408,7 +408,7 @@ class ForegroundUploadService {
                 livePhotoVideoId: null,
                 iCloudId: null,
                 visibility: AssetVisibility.hidden.toString(),
-                // RUFH-FIX [step 159]: re-export the motion video the way it was first obtained (#180).
+                // Re-export the motion video the way it was first obtained.
                 reacquireFile: reacquireMotionFile,
                 abortTrigger: cancelToken?.future,
                 onProgress: livePhotoProgress,
@@ -438,9 +438,9 @@ class ForegroundUploadService {
           );
         }
 
-        // RUFH-FIX [step 128]: a deferred motion video is resumed by the next
+        // A deferred motion video is resumed by the next
         // run. Uploading the still now would leave the pair unlinked, so the
-        // whole pair waits (issue #164).
+        // Whole pair waits.
         if (livePhotoResult.isDeferred) {
           return;
         }
@@ -479,8 +479,8 @@ class ForegroundUploadService {
               iCloudId: asset.cloudId,
               metadata: metadata,
               checksum: asset.checksum,
-              // RUFH-FIX [step 149]: re-export the asset's file when the
-              // temporary copy is deleted before the worker reads it (#179).
+              // Re-export the asset's file when the
+              // Temporary copy is deleted before the worker reads it.
               reacquireFile: () => _storageRepository.getFileForAsset(asset.id),
               abortTrigger: cancelToken?.future,
               onProgress: progress,
@@ -528,7 +528,7 @@ class ForegroundUploadService {
         callbacks.onError?.call(asset.localId!, result.errorMessage!);
 
         // The RUFH path sets the typed flag; the legacy multipart path still
-        // reports quota only through the message (issues #151, #160).
+        // Reports quota only through the message.
         if (result.isQuotaExceeded || result.errorMessage == "Quota has been exceeded!") {
           _abortRun(cancelToken);
         }
@@ -571,7 +571,7 @@ class ForegroundUploadService {
       final filename = p.basename(file.path);
       final deviceId = Store.get(StoreKey.deviceId);
 
-      // RUFH-FIX [step 125]: the header marks a real fallback only; the stock
+      // The header marks a real fallback only; the stock
       // path below is reached with null when RUFH was never attempted.
       String? fallbackReason;
       if (_isRufh()) {
@@ -621,7 +621,7 @@ class ForegroundUploadService {
     }
   }
 
-  /// RUFH-FIX #156: removes local resumable reservations that can never be used again because their content is already
+  /// Removes local resumable reservations that can never be used again because their content is already
   /// on the server (it got there another way, or the answer to its completion was lost). Such an asset is no longer a
   /// candidate, so [uploadSingleAsset] never runs for it to remove the row.
   /// - A still's row goes only when the asset has a remote copy AND the row's checksum equals the local checksum, so a

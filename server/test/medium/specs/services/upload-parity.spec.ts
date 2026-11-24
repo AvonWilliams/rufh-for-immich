@@ -41,7 +41,6 @@ import { getKyselyDB } from 'test/utils.js';
 // Known gaps, NOT asserted because the resumable protocol has no carrier for them yet:
 // - sidecar/XMP files: the legacy DTO carries `sidecarData`, the resumable start DTO does not.
 // - `duration`: the legacy DTO carries it, the resumable start DTO does not.
-// (`metadata` was a gap until step 144: the resumable asset data carries it now, issue #69.)
 //
 // Scope of the event comparison:
 // - `AssetHide` IS asserted (the live photo test).
@@ -49,8 +48,8 @@ import { getKyselyDB } from 'test/utils.js';
 //   path emits `{ asset }` only. The row comparison above covers the asset data.
 // - `AlbumUpdate` IS asserted (the album shared-link test): the legacy upload emits it through
 //   AssetMediaService.addToSharedLink, the resumable completion since #89 after its transaction.
-//   RUFH-FIX [step 135]: this comment said the resumable path emitted none, which stopped being true with #89
-//   (issue #111).
+// This comment said the resumable path emitted none, which stopped being true with #89
+// .
 
 let defaultDatabase: Kysely<DB>;
 
@@ -63,9 +62,9 @@ const setup = () => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database: defaultDatabase,
     real: [
-      // RUFH-FIX [step 128]: both paths now check live-photo access with the same real queries (issue #106)
+      // Both paths now check live-photo access with the same real queries
       AccessRepository,
-      // RUFH-FIX [step 135]: the album look-up behind the AlbumUpdate announcement, as on the legacy side (issue #111)
+      // The album look-up behind the AlbumUpdate announcement, as on the legacy side
       AlbumRepository,
       AssetUploadRepository,
       AssetRepository,
@@ -146,7 +145,7 @@ const startUpload = async (
   { size = PHOTO_SIZE, assetData = {} }: { size?: number; assetData?: Record<string, unknown> } = {},
 ) => {
   const res = createRes();
-  // RUFH-FIX [#86]: this start sends 100 bytes, and the incomplete answer reports what the file holds
+  // This start sends 100 bytes, and the incomplete answer reports what the file holds
   test.storage.stat.mockResolvedValue({ size: 100 } as any);
   await test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
     assetData: {
@@ -205,7 +204,7 @@ const legacyUpload = (
     livePhotoVideoId?: string;
     visibility?: AssetVisibility;
     isFavorite?: boolean;
-    // RUFH-FIX [step 144]: the same items the resumable start carries (issue #69)
+    // The same items the resumable start carries
     metadata?: Array<{ key: string; value: Record<string, unknown> }>;
   },
 ) =>
@@ -322,7 +321,7 @@ const normalisedRows = (rows: Record<string, unknown>[], ids: IdMap) =>
     .map((row) => normalise(row, ids) as Record<string, unknown>)
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
-// RUFH-FIX [step 144]: the rows the legacy `metadata` field and the resumable `metadata` member both write (issue #69)
+// The rows the legacy `metadata` field and the resumable `metadata` member both write
 const metadataRows = (db: Kysely<DB>, assetId: string) =>
   db.selectFrom('asset_metadata').select(['key', 'value']).where('assetId', '=', assetId).orderBy('key').execute();
 
@@ -404,7 +403,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyExif.fileSizeInByte).toEqual(PHOTO_SIZE);
   });
 
-  // RUFH-FIX [step 144]: the same items on both wires leave the same `asset_metadata` rows (issue #69)
+  // The same items on both wires leave the same `asset_metadata` rows
   it('should write the same asset_metadata rows for the same metadata items', async () => {
     const test = setup();
     const legacyOwner = await newOwner(test);
@@ -582,7 +581,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyLinkRows).toEqual([]);
     expect(resumableLinkRows).toEqual([]);
 
-    // RUFH-FIX [step 135]: both paths tell the album's open sessions (issue #111)
+    // Both paths tell the album's open sessions
     expect(test.legacyCtx.getMock(EventRepository).emit).toHaveBeenCalledWith(
       'AlbumUpdate',
       expect.objectContaining({ id: legacyLink.album.id }),

@@ -17,12 +17,12 @@ class UploadCapabilityService {
   final http.Client? _client;
   final Logger _logger = Logger('UploadCapabilityService');
 
-  // RUFH-FIX [step 123]: the probe sits in the awaited startup path, so it is
+  // The probe sits in the awaited startup path, so it is
   // bounded to 2 s; an inconclusive probe keeps the previous decision and the
   // next startup retries.
   static const Duration _probeTimeout = Duration(seconds: 2);
 
-  // RUFH-FIX [step 135]: a login to a changed server probes twice, once from
+  // A login to a changed server probes twice, once from
   // resolveAndSetEndpoint (the revalidation) and again from saveAuthInfo. The
   // revalidation marks this, and the login probe skips when it is set. Static
   // because the two sites construct their own service; a new process starts
@@ -52,7 +52,7 @@ class UploadCapabilityService {
     final capability = endpoint.isEmpty
         ? const UploadCapability(mode: UploadCapabilityMode.legacy)
         : await _probe(endpoint);
-    // RUFH-FIX [step 122]: a null probe means the server could not be reached
+    // A null probe means the server could not be reached
     // or answered with an error; keep the previous decision.
     if (capability == null) {
       final previous = cached();
@@ -77,7 +77,7 @@ class UploadCapabilityService {
   /// The cached decision is deliberately kept until the probe is conclusive:
   /// the motivating switch (Wi-Fi to mobile data) is exactly when a probe can
   /// fail, and deleting first would leave RUFH off for the rest of the session
-  /// (issue #172). An inconclusive probe therefore keeps the previous decision,
+  /// . An inconclusive probe therefore keeps the previous decision,
   /// and a stale RUFH decision is safe because a stock server answers the
   /// resumable start with 404 and the upload falls back per item.
   Future<void> revalidateAfterEndpointChange(String previousEndpoint) async {
@@ -125,7 +125,7 @@ class UploadCapabilityService {
           resumeRecover: _parseResumeRecover(uploadLimit),
         );
       }
-      // RUFH-FIX [step 134]: only 404/405 say the route is absent, which is how
+      // Only 404/405 say the route is absent, which is how
       // a stock server answers. Any other answer (a 5xx, an auth failure, a
       // redirect, a 204 without the header) is inconclusive: callers keep the
       // previous decision instead of downgrading to legacy on it.
@@ -156,7 +156,7 @@ class UploadCapabilityService {
     return null;
   }
 
-  // RUFH-FIX [step 112]: only the structured-boolean true enables recovery; an
+  // Only the structured-boolean true enables recovery; an
   // absent, old-style or malformed value means false and never fails detection.
   /// Parses the `resume-recover` directive out of an `Upload-Limit` header
   /// value such as `min-size=1, max-age=3600, resume-recover=?1`.

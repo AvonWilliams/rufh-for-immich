@@ -70,7 +70,7 @@ export class IntegrityRepository {
 
   @GenerateSql({ params: [DummyValue.STRING] })
   getAssetPathsByPaths(paths: string[]) {
-    // RUFH-FIX [step 16]: the file of an unfinished upload is tracked by "asset_upload", not by "asset", so the last union adds it here and in getTrackedPaths; these are the only queries that have to know about unfinished uploads. Alternative (build-plan document, S5): keep them as assets and filter them out of every other query.
+    // The file of an unfinished upload is tracked by "asset_upload", not by "asset", so the last union adds it here and in getTrackedPaths; these are the only queries that have to know about unfinished uploads. Alternative (build-plan document, S5): keep them as assets and filter them out of every other query.
     return this.db
       .selectFrom('asset')
       .leftJoin('asset_file', (join) =>
@@ -103,7 +103,7 @@ export class IntegrityRepository {
 
   @GenerateSql({ params: [DummyValue.STRING] })
   getTrackedPaths(paths: string[]) {
-    // RUFH-FIX [step 16]: the last union counts the file of an unfinished upload as tracked, so deleting a report for it never unlinks it.
+    // The last union counts the file of an unfinished upload as tracked, so deleting a report for it never unlinks it.
     return this.db
       .selectFrom('asset')
       .select('asset.originalPath as path')

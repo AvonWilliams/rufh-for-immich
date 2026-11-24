@@ -38,7 +38,7 @@ describe('armUploadRequestTimers', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
 
-  // RUFH-FIX step 85: a part that keeps arriving is never cut, however long it takes; only silence cuts it (issue #95)
+  // A part that keeps arriving is never cut, however long it takes; only silence cuts it
   it('should not destroy a request that keeps sending data past 85 seconds', () => {
     armUploadRequestTimers(req, { idleMs });
 

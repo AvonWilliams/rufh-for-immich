@@ -5,7 +5,7 @@ on:
   push:
     tags: ['rufh-*']
 
-# RUFH-FIX step 131: no workflow-wide token rights; the build job alone may push the image (issue #110)
+# No workflow-wide token rights; the build job alone may push the image
 permissions: {}
 
 env:
@@ -20,7 +20,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      # RUFH-FIX step 131: every action is pinned to the commit upstream Immich pins (issue #110)
+      # Every action is pinned to the commit upstream Immich pins
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,8 +43,8 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=tag
-            # RUFH-FIX step 178: only a release tag (rufh-v*) moves :release; a test tag such as rufh-phase0-1 gets
-            # its own image tag only, so a test build never replaces what a server pulls as :release (issue #193).
+            # Only a release tag (rufh-v*) moves :release; a test tag such as rufh-phase0-1 gets
+            # Its own image tag only, so a test build never replaces what a server pulls as :release.
             type=raw,value=release,enable=${{ startsWith(github.ref, 'refs/tags/rufh-v') }}
 
       - name: Build and push

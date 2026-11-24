@@ -8,8 +8,8 @@ import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
-// RUFH-FIX [step 177]: the fork keeps its table and its migration bookkeeping in its own schema `rufh`, out of
-// Immich's `kysely_migrations`, so a stock server starts on a fork database unchanged (issue #193). Raw SQL on
+// The fork keeps its table and its migration bookkeeping in its own schema `rufh`, out of
+// Immich's `kysely_migrations`, so a stock server starts on a fork database unchanged. Raw SQL on
 // purpose: these tests describe the database layout, not the fork's query types.
 
 const FORK_MIGRATIONS = [
@@ -137,7 +137,7 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
 
-  // RUFH-FIX [step 181]: the state `immich-admin rufh-doctor` reports, and what `rufh-purge` removes
+  // The state `immich-admin rufh-doctor` reports, and what `rufh-purge` removes
   it('reports the fork state, and a purge leaves nothing the next fork start cannot recreate', async () => {
     const db = await getKyselyDB();
     await runMigrations(db);
@@ -168,7 +168,7 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
 
-  // RUFH-FIX [step 181]: on the old layout the unfinished uploads are still in public.asset_upload; the doctor must
+  // On the old layout the unfinished uploads are still in public.asset_upload; the doctor must
   // count them there, not report none
   it('reports the unfinished uploads of the old layout', async () => {
     const db = await getKyselyDB();

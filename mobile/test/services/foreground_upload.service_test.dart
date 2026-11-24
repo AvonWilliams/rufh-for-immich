@@ -239,7 +239,7 @@ void main() {
 
         await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
 
-        // Video first, created hidden as the legacy upload does (issue #153);
+        // Video first, created hidden as the legacy upload does;
         // the still links it and stays on the timeline.
         expect(assetDataHeaders, hasLength(2));
         expect(assetDataHeaders[0], contains('visibility="hidden"'));
@@ -249,7 +249,7 @@ void main() {
       });
 
       // #180: the motion export can be deleted before the worker reads it, as
-      // the still's can (#179). The motion upload re-exports it through the
+      // The still's can. The motion upload re-exports it through the
       // storage repository and carries on.
       test('re-exports a missing motion video and uploads the pair', () async {
         final asset = LocalAssetStub.image1;
@@ -825,7 +825,7 @@ void main() {
       verifyZeroInteractions(mockUploadRepository);
     });
 
-    // RUFH-FIX #71: the server completed the upload but the answer was lost; once a sync gives the asset its remote
+    // The server completed the upload but the answer was lost; once a sync gives the asset its remote
     // id, the stale resumable reservation must go, or it keeps the asset in the resume-first group forever
     test('removes a stale resumable reservation of a photo the server already has', () async {
       final asset = LocalAssetStub.image1.copyWith(checksum: 'sha');
@@ -857,7 +857,7 @@ void main() {
   });
 
   group('uploadCandidates queue rules (A9)', () {
-    // RUFH-FIX #156: a reservation whose asset reached the server another way is stale; the asset is no longer a
+    // A reservation whose asset reached the server another way is stale; the asset is no longer a
     // candidate, so uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
     test('removes reservations of assets the server already has when a run starts', () async {
       await db.delete(db.rufhUploadEntity).go();
@@ -932,7 +932,7 @@ void main() {
       expect(processed, [LocalAssetStub.image2.id, LocalAssetStub.image1.id]);
     });
 
-    test('cancel targets the current run only, a new run is left alone (#129)', () async {
+    test('cancel targets the current run only, a new run is left alone', () async {
       when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
       when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
       when(

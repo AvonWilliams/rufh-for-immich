@@ -57,7 +57,7 @@ const updatedConfig = Object.freeze<SystemConfig>({
       maxAgeHours: 72,
       maxAppendSize: 104_857_600,
       requestIdleTimeoutMs: 30_000,
-      // RUFH-FIX [step 97]: the checksum-recovery flag is part of the default config (issue #103)
+      // The checksum-recovery flag is part of the default config
       resumeRecover: true,
     },
   },

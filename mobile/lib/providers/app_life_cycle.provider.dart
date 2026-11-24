@@ -143,7 +143,7 @@ class AppLifeCycleNotifier extends StateNotifier<AppLifeCycleEnum> {
       _ref.invalidate(memoryLaneProvider);
       _ref.invalidate(allMemoriesProvider);
       if (syncSuccess) {
-        // Hash before resuming, then resume once (#129). Waiting is what makes the hashed
+        // Hash before resuming, then resume once. Waiting is what makes the hashed
         // assets candidates, and a single call keeps two overlapping backup runs from
         // cancelling each other.
         await Future.wait([

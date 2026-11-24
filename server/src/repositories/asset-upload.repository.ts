@@ -12,7 +12,7 @@ import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 
 import { DB } from 'src/schema/index.js';
 import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
 
-// RUFH-FIX [steps 117, 118]: whether the shared link an upload was started through can still take an upload: the link
+// Whether the shared link an upload was started through can still take an upload: the link
 // exists, has not expired (database clock), still allows uploads and, for an album link, its album is not deleted. A
 // row whose link was deleted has `sharedLinkId` null (ON DELETE SET NULL), so nothing matches and the answer is false.
 const linkUsable = sql<boolean>`exists (
@@ -24,15 +24,15 @@ const linkUsable = sql<boolean>`exists (
     and "shared_link"."allowUpload"
     and ("shared_link"."albumId" is null or ("album"."id" is not null and "album"."deletedAt" is null))
 )`;
-// RUFH-FIX [step 118]: an upload a guest started whose link can no longer take it. The cleanup takes such a row
+// An upload a guest started whose link can no longer take it. The cleanup takes such a row
 // whatever its age: its reservation is released at the next nightly run, not `maxAgeHours` after the link went away
-// (deleting a link updates the row, which stamps `updatedAt` and would otherwise make it fresh again) (issue #112).
+// (deleting a link updates the row, which stamps `updatedAt` and would otherwise make it fresh again).
 const revokedGuestUpload = sql<SqlBool>`("asset_upload"."startedByLink" and not ${linkUsable})`;
 
-// RUFH-FIX [step 130]: thrown inside the create transaction to roll the insert back when the quota cannot take it
+// Thrown inside the create transaction to roll the insert back when the quota cannot take it
 class QuotaExceeded extends Error {}
 
-// RUFH-FIX [step 119]: the caps on unfinished uploads, one set per user and one per shared link (issue #112)
+// The caps on unfinished uploads, one set per user and one per shared link
 export type UploadCaps = {
   maxOpenPerUser: number;
   maxBytesPerUser: number;
@@ -47,7 +47,7 @@ const DEFAULT_UPLOAD_CAPS: UploadCaps = {
   maxBytesPerLink: UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
 };
 
-// RUFH-FIX [step 15]: reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
+// Reads and writes the `asset_upload` table, where a resumable upload lives until its last byte
 // has arrived. `complete` is the only place that turns an upload into an asset: it does so in one transaction, so
 // the asset, its size and its links appear together or not at all.
 @Injectable()
@@ -55,12 +55,12 @@ export class AssetUploadRepository {
   constructor(@InjectKysely() private db: Kysely<DB>) {}
 
   // RUFH-BUILD [quota-reserve-at-start]: reserve the full declared size against the quota atomically with the insert
-  // (issue #25 closes the old check-at-start/charge-at-completion TOCTOU). The conditional UPDATE increments the
+  // . The conditional UPDATE increments the
   // usage only when there is room, using the database's own `quotaSizeInBytes` column (authoritative, not a stale
   // token claim). `quotaSizeInBytes IS NULL` means unlimited and still increments the usage for tracking, as the old
   // charge did. A failing UPDATE (0 rows) means over quota: no row is written and nothing is charged. An abandoned
-  // upload then holds its reservation until `remove` releases it or `complete` turns it into the charge (issue #37).
-  // RUFH-FIX [step 119]: a caller cannot hold an unbounded number of unfinished uploads, or bytes (issue #112). The
+  // Upload then holds its reservation until `remove` releases it or `complete` turns it into the charge.
+  // A caller cannot hold an unbounded number of unfinished uploads, or bytes. The
   // uploads the owner started and the uploads guests started (through any shared link) are counted apart, each
   // against the per-user caps, so guests cannot use up the owner's own allowance: the resumable app has no other path
   // when it is refused. A guest's start is also held to the caps of its own link. The owner row is locked first, so
@@ -112,10 +112,10 @@ export class AssetUploadRepository {
           }
         }
 
-        // RUFH-FIX [step 130]: the row goes in before the quota is charged, so a second start of a file that is already
+        // The row goes in before the quota is charged, so a second start of a file that is already
         // being uploaded meets the checksum constraint first and is answered with the address of the existing upload.
         // Charged first, it was refused as over quota whenever the remaining quota could not hold the file a second
-        // time, and the client stopped its run instead of resuming (issue #113). A failed charge rolls the insert back.
+        // Time, and the client stopped its run instead of resuming. A failed charge rolls the insert back.
         await tx.insertInto('rufh.asset_upload').values(upload).execute();
         const charged = await tx
           .updateTable('user')
@@ -138,9 +138,9 @@ export class AssetUploadRepository {
       });
   }
 
-  // RUFH-FIX [#88]: `livePhotoVideoId` is read so the completion can check the motion video before creating the asset
-  // RUFH-FIX [step 115]: with `sharedLinkId`, only an upload that this link started is returned, so a shared-link
-  // guest cannot read, resume, cancel or truncate the owner's other uploads (issues #14, #112). Without it (the owner,
+  // `livePhotoVideoId` is read so the completion can check the motion video before creating the asset
+  // With `sharedLinkId`, only an upload that this link started is returned, so a shared-link
+  // Guest cannot read, resume, cancel or truncate the owner's other uploads. Without it (the owner,
   // the jobs), every upload of the owner is reachable, including the ones a guest started.
   @GenerateSql(
     { params: [DummyValue.UUID, DummyValue.UUID] },
@@ -150,7 +150,7 @@ export class AssetUploadRepository {
     return (
       this.db
         .selectFrom('rufh.asset_upload as asset_upload')
-        // RUFH-FIX [step 144]: `metadata` is read so the completion can write the items once the asset exists (issue #69)
+        // `metadata` is read so the completion can write the items once the asset exists
         .select([
           'path',
           'size',
@@ -168,9 +168,9 @@ export class AssetUploadRepository {
     );
   }
 
-  // RUFH-FIX [#53]: staleness is checked in the database with the same clock that stamps `updatedAt`, so a clock
+  // Staleness is checked in the database with the same clock that stamps `updatedAt`, so a clock
   // difference between the API host and the database host cannot make the job cancel a live upload.
-  // RUFH-FIX [#54]: like every mutation on this table, this is scoped to the owner, so a caller that only knows an id
+  // Like every mutation on this table, this is scoped to the owner, so a caller that only knows an id
   // cannot read or act on another user's upload (defense in depth; the service already checks ownership).
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.NUMBER] })
   getForCleanupJob(id: string, ownerId: string, maxAgeHours: number) {
@@ -180,7 +180,7 @@ export class AssetUploadRepository {
         .select(['path', 'size', 'checksum', 'fileModifiedAt'])
         .where('id', '=', id)
         .where('ownerId', '=', ownerId)
-        // RUFH-FIX [step 118]: stale, or started by a guest whose link can no longer take it (issue #112)
+        // Stale, or started by a guest whose link can no longer take it
         .where((eb) =>
           eb.or([eb('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`), revokedGuestUpload]),
         )
@@ -188,7 +188,7 @@ export class AssetUploadRepository {
     );
   }
 
-  // RUFH-FIX [step 115]: the same shared-link scope as `get` (issues #14, #112)
+  // The same shared-link scope as `get`
   @GenerateSql(
     { params: [DummyValue.UUID, DummyValue.BUFFER] },
     { name: 'scoped to a shared link', params: [DummyValue.UUID, DummyValue.BUFFER, DummyValue.UUID] },
@@ -203,9 +203,9 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  // RUFH-FIX [step 117]: the shared link an upload was started through, and whether that link can still take an
+  // The shared link an upload was started through, and whether that link can still take an
   // upload: it exists, has not expired (database clock), still allows uploads and, for an album link, its album is not
-  // deleted (issues #107, #112). The cleanup and finalise jobs complete a guest's upload only through a usable link and
+  // Deleted. The cleanup and finalise jobs complete a guest's upload only through a usable link and
   // cancel it otherwise; `startedByLink` keeps the guest origin after the link row is gone (its FK sets the id null).
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   getLink(id: string, ownerId: string) {
@@ -228,7 +228,7 @@ export class AssetUploadRepository {
   })
   complete(id: string, type: AssetType, ownerId: string, sharedLink?: { albumId?: string | null; id: string }) {
     return this.db.transaction().execute(async (tx) => {
-      // deleting the row first makes a second call a no-op; scoped to the owner (issue #54)
+      // Deleting the row first makes a second call a no-op; scoped to the owner
       const upload = await tx
         .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
@@ -239,13 +239,13 @@ export class AssetUploadRepository {
         return;
       }
 
-      // RUFH-FIX [#88]: the motion video must already exist for a live photo to link. When the photo completes
+      // The motion video must already exist for a live photo to link. When the photo completes
       // first (video still uploading), the completion is rejected before it gets here (AssetUploadService.onComplete
       // throws, like asset.util `onBeforeLink` in the multipart path), so the silent drop this select used to guard
       // against no longer reaches a client. Re-linking on the video's later completion would need the video to hide
       // itself for the photo, plus keeping a dangling reference here — still a future-client concern.
-      // RUFH-FIX step 60: like asset.util `onBeforeLink`, the owner's video is linked whatever its visibility but hidden
-      // only when it is on the timeline; the caller announces that hide with AssetHide after the commit (issue #75).
+      // Like asset.util `onBeforeLink`, the owner's video is linked whatever its visibility but hidden
+      // Only when it is on the timeline; the caller announces that hide with AssetHide after the commit.
       const motionAsset = upload.livePhotoVideoId
         ? await tx
             .selectFrom('asset')
@@ -280,7 +280,7 @@ export class AssetUploadRepository {
           type,
           isFavorite: upload.isFavorite,
           livePhotoVideoId: motionAsset?.id ?? null,
-          // RUFH-FIX step 64: like the legacy upload, created with the visibility the client sent (issue #78)
+          // Like the legacy upload, created with the visibility the client sent
           visibility: upload.visibility,
         })
         .returningAll()
@@ -288,9 +288,9 @@ export class AssetUploadRepository {
 
       await tx.insertInto('asset_exif').values({ assetId: id, fileSizeInByte: upload.size }).execute();
 
-      // RUFH-FIX [step 144]: the derived `{iCloudId}` entry is written only when the client sent no `mobile-app` item
+      // The derived `{iCloudId}` entry is written only when the client sent no `mobile-app` item
       // of its own. A client item wins whole and is never merged with this one; the service writes it after the
-      // commit, with the legacy upsert (issue #69).
+      // Commit, with the legacy upsert.
       const clientMobileApp = (upload.metadata ?? []).some((item) => item.key === AssetMetadataKey.MobileApp);
       if (upload.iCloudId && !clientMobileApp) {
         await tx
@@ -325,7 +325,7 @@ export class AssetUploadRepository {
     await this.db.transaction().execute(async (tx) => {
       // RUFH-BUILD [quota-reserve-at-start]: release the reservation made at create, atomically with the delete. A
       // no-op delete (no such row) must not touch the quota.
-      // RUFH-FIX step 58: never below zero; a sync that raced the create may not hold this reservation (issue #73).
+      // Never below zero; a sync that raced the create may not hold this reservation.
       const deleted = await tx
         .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
@@ -343,7 +343,7 @@ export class AssetUploadRepository {
     });
   }
 
-  // RUFH-FIX [step 21]: records that data arrived for the upload; `updatedAt` is its time of last activity
+  // Records that data arrived for the upload; `updatedAt` is its time of last activity
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async touch(id: string, ownerId: string): Promise<void> {
     await this.db
@@ -354,9 +354,9 @@ export class AssetUploadRepository {
       .execute();
   }
 
-  // RUFH-FIX [step 21]: an upload is stale when no data arrived for maxAgeHours. Alternative (original PR and
+  // An upload is stale when no data arrived for maxAgeHours. Alternative (original PR and
   // build-plan document): count from the creation time, which removes a slow upload that is still running.
-  // RUFH-FIX [#53]: the cutoff is `now()` in the database, the same clock that stamps `updatedAt` (see
+  // The cutoff is `now` in the database, the same clock that stamps `updatedAt` (see
   // getForCleanupJob), so a clock difference between hosts cannot mark a live upload as stale.
   @GenerateSql({ params: [DummyValue.NUMBER], stream: true })
   streamStale(maxAgeHours: number) {
@@ -364,7 +364,7 @@ export class AssetUploadRepository {
       this.db
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['id', 'ownerId'])
-        // RUFH-FIX [step 118]: also the uploads of a revoked, expired or upload-disabled link, whatever their age
+        // Also the uploads of a revoked, expired or upload-disabled link, whatever their age
         .where((eb) =>
           eb.or([eb('updatedAt', '<', sql<Date>`now() - make_interval(hours => ${maxAgeHours})`), revokedGuestUpload]),
         )
@@ -372,7 +372,7 @@ export class AssetUploadRepository {
     );
   }
 
-  // RUFH-BUILD [S7]: iterate every unfinished upload at startup. The round-down (issue #66) uses it to recover a
+  // RUFH-BUILD [S7]: iterate every unfinished upload at startup. The round-down uses it to recover a
   // torn tail from a crash mid-PATCH and to queue the finalise job for a file that is already whole.
   @GenerateSql({ params: [], stream: true })
   streamAll() {

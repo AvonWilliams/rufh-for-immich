@@ -11,8 +11,8 @@ import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS, UploadRetryAfterInterceptor } from 'src/utils/upload-retry.js';
 import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 
-// RUFH-FIX [step 158]: the names of the upload controller's handlers, so that the interceptor sees the route a
-// failure came from (issue #119)
+// The names of the upload controller's handlers, so that the interceptor sees the route a
+// Failure came from
 const handlers = {
   startUpload: () => 'started',
   resumeUpload: () => 'continued',
@@ -54,7 +54,7 @@ describe(UploadRetryAfterInterceptor.name, () => {
   });
 
   it('should set Retry-After for the 503 of the upload limit, and pass the same error on', async () => {
-    // the real error of step 29: a limit of 0 turns every caller away
+    // the real error once seen: a limit of 0 turns every caller away
     const error = await createUploadLockLimit(0)(() => Promise.resolve()).catch((error: unknown) => error);
     expect(error).toMatchObject({ message: 'Too many uploads are running, try again later' });
     const { res, result } = failWith(error);
@@ -63,8 +63,8 @@ describe(UploadRetryAfterInterceptor.name, () => {
     expect(res.setHeader).toHaveBeenCalledExactlyOnceWith('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
   });
 
-  // RUFH-FIX [step 158]: the two lock refusals are thrown outside the service, so this interceptor is the common point
-  // that counts them (issue #119)
+  // The two lock refusals are thrown outside the service, so this interceptor is the common point
+  // That counts them
   it('should count the lock timeout refusal', async () => {
     const error = new ServiceUnavailableException('Upload is busy, try again later');
     const { result, telemetry } = failWith(error);
@@ -95,8 +95,8 @@ describe(UploadRetryAfterInterceptor.name, () => {
     });
   });
 
-  // RUFH-FIX [step 158]: the interceptor is class-scoped, so HEAD, DELETE and truncate reach it too. They wait on the
-  // same lock but are not upload attempts, so they get the header and no count (issue #119)
+  // The interceptor is class-scoped, so HEAD, DELETE and truncate reach it too. They wait on the
+  // Same lock but are not upload attempts, so they get the header and no count
   it('should set Retry-After for a handler that is not an upload attempt, and not count the refusal', async () => {
     const error = new ServiceUnavailableException('Upload is busy, try again later');
     const { res, result, telemetry } = failWith(error, handlers.statusUpload);

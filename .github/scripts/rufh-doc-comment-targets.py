@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""RUFH-FIX step 175: fail when a `///` doc comment ends up on a different declaration.
+"""Fail when a `///` doc comment ends up on a different declaration.
 
 For every Dart file changed between BASE and HEAD, each doc-comment block is keyed by its
 first line and mapped to the declaration that follows it. If a block that documented `x`
 in BASE documents `y` in HEAD, and `x` still exists in HEAD, the comment was separated
-from the code it describes (step 173 put a helper between `_getOffset` and its comment;
-issue #190).
+from the code it describes (a helper once landed between `_getOffset` and its comment).
 
 Usage: rufh-doc-comment-targets.py BASE [HEAD]   (git revisions; HEAD defaults to HEAD)
 """

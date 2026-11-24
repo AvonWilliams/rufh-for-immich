@@ -68,13 +68,12 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         return;
       }
 
-      // RUFH-FIX step 67: an expected duplicate start of an unfinished upload, the same case as the line above (issue #50)
+      // An expected duplicate start of an unfinished upload, the same case as the line above
       if (isAssetChecksumConstraint(event.error) || isAssetUploadChecksumConstraint(event.error)) {
         return;
       }
 
-      // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
-      // RUFH-FIX [step 32]: no dump for a timed-out wait for an upload lock, which logs one line: utils/upload-lock.ts
+      // No dump for a timed-out wait for an upload lock, which logs one line: utils/upload-lock.ts
       if (isUploadLockTimeout(event.error, event.query.sql)) {
         return;
       }
@@ -108,7 +107,7 @@ export const removeUndefinedKeys = <T extends object>(update: T, template: unkno
 };
 
 export const ASSET_CHECKSUM_CONSTRAINT = 'UQ_assets_owner_checksum';
-// RUFH-FIX [step 15]: the rule "one unfinished upload per user and file" on the new `asset_upload` table
+// The rule "one unfinished upload per user and file" on the new `asset_upload` table
 export const ASSET_UPLOAD_CHECKSUM_CONSTRAINT = 'UQ_asset_upload_owner_checksum';
 export const VIDEO_STREAM_SESSION_PK_CONSTRAINT = 'video_stream_session_pkey';
 

@@ -16,8 +16,8 @@ const String rufhPatchContentType = 'application/partial-upload';
 const String hInteropVersion = 'upload-draft-interop-version';
 const String hUploadLength = 'upload-length';
 const String hUploadOffset = 'upload-offset';
-// RUFH-FIX [step 115]: the caller's current offset on a truncate request. The
-// server answers 409 when it disagrees with the file's actual size (issue #168).
+// The caller's current offset on a truncate request. The
+// Server answers 409 when it disagrees with the file's actual size.
 const String hUploadExpectedOffset = 'x-immich-upload-expected-offset';
 const String hUploadComplete = 'upload-complete';
 const String hReprDigest = 'repr-digest';
@@ -26,14 +26,14 @@ const String hContentType = 'content-type';
 const String hLocation = 'location';
 const String hRetryAfter = 'retry-after';
 
-// RUFH-FIX [step 112]: checksum-mismatch recovery opt-in. An append PATCH sends
+// Checksum-mismatch recovery opt-in. An append PATCH sends
 // this structured-boolean true only when the server advertises the matching
 // `resume-recover=?1` capability; the server then keeps a checksum-mismatched
 // upload instead of deleting it. Absent, the server keeps today's delete.
 const String hUploadResume = 'x-immich-upload-resume';
 const String vUploadResumeOptIn = '?1';
 
-// RUFH-FIX [step 125]: marks a legacy POST /assets that is a real RUFH fallback
+// Marks a legacy POST /assets that is a real RUFH fallback
 // (the resumable start answered "not supported"), so the server counts protocol
 // mismatches only. A stock upload that never tried RUFH is the normal path and
 // carries no header.
@@ -55,7 +55,7 @@ int pieceSize(int? serverMaxAppendSize) {
   return rufhDefaultPieceSize;
 }
 
-// RUFH-FIX [step 129]: bounded adaptive piece size (issue #165). A fixed 85 MiB
+// Bounded adaptive piece size. A fixed 85 MiB
 // piece is cut at every piece on a link too slow to push it inside the edge's
 // patience; offsets advance but throughput stays below the link rate. The
 // sizer halves on local evidence of a bad link and grows back after four
@@ -90,9 +90,9 @@ class RufhPieceSizer {
   int get ceiling => _ceiling;
 
   /// A transport cut or a slow piece: halve, never below the floor.
-  /// RUFH-FIX [step 171]: halve [sent], the piece that just failed, when it was
+  /// Halve [sent], the piece that just failed, when it was
   /// shorter than the limit (a file's last piece); halving the limit alone
-  /// could leave it above that piece and resend it whole (issue #186).
+  /// Could leave it above that piece and resend it whole.
   void shrink({int? sent}) {
     final base = sent != null && sent < _current ? sent : _current;
     _current = _clampTo(base ~/ 2, _ceiling, floor);
@@ -101,8 +101,8 @@ class RufhPieceSizer {
 
   /// An accepted piece with neither a cut nor a slow wait. Four in a row
   /// grow the piece back towards the cap.
-  /// RUFH-FIX [step 174]: by half, not double, so a link that just needed a
-  /// shrink is not sent straight back to the size that was cut (issue #189).
+  /// By half, not double, so a link that just needed a
+  /// Shrink is not sent straight back to the size that was cut.
   void recordCleanPiece() {
     if (++_cleanStreak < growAfter) {
       return;
@@ -169,12 +169,12 @@ class RufhAssetData {
 
   /// Asset visibility at creation, e.g. `hidden` for a live photo's motion
   /// video, as the legacy upload sends it. Omitted when null. A server that
-  /// does not know the member ignores it (issue #153).
+  /// Does not know the member ignores it.
   final String? visibility;
 
   /// The `mobile-app` items, as the legacy upload's `metadata` field carries
   /// them; encoded as a JSON array inside one sf-string member. Omitted when
-  /// null, which is every Android upload (issue #69).
+  /// Null, which is every Android upload.
   final List<RemoteAssetMetadataItem>? metadata;
 
   String toStructuredDictionary() {

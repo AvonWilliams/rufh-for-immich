@@ -74,8 +74,8 @@ describe(releaseUploadLockIfHeld.name, () => {
   });
 });
 
-// RUFH-FIX [step 32]: the wait for an upload lock that ended with the lock timeout is the only failed query that the
-// query log does not print (issue #6). What the real statement and a real Postgres do is covered in
+// The wait for an upload lock that ended with the lock timeout is the only failed query that the
+// Query log does not print. What the real statement and a real Postgres do is covered in
 // test/medium/specs/repositories/database.repository.spec.ts
 const uploadId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
 const lockStatement = 'SELECT pg_advisory_lock(uuid_hash_extended($1, 0))';

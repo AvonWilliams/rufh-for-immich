@@ -147,13 +147,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final customHeaders = headerMap.isEmpty ? null : jsonEncode(headerMap);
     await _widgetService.writeCredentials(serverEndpoint, accessToken, customHeaders);
 
-    // RUFH-FIX [step 122]: probe the server's resumable-upload (RUFH)
+    // Probe the server's resumable-upload (RUFH)
     // capability now that the credentials are attached. Revalidate on every
     // startup/restore, not only on a cache miss, so a server upgrade (e.g. a
     // new resume-recover token) is picked up without re-login. detect() never
     // throws and keeps the previous decision when the probe fails, so an
     // offline start neither breaks login nor downgrades a working cache.
-    // RUFH-FIX [step 135]: a login to a changed server already probed during
+    // A login to a changed server already probed during
     // resolveAndSetEndpoint; skip the second probe in that case.
     await _capabilityService.detect(skipIfJustRevalidated: true);
 

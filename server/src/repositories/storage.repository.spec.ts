@@ -361,8 +361,8 @@ describe(StorageRepository.name, () => {
     });
   });
 
-  // RUFH-FIX [step 103]: the truncate route needs a shorten that is durable before it answers, and a no-op that
-  // still re-syncs (issue #104).
+  // The truncate route needs a shorten that is durable before it answers, and a no-op that
+  // Still re-syncs.
   describe('truncateAndSync', () => {
     afterEach(() => vitest.restoreAllMocks());
 
@@ -396,8 +396,8 @@ describe(StorageRepository.name, () => {
     });
   });
 
-  // RUFH-FIX [step 141]: the 1 MiB stream buffer was added for resumable-upload writes; every other caller must get
-  // Node's default again (issue #83).
+  // The 1 MiB stream buffer was added for resumable-upload writes; every other caller must get
+  // Node's default again.
   describe('write stream buffer', () => {
     let folder: string;
 

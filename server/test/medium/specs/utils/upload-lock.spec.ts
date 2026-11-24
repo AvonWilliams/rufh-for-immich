@@ -34,7 +34,7 @@ const isFree = (id: string) =>
     return rows[0].free;
   });
 
-// RUFH-FIX [step 30]: the statement of utils/upload-lock.ts against a real Postgres (issue #49)
+// The statement of utils/upload-lock.ts against a real Postgres
 describe(releaseUploadLockIfHeld.name, () => {
   it('should release the lock when this session holds it', async () => {
     const id = randomUUID();

@@ -49,7 +49,7 @@ describe('isUploadAbortNewer', () => {
   });
 });
 
-// RUFH-FIX [step 28]: a held request is "receiving" until its body has ended, then "completing" (issue #40)
+// A held request is "receiving" until its body has ended, then "completing"
 describe('holdUploadRequest', () => {
   const startTime = new Date('2026-10-08T12:00:00.000Z');
 

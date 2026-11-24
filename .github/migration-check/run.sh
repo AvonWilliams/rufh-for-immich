@@ -5,13 +5,13 @@
 #   ./run.sh A            stock v3.3.5 -> rufh-v25
 #   ./run.sh B <tag>      one older fork tag -> rufh-v25 (one image in the local store at a time)
 #   ./run.sh C            rufh-v25 -> stock refusal, then dump-restore and the exit script (old layout only: builds
-#                         up to rufh-v29; since step 177 a stock server starts on a fork database, see P1-P4)
+#                         up to rufh-v29; since the fork moved to its own schema a stock server starts on a fork database, see P1-P4)
 #   ./run.sh R            rufh-v22 -> rufh-v23 -> rufh-v22, following the release notes' rollback text
 #   ./run.sh R2           rufh-v24 -> rufh-v25 -> rufh-v24, image swap only (no migration)
 #   ./run.sh static       code-level checks only
 #   ./run.sh smoke <url>  upload smoke test against an already-running stack
 #   ./run.sh down         remove every rufh-migtest object (label/name scoped only)
-#   ./run.sh P1           phase 0: stock -> fork -> stock -> fork, image swaps only (issue #193)
+# ./run.sh P1 phase 0: stock -> fork -> stock -> fork, image swaps only
 #   ./run.sh P2           phase 0: old fork layout ($MIGTEST_OLD, default rufh-v29) -> fork -> stock -> fork
 #   ./run.sh P3           phase 0: the server is killed in the middle of the one-time move
 #   ./run.sh P4           phase 0: the documented single-database backup and restore with the fork's schema
@@ -65,7 +65,7 @@ pull() {
     return 0
   fi
   check_disk 3
-  # RUFH-FIX step 152: on a tag push the image build and this check start together, so the tag can be missing for the first minutes.
+  # On a tag push the image build and this check start together, so the tag can be missing for the first minutes.
   until docker pull "$image"; do
     if [ "$attempt" -ge "$PULL_ATTEMPTS" ]; then
       echo "STOP: could not pull $image after $attempt attempts" >&2
@@ -486,8 +486,8 @@ scenario_r2() {
   log "Scenario R2 done"
 }
 
-# ---------------------------------------------------------------- phase 0 (issue #193)
-# Since step 177 the fork keeps its table (rufh.asset_upload) and its migration records (rufh.rufh_migrations) in its
+# ---------------------------------------------------------------- phase 0
+# The fork keeps its table (rufh.asset_upload) and its migration records (rufh.rufh_migrations) in its
 # own schema, so a stock server must start on a fork database by switching the image alone.
 
 # Prints "<fork rows in kysely_migrations> <public.asset_upload exists> <rufh.asset_upload exists>".

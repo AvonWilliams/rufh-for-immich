@@ -1,8 +1,8 @@
 name: RUFH migration check
 
 # Fork-only gate. Upstream's CI does not run this. A release that cannot be reached from stock, reached from the
-# previous tag, or left for stock by switching the image (step 177: the fork's tables and migration records live in
-# their own schema, issue #193) must not ship.
+# previous tag, or left for stock by switching the image (the fork's tables and migration records live in
+# Their own schema, ) must not ship.
 #
 # Triggers on every rufh-v* tag and by hand. It pulls the published image for the tag (built by docker-rufh.yml from
 # the same tag), so it checks the exact bytes users get. The harness in .github/migration-check/ is the one in
@@ -23,7 +23,7 @@ on:
         required: false
         default: 'ghcr.io/immich-app/immich-server:v3.4.2'
 
-# RUFH-FIX step 152: no workflow-wide token rights; each job asks for what it needs (issue #110)
+# No workflow-wide token rights; each job asks for what it needs
 permissions: {}
 
 concurrency:
@@ -213,9 +213,9 @@ jobs:
             ${{ runner.temp }}/migtest/*/*.rows
             ${{ runner.temp }}/migtest/*/schema-check.txt
 
-  # RUFH-FIX step 179: since step 177 the fork keeps its table and migration records in its own schema, so a stock server
+  # The fork keeps its table and migration records in its own schema, so a stock server
   # starts on a fork database by switching the image alone. The old scenario C (stock refuses, then the exit script)
-  # described builds up to rufh-v29; these four scenarios prove the new layout (issue #193).
+  # Described builds up to rufh-v29; these four scenarios prove the new layout.
   scenario-p:
     name: Way back to stock (${{ matrix.scenario }})
     runs-on: ubuntu-latest

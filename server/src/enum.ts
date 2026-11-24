@@ -34,16 +34,13 @@ export enum ImmichHeader {
   HlsInitSegment = 'x-immich-hls-msn',
   HlsPosition = 'x-immich-hls-pos',
   AssetData = 'x-immich-asset-data',
-  // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery on the completing PATCH (issue #103)
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
+  // Opt-in checksum-mismatch recovery on the completing PATCH
   UploadResume = 'x-immich-upload-resume',
-  // RUFH-FIX [step 134]: sent by the resumable app on a legacy upload it made because the resumable one could not be used
+  // Sent by the resumable app on a legacy upload it made because the resumable one could not be used
   UploadFallback = 'x-immich-upload-fallback',
-  // RUFH-FIX [step 104]: the client's expected offset, sent on the truncate route (issue #104)
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
+  // The client's expected offset, sent on the truncate route
   UploadExpectedOffset = 'x-immich-upload-expected-offset',
-  // RUFH-FIX [step 143]: opt-in read-only status request on HEAD (issue #102)
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
+  // Opt-in read-only status request on HEAD
   Peek = 'x-rufh-peek',
 }
 

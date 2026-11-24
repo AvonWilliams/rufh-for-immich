@@ -1,8 +1,8 @@
 import { Kysely, sql } from 'kysely';
 import { DB } from 'src/schema/index.js';
 
-// RUFH-FIX [step 30]: gives the per-upload lock back when a wait for it has ended with the lock timeout of step 14
-// (`DatabaseRepository.acquireUuidLock`, error 55P03), issue #49. "The statement failed with a lock timeout" does not
+// Gives the per-upload lock back when a wait for it has ended with the upload lock timeout
+// (`DatabaseRepository.acquireUuidLock`, error 55P03),. "The statement failed with a lock timeout" does not
 // mean "the lock was not taken": when the holder releases at the moment the waiter's timeout fires, Postgres has
 // already given the lock to the waiter, keeps it there (it belongs to the database session, not to the statement)
 // and still fails the statement. The caller answered 503 and skipped its release, the connection went back to the
@@ -21,7 +21,7 @@ import { DB } from 'src/schema/index.js';
 // The key of `pg_advisory_lock(bigint)` in `pg_locks`: `classid` = the high 32 bits, `objid` = the low 32 bits,
 // `objsubid` = 1.
 //
-// TODO: provisional, like the lock timeout of step 14 itself: mertalev needs to decide the final implementation.
+// TODO: provisional, like the upload lock timeout itself: mertalev needs to decide the final implementation.
 // Alternatives not taken: (1) `pg_try_advisory_lock` in a bounded retry loop instead of the lock timeout (no such
 // race at all, but polling, a new interval value, and the waiters lose their order); (3) destroy the connection
 // after a timed-out wait, so that the lock ends with its session (a new connection for every 503); (4) a safety net
@@ -42,9 +42,8 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
   `.execute(connection);
 };
 
-// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
-// RUFH-FIX [step 32]: tells the query log (`getKyselyConfig` in utils/database.ts) that a failed query is a wait for
-// a per-upload lock that ended with the lock timeout of step 14 (issue #6, point 2). That wait is an expected event:
+// Tells the query log (`getKyselyConfig` in utils/database.ts) that a failed query is a wait for
+// A per-upload lock that ended with the upload lock timeout. That wait is an expected event:
 // the request answers `503 "Upload is busy, try again later"` and the client tries again. The query log printed it
 // like a broken query, with `console.error`: 22 lines for every such request (the error with its stack, the
 // statement, the id), and there was no short line anywhere; the 503 itself is only a debug line. Clients that retry
@@ -60,7 +59,7 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
 // not here, the dump comes back next to the short line, so nothing is hidden, and a test on a real Postgres fails
 // (test/medium/specs/repositories/database.repository.spec.ts).
 //
-// TODO: provisional, like the lock timeout of step 14 itself: mertalev needs to decide the final form.
+// TODO: provisional, like the upload lock timeout itself: mertalev needs to decide the final form.
 // Alternatives not taken: leave every 55P03 out of the query log (shorter, but it hides the lock timeout of a
 // migration and of any other statement); `pg_try_advisory_lock` in a bounded retry loop, so that no statement fails
 // at all (alternative (1) above); the short line at `debug` (an install with the default log level would no longer

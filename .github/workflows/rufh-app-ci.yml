@@ -1,12 +1,12 @@
 name: RUFH App CI
 
 # Upstream's test.yml only runs on main, release/* and pull requests, and its token step needs org secrets, so it
-# never runs on this fork's working branch (issue #149). This is upstream's mobile-unit-tests job with the default
+# Never runs on this fork's working branch. This is upstream's mobile-unit-tests job with the default
 # GITHUB_TOKEN, on every push to app/main and by hand.
-# RUFH-FIX step 166: the branches were renamed when the repos were consolidated (feat/mobile-resumable-upload -> app/main).
+# The branches were renamed when the repos were consolidated (feat/mobile-resumable-upload -> app/main).
 on:
   push:
-    # RUFH-FIX step 183: also the rollout phases and the public staging branch (owner rules 13 and 14)
+    # Also the rollout phases and the public staging branch (owner rules 13 and 14)
     branches: ['app/main', 'rollout/**', 'public/staging']
   workflow_dispatch:
 
@@ -27,10 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # RUFH-FIX step 175: full history, so the doc-comment check can read the previous tip.
+          # Full history, so the doc-comment check can read the previous tip.
           fetch-depth: 0
 
-      # RUFH-FIX step 175: a doc comment must stay on the declaration it described (issue #190).
+      # A doc comment must stay on the declaration it described.
       # Skipped for a manual run, a new branch, or a previous tip that a force-push made unreachable.
       - name: Check doc comments stay on their declarations
         env:
@@ -68,7 +68,7 @@ jobs:
       - name: Perform codegen
         run: mise //mobile:codegen
 
-      # RUFH-FIX step 176: report-only format check and the analyzer, before the long test step (issue #191).
+      # Report-only format check and the analyzer, before the long test step.
       # Not upstream's `mise //mobile:format` (it rewrites files) or `mise //mobile:analyze` (it needs DCM, a paid tool).
       - name: Check formatting
         working-directory: ./mobile

@@ -49,7 +49,7 @@ const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
 };
-// RUFH-FIX [#91]: the over-quota refusal keeps the legacy message so a client that compares it keeps working
+// The over-quota refusal keeps the legacy message so a client that compares it keeps working
 const quotaExceededProblem = {
   type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
   title: 'Quota has been exceeded!',
@@ -62,7 +62,7 @@ const setup = (database = defaultDatabase) => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database,
     real: [
-      // RUFH-FIX [step 128]: the live-photo access check reads the real access queries (issue #106)
+      // The live-photo access check reads the real access queries
       AccessRepository,
       AssetUploadRepository,
       AssetRepository,
@@ -96,7 +96,7 @@ const setup = (database = defaultDatabase) => {
   storage.mkdir.mockResolvedValue(void 0);
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
-  // RUFH-FIX [#86]: an incomplete start answers the size of the file it wrote; the default is "no bytes yet"
+  // An incomplete start answers the size of the file it wrote; the default is "no bytes yet"
   storage.stat.mockResolvedValue({ size: 0 } as any);
   storage.createOrAppendWriteStream.mockImplementation(
     () => new Writable({ write: (_chunk, _encoding, callback) => callback() }),
@@ -113,7 +113,7 @@ type Context = ReturnType<typeof setup>;
 
 const createRes = () => {
   const res: any = {};
-  // RUFH-FIX [step 135]: `once` for the refusals that close the request after the answer (issue #111)
+  // `once` for the refusals that close the request after the answer
   for (const method of ['status', 'send', 'set', 'setHeader', 'contentType', 'once']) {
     res[method] = vitest.fn().mockReturnValue(res);
   }
@@ -150,7 +150,7 @@ const startUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, si
   return location.replace('/api/upload/', '');
 };
 
-// like startUpload, but returns the response instead of asserting 201: for starts the server refuses (issue #97)
+// Like startUpload, but returns the response instead of asserting 201: for starts the server refuses
 const refusedStartUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buffer, size: number) => {
   const res = createRes();
   await sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
@@ -170,8 +170,7 @@ const refusedStartUpload = async ({ sut }: Context, auth: AuthDto, checksum: Buf
   return res;
 };
 
-// RUFH-FIX [step 143]: a PATCH that is receiving its body and holds the upload lock, for a status read beside it
-// (issue #102)
+// A PATCH that is receiving its body and holds the upload lock, for a status read beside it
 const receivingPatch = async () => {
   const test = setup();
   const { user } = await test.ctx.newUser();
@@ -237,7 +236,7 @@ const getUploads = ({ ctx }: Context, ownerId: string) =>
     .where('ownerId', '=', ownerId)
     .execute();
 
-// RUFH-FIX [step 144]: the rows the legacy `metadata` field also writes (issue #69)
+// The rows the legacy `metadata` field also writes
 const getMetadata = ({ ctx }: Context, assetId: string) =>
   ctx.database.selectFrom('asset_metadata').select(['key', 'value']).where('assetId', '=', assetId).execute();
 
@@ -255,7 +254,7 @@ const legacyDto = () => ({ fileModifiedAt: new Date(), fileCreatedAt: new Date()
 const bulkCheck = ({ legacy }: Context, auth: AuthDto, checksum: Buffer) =>
   legacy.bulkUploadCheck(auth, { assets: [{ id: 'local-1', checksum: checksum.toString('hex') }] });
 
-// RUFH-FIX [step 117]: a stale, whole upload that a shared link started, and the link itself (issues #107, #112)
+// A stale, whole upload that a shared link started, and the link itself
 const newGuestUpload = async (test: Context, ownerId: string, sharedLinkId: string) => {
   const id = randomUUID();
   const checksum = randomBytes(20);
@@ -292,7 +291,7 @@ const newLink = async (test: Context, userId: string, albumId: string | null = n
   return link.id;
 };
 
-// RUFH-FIX [step 128]: helpers for the live-photo access tests (issue #106)
+// Helpers for the live-photo access tests
 const startWithVideo = (test: Context, auth: AuthDto, livePhotoVideoId: string) =>
   test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), createRes(), {
     assetData: {
@@ -331,7 +330,7 @@ afterAll(() => {
   StorageCore.reset();
 });
 
-// RUFH-FIX [step 17]: an unfinished resumable upload is a row in `asset_upload`, not an asset. These tests prove
+// An unfinished resumable upload is a row in `asset_upload`, not an asset. These tests prove
 // against a real Postgres that the legacy upload path does not see it, and what happens when both paths meet.
 describe(AssetUploadService.name, () => {
   it('should start an upload without creating an asset, reserving the quota', async () => {
@@ -362,7 +361,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // RUFH-FIX [steps 115, 116]: a shared-link guest is scoped to the uploads its link started (issues #14, #112)
+  // A shared-link guest is scoped to the uploads its link started
   it('should keep an owner upload out of reach of a link guest, and answer its colliding start without an address', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -399,8 +398,8 @@ describe(AssetUploadService.name, () => {
     expect(ownerCollision.set).toHaveBeenCalledWith('Location', `/api/upload/${guestId}`);
   });
 
-  // RUFH-FIX [step 119]: one link can hold a bounded number of unfinished uploads; the owner is not counted against
-  // the link (issue #112)
+  // One link can hold a bounded number of unfinished uploads; the owner is not counted against
+  // The link
   it('should refuse an eleventh open upload through one link with 429, leaving the owner free', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -490,7 +489,7 @@ describe(AssetUploadService.name, () => {
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
   });
 
-  // RUFH-FIX [step 144]: the items sent at the start reach `asset_metadata` when the asset is created (issue #69)
+  // The items sent at the start reach `asset_metadata` when the asset is created
   it('should write the metadata items when the upload completes', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -508,7 +507,7 @@ describe(AssetUploadService.name, () => {
     expect(await getMetadata(test, id)).toEqual(expect.arrayContaining(metadata));
   });
 
-  // RUFH-FIX [step 144]: the client's mobile-app item wins; the server's `{iCloudId}` entry is not merged into it (#69)
+  // The client's mobile-app item wins; the server's `{iCloudId}` entry is not merged into it
   it('should keep the client mobile-app item instead of the derived iCloud id', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -522,7 +521,7 @@ describe(AssetUploadService.name, () => {
     expect(await getMetadata(test, id)).toEqual([{ key: 'mobile-app', value: metadata[0].value }]);
   });
 
-  // RUFH-FIX [step 144]: nothing is published before the asset exists, and a cancel publishes nothing (issue #69)
+  // Nothing is published before the asset exists, and a cancel publishes nothing
   it('should leave no metadata behind when the upload is cancelled', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -539,7 +538,7 @@ describe(AssetUploadService.name, () => {
     await expect(getAssets(test, user.id)).resolves.toEqual([]);
   });
 
-  // RUFH-FIX [#96]: a metadata-queue failure after the asset is committed must not fail the upload (issue #96)
+  // A metadata-queue failure after the asset is committed must not fail the upload
   it('should still complete when the metadata job cannot be queued', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -560,8 +559,8 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
-  // RUFH-FIX step 64: like the legacy upload with `visibility: hidden`, a live-photo motion video is never on the
-  // timeline (issue #78)
+  // Like the legacy upload with `visibility: hidden`, a live-photo motion video is never on the
+  // Timeline
   it('should create the asset with the visibility sent at the start', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -577,8 +576,8 @@ describe(AssetUploadService.name, () => {
     ]);
   });
 
-  // RUFH-FIX [step 28]: a completion that has started runs to the end; a HEAD, a DELETE or a new PATCH for the upload
-  // waits for the real upload lock and then sees the finished state (issue #40)
+  // A completion that has started runs to the end; a HEAD, a DELETE or a new PATCH for the upload
+  // Waits for the real upload lock and then sees the finished state
   describe('while the last request computes the final checksum', () => {
     const finalDto = {
       uploadOffset: SIZE,
@@ -590,7 +589,7 @@ describe(AssetUploadService.name, () => {
 
     const duringCompletion = async (
       send: (test: Context, auth: AuthDto, id: string, res: any) => Promise<void>,
-      // RUFH-FIX [step 107]: the truncate route does not signal a running request (issue #104)
+      // The truncate route does not signal a running request
       { signalsRunningRequest = true } = {},
     ) => {
       const test = setup();
@@ -656,8 +655,8 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
     });
 
-    // RUFH-FIX [step 107]: the truncate route takes the same lock, so it cannot cut a file while it is being
-    // completed (issue #104)
+    // The truncate route takes the same lock, so it cannot cut a file while it is being
+    // Completed
     it('should let a truncate wait and then answer completed-upload', async () => {
       const res = await duringCompletion(
         ({ sut }, auth, id, res) => sut.truncateUpload(auth, res, id, { target: 0, expected: SIZE } as any),
@@ -669,8 +668,8 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // RUFH-FIX [step 107]: a PATCH that arrives during a truncate waits for the lock and then reads the shortened file,
-  // so it cannot append at an offset computed from the old size (issue #104)
+  // A PATCH that arrives during a truncate waits for the lock and then reads the shortened file,
+  // So it cannot append at an offset computed from the old size
   it('should serialize a truncate against a concurrent PATCH', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -715,8 +714,7 @@ describe(AssetUploadService.name, () => {
     expect(appendingRes.setHeader).toHaveBeenCalledWith('Upload-Offset', String(SIZE / 2));
   });
 
-  // RUFH-FIX [step 150]: a caller without the upload is answered without waiting for the lock another request holds
-  // (issue #123)
+  // A caller without the upload is answered without waiting for the lock another request holds
   it('should answer a foreign truncate without waiting for the lock the owner holds', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -749,8 +747,8 @@ describe(AssetUploadService.name, () => {
     await expect(getUploads(test, user.id)).resolves.toHaveLength(1);
   });
 
-  // RUFH-FIX [step 143]: a status read with `x-rufh-peek: ?1` leaves the request in flight alone, a plain one still
-  // cuts it (issue #102)
+  // A status read with `x-rufh-peek: ?1` leaves the request in flight alone, a plain one still
+  // Cuts it
   describe('a status read while a PATCH is receiving', () => {
     it('should not abort the PATCH when the status read asks to peek', async () => {
       const { test, auth, id, req, appendingRes, appending, serverSend } = await receivingPatch();
@@ -769,8 +767,8 @@ describe(AssetUploadService.name, () => {
       expect(peekRes.status).toHaveBeenCalledWith(204);
     });
 
-    // RUFH-FIX [step 146]: the PATCH holds the upload lock for the whole piece, so a peek that took it would wait or
-    // answer 503 and never observe the upload it exists to watch (issue #102)
+    // The PATCH holds the upload lock for the whole piece, so a peek that took it would wait or
+    // Answer 503 and never observe the upload it exists to watch
     it('should answer a peek without waiting for the lock the PATCH holds', async () => {
       const { test, auth, id, req, appendingRes, appending } = await receivingPatch();
 
@@ -803,8 +801,8 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // RUFH-FIX [step 151]: a foreign PATCH that never passed the ownership check must not take the owner's request off
-  // the list of running requests when its socket closes first (issue #123)
+  // A foreign PATCH that never passed the ownership check must not take the owner's request off
+  // The list of running requests when its socket closes first
   it('should keep the owner request abortable when a foreign PATCH closes during its ownership check', async () => {
     const { test, auth, id, req, appending } = await receivingPatch();
     const { user: stranger } = await test.ctx.newUser();
@@ -929,7 +927,7 @@ describe(AssetUploadService.name, () => {
     expect(test.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
   });
 
-  // RUFH-FIX [step 128]: the legacy live-photo access rules, at the start of a resumable upload (issue #106)
+  // The legacy live-photo access rules, at the start of a resumable upload
   describe('live photo access', () => {
     it('should refuse a guest linking an owner video outside its link', async () => {
       const test = setup();
@@ -1022,8 +1020,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // RUFH-FIX [step 130]: restarting an upload when the quota cannot hold a second copy points at the existing upload
-  // (issue #113)
+  // Restarting an upload when the quota cannot hold a second copy points at the existing upload
   it('should point a restart at the existing upload when the quota cannot hold the file twice', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser({ quotaSizeInBytes: 2 * SIZE - 1 });
@@ -1039,8 +1036,8 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
-  // RUFH-FIX [step 135]: the overflow of issue #105 in its own shape: a guest of an upload link declares the largest
-  // safe integer again and again; nothing is reserved and the owner's legacy upload still works (issue #111)
+  // The overflow of in its own shape: a guest of an upload link declares the largest
+  // Safe integer again and again; nothing is reserved and the owner's legacy upload still works
   it('should reserve nothing for absurd declared lengths and keep the owner able to upload through legacy', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -1059,7 +1056,7 @@ describe(AssetUploadService.name, () => {
     expect(legacy.status).toBe(AssetMediaStatus.CREATED);
   });
 
-  // RUFH-FIX [step 124]: a repeated empty completion of an unchanged kept file is not hashed again (issue #108)
+  // A repeated empty completion of an unchanged kept file is not hashed again
   it('should hash a kept upload once when its completion is repeated without new bytes', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -1132,7 +1129,7 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
-  // RUFH-FIX [step 21]: the cleanup goes by the last data that arrived, not by the start of the upload (issue #16)
+  // The cleanup goes by the last data that arrived, not by the start of the upload
   it('should not queue an upload that received data recently', async () => {
     const test = setup();
     const { user } = await test.ctx.newUser();
@@ -1231,7 +1228,7 @@ describe(AssetUploadService.name, () => {
     await expect(getQuota(test, user.id)).resolves.toBe(SIZE);
   });
 
-  // RUFH-FIX [step 117]: a job completes a guest's upload only through a link that can still take it (#107, #112)
+  // A job completes a guest's upload only through a link that can still take it
   describe('a whole upload that a shared-link guest left unfinished', () => {
     const jobs = {
       cleanup: (test: Context, id: string, ownerId: string) => test.sut.removeStaleUpload({ id, ownerId }),
@@ -1250,7 +1247,7 @@ describe(AssetUploadService.name, () => {
         test.ctx.database.updateTable('shared_link').set({ allowUpload: false }).where('id', '=', linkId).execute(),
     };
 
-    // RUFH-FIX [step 118]: cleanup with a deleted link: the delete clears `sharedLinkId` (ON DELETE SET NULL), that
+    // Cleanup with a deleted link: the delete clears `sharedLinkId` (ON DELETE SET NULL), that
     // update fires the `updatedAt` trigger and the row is fresh again; the cleanup takes it all the same
     it.each([
       ['cleanup', 'deleted'],
@@ -1296,7 +1293,7 @@ describe(AssetUploadService.name, () => {
       },
     );
 
-    // RUFH-FIX [step 118]: the nightly sweep finds a fresh upload of a revoked link and releases it (issue #112)
+    // The nightly sweep finds a fresh upload of a revoked link and releases it
     it('should be queued and cancelled by the nightly cleanup once its link is revoked, though it is fresh', async () => {
       const test = setup();
       const { user } = await test.ctx.newUser();
@@ -1365,9 +1362,9 @@ describe(AssetUploadService.name, () => {
   });
 });
 
-// RUFH-FIX [step 29]: every request of the upload routes keeps one pooled database connection for its lock and needs
+// Every request of the upload routes keeps one pooled database connection for its lock and needs
 // a second one for its queries, so 10 of them at once took the whole pool of the process and every database route
-// stopped for all clients (issue #9). Now at most UPLOAD_LOCK_LIMIT of them are inside the lock, the others get 503.
+// Stopped for all clients. Now at most UPLOAD_LOCK_LIMIT of them are inside the lock, the others get 503.
 describe(`${AssetUploadService.name} and the database pool`, () => {
   it('should keep the database answering when 20 status requests for 20 uploads arrive at once', async () => {
     // a pool of its own: the old code leaves it stalled, and the other tests must not meet that
@@ -1462,9 +1459,9 @@ describe(`${AssetUploadService.name} and the database pool`, () => {
   }, 20_000);
 });
 
-// RUFH-FIX [step 31]: the cleanup job takes the same lock as the upload routes, but outside of any request. The
+// The cleanup job takes the same lock as the upload routes, but outside of any request. The
 // `Retry-After` header of the two 503 answers is put on the HTTP answer by an interceptor of the upload controller
-// (utils/upload-retry.ts); the job must get the error of the lock as it always did (issue #6, points 3 and 4).
+// (utils/upload-retry.ts); the job must get the error of the lock as it always did.
 describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
   it('should fail the job with the unchanged 503 of the lock, and do the work when the lock is free', async () => {
     const test = setup();
@@ -1506,14 +1503,14 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
     });
 
     // the two failed jobs changed nothing, and a fresh upload is skipped: the cleanup only removes stale uploads
-    // (#45/#53). The "does the work" path for a stale upload is covered by the dedicated test below.
+    // . The "does the work" path for a stale upload is covered by the dedicated test below.
     await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
     await expect(test.sut.removeStaleUpload({ id, ownerId: user.id })).resolves.toBe(JobStatus.Skipped);
     await expect(getUploads(test, user.id)).resolves.toMatchObject([{ id }]);
   }, 30_000);
 });
 
-// RUFH-FIX [step 17]: the sync stream is what the standard mobile app reads to decide which files are backed up
+// The sync stream is what the standard mobile app reads to decide which files are backed up
 describe(`${AssetUploadService.name} and the sync stream`, () => {
   it('should not sync an unfinished or cancelled upload, and sync the asset once when the upload completes', async () => {
     const ctx = new SyncTestContext(defaultDatabase);
