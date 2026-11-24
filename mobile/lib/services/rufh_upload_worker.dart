@@ -473,7 +473,7 @@ class RufhUploadWorker {
               // clean piece and four in a row grow the piece back (issue #165).
               if (watch.elapsed >= rufhSlowPiece) {
                 final before = sizer.current;
-                sizer.shrink();
+                sizer.shrink(sent: end - offset + 1);
                 _logger.info(
                   'upload.shrink deviceAssetId=$deviceAssetId reason=slow-piece from=$before to=${sizer.current}',
                 );
@@ -628,7 +628,7 @@ class RufhUploadWorker {
               // the sizer can. At the floor the old failure path takes over.
               if (result.statusCode == 413) {
                 final before = sizer.current;
-                sizer.shrink();
+                sizer.shrink(sent: end - offset + 1);
                 if (sizer.current < before) {
                   _logger.info(
                     'upload.shrink deviceAssetId=$deviceAssetId reason=413 from=$before to=${sizer.current}',
@@ -640,7 +640,7 @@ class RufhUploadWorker {
               // could not carry the piece, so halve it for the next attempt.
               if (result.statusCode == null) {
                 final before = sizer.current;
-                sizer.shrink();
+                sizer.shrink(sent: end - offset + 1);
                 _logger.info(
                   'upload.shrink deviceAssetId=$deviceAssetId reason=transport-cut from=$before to=${sizer.current}',
                 );

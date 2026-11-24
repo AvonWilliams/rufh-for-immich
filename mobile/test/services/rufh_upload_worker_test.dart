@@ -1356,6 +1356,61 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  // RUFH-FIX [step 171]: a cut piece shorter than the limit (here the whole
+  // file) halves the piece that was sent, not the limit, so the retry is
+  // smaller than the piece that failed (issue #186).
+  test('a cut short piece halves the piece sent, not the limit', () async {
+    final (dir, file) = await tempFile(300);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 400);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    var cut = false;
+    final pieces = <(int, int)>[];
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'HEAD') {
+        return http.Response(
+          '',
+          204,
+          headers: {'upload-offset': '$serverOffset', 'upload-length': '300', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        pieces.add((offset, request.bodyBytes.length));
+        if (!cut) {
+          cut = true;
+          serverOffset = offset + 50;
+          throw http.ClientException('connection reset');
+        }
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 300) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(pieces.first, (0, 300));
+    // Half of the 300 bytes sent, not half of the 400-byte limit.
+    expect(pieces[1], (50, 150));
+
+    await dir.delete(recursive: true);
+  });
+
   test('grows the piece back after four clean pieces', () async {
     final (dir, file) = await tempFile(900);
     await seedLocalAsset('local-1');

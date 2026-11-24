@@ -90,8 +90,12 @@ class RufhPieceSizer {
   int get ceiling => _ceiling;
 
   /// A transport cut or a slow piece: halve, never below the floor.
-  void shrink() {
-    _current = _clampTo(_current ~/ 2, _ceiling, floor);
+  /// RUFH-FIX [step 171]: halve [sent], the piece that just failed, when it was
+  /// shorter than the limit (a file's last piece); halving the limit alone
+  /// could leave it above that piece and resend it whole (issue #186).
+  void shrink({int? sent}) {
+    final base = sent != null && sent < _current ? sent : _current;
+    _current = _clampTo(base ~/ 2, _ceiling, floor);
     _cleanStreak = 0;
   }
 
