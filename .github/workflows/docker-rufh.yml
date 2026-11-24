@@ -43,7 +43,9 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=tag
-            type=raw,value=release,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            # RUFH-FIX step 178: only a release tag (rufh-v*) moves :release; a test tag such as rufh-phase0-1 gets
+            # its own image tag only, so a test build never replaces what a server pulls as :release (issue #193).
+            type=raw,value=release,enable=${{ startsWith(github.ref, 'refs/tags/rufh-v') }}
 
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
