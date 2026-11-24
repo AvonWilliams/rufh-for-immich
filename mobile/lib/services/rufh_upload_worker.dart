@@ -326,9 +326,7 @@ class RufhUploadWorker {
         } else {
           uploadId = row.uploadUrl;
           final head = await _getOffset(uploadId, abortTrigger);
-          _logger.info(
-            'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}',
-          );
+          _logHead(deviceAssetId, uploadId, head);
           // RUFH-FIX [step 130]: the row may have been created against a
           // different endpoint (issue #173). Adopt the stored id only when the
           // answer describes this file: same upload length and an offset
@@ -463,7 +461,10 @@ class RufhUploadWorker {
           watch.stop();
 
           _logger.info(
-            'upload.append deviceAssetId=$deviceAssetId uploadId=$uploadId offset=$offset pieceBytes=${end - offset + 1} isLast=${end == fileSize - 1} status=${result.status.name}',
+            'upload.append deviceAssetId=$deviceAssetId uploadId=$uploadId offset=$offset pieceBytes=${end - offset + 1} isLast=${end == fileSize - 1} status=${result.status.name}'
+            // RUFH-FIX [step 173]: name what a failed append got back (issue #188).
+            '${result.statusCode == null ? '' : ' httpStatus=${result.statusCode}'}'
+            '${result.detail == null ? '' : ' detail=${result.detail}'}',
           );
 
           switch (result.status) {
@@ -493,6 +494,7 @@ class RufhUploadWorker {
               return succeed(uploadId, result.assetId);
             case RufhStatus.offsetMismatch:
               final head = await _getOffset(uploadId, abortTrigger);
+              _logHead(deviceAssetId, uploadId, head, reason: 'after-409');
               if (head.status == RufhStatus.completed) {
                 await _uploads.deleteByLocalAssetId(key);
                 return succeed(uploadId, null);
@@ -654,6 +656,7 @@ class RufhUploadWorker {
               // A mid-piece abort (client timeout, network drop) leaves the
               // server holding the bytes it received; HEAD and resume.
               final head = await _getOffset(uploadId, abortTrigger);
+              _logHead(deviceAssetId, uploadId, head, reason: 'after-failure');
               if (head.status == RufhStatus.completed) {
                 await _uploads.deleteByLocalAssetId(key);
                 return succeed(uploadId, null);
@@ -1262,6 +1265,15 @@ class RufhUploadWorker {
   /// failure a bounded number of times. The HEAD that re-syncs after a dropped
   /// PATCH often runs while the network is still down, so a single `failure`
   /// must not end the upload.
+  /// RUFH-FIX [step 173]: one format for every logged HEAD answer; [reason]
+  /// marks a HEAD sent inside the append loop to recover the offset (issue #188).
+  void _logHead(String deviceAssetId, String uploadId, RufhResult head, {String? reason}) {
+    _logger.info(
+      'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}'
+      '${reason == null ? '' : ' reason=$reason'}',
+    );
+  }
+
   Future<RufhResult> _getOffset(String uploadId, Future<void>? abortTrigger) async {
     for (var attempt = 0; attempt < 5; attempt++) {
       final result = await _client.getOffset(uploadId: uploadId, abortTrigger: abortTrigger);

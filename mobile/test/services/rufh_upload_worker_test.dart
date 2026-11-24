@@ -1467,6 +1467,73 @@ void main() {
     });
   }
 
+  // RUFH-FIX [step 173]: a failed append names its status, and the offset the
+  // worker recovers afterwards is logged (issue #188).
+  test('logs the status of a failed append and the offset recovered after it', () async {
+    final level = Logger.root.level;
+    addTearDown(() => Logger.root.level = level);
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) => messages.add(record.message));
+    addTearDown(subscription.cancel);
+
+    final (dir, file) = await tempFile(400);
+    await seedLocalAsset('local-1');
+    const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+    await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+    var serverOffset = 0;
+    var patches = 0;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+      }
+      if (request.method == 'HEAD') {
+        return http.Response(
+          '',
+          204,
+          headers: {'upload-offset': '$serverOffset', 'upload-length': '400', 'upload-complete': '?0'},
+        );
+      }
+      if (request.method == 'PATCH') {
+        final offset = int.parse(request.headers['upload-offset']!);
+        patches++;
+        if (patches == 1) {
+          serverOffset = 10; // the server holds another offset: 409
+          return http.Response('', 409, headers: {'upload-offset': '10'});
+        }
+        if (patches == 2) {
+          serverOffset = offset + 50; // a proxy dropped the piece
+          return http.Response('error code: 520', 520);
+        }
+        serverOffset = offset + request.bodyBytes.length;
+        if (serverOffset >= 400) {
+          return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+        }
+        return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+      }
+      return http.Response('', 404);
+    });
+
+    final worker = RufhUploadWorker(
+      uploads: db.rufhUploadRepository,
+      client: RufhClient(httpClient: client),
+      minPieceSize: 100,
+    );
+    final result = await runWorker(worker, file);
+
+    expect(result.isSuccess, true);
+    expect(messages, contains(contains('upload.head deviceAssetId=local-1 uploadId=uuid-1 offset=10')));
+    expect(messages.where((m) => m.contains('reason=after-409')), hasLength(1));
+    expect(
+      messages,
+      contains(allOf(startsWith('upload.append'), contains('offset=10'), contains('status=failure httpStatus=520'))),
+    );
+    expect(messages, contains(allOf(contains('offset=60'), contains('reason=after-failure'))));
+
+    await dir.delete(recursive: true);
+  });
+
   test('grows the piece back after four clean pieces', () async {
     final (dir, file) = await tempFile(900);
     await seedLocalAsset('local-1');
