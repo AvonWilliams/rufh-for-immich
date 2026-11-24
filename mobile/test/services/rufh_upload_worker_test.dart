@@ -1411,6 +1411,62 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  // RUFH-FIX [step 172]: a proxy that drops the piece and answers with its own
+  // error page (Cloudflare's 520, or a 400 with no problem type) is a cut too,
+  // so the next piece is halved (issue #187).
+  for (final (status, body) in [(520, 'error code: 520'), (400, '<html>Bad Request</html>')]) {
+    test('a piece dropped by a proxy with a $status is halved like a cut', () async {
+      final (dir, file) = await tempFile(800);
+      await seedLocalAsset('local-1');
+      const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 200);
+      await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
+
+      var serverOffset = 0;
+      var cut = false;
+      final pieces = <(int, int)>[];
+      final client = MockClient((request) async {
+        if (request.method == 'POST') {
+          return http.Response('', 201, headers: {'location': '$_endpoint/upload/uuid-1', 'upload-offset': '0'});
+        }
+        if (request.method == 'HEAD') {
+          return http.Response(
+            '',
+            204,
+            headers: {'upload-offset': '$serverOffset', 'upload-length': '800', 'upload-complete': '?0'},
+          );
+        }
+        if (request.method == 'PATCH') {
+          final offset = int.parse(request.headers['upload-offset']!);
+          pieces.add((offset, request.bodyBytes.length));
+          if (!cut) {
+            cut = true;
+            serverOffset = offset + 50;
+            return http.Response(body, status);
+          }
+          serverOffset = offset + request.bodyBytes.length;
+          if (serverOffset >= 800) {
+            return http.Response(jsonEncode({'id': 'asset-1'}), 200);
+          }
+          return http.Response('', 204, headers: {'upload-offset': '$serverOffset'});
+        }
+        return http.Response('', 404);
+      });
+
+      final worker = RufhUploadWorker(
+        uploads: db.rufhUploadRepository,
+        client: RufhClient(httpClient: client),
+        minPieceSize: 100,
+      );
+      final result = await runWorker(worker, file);
+
+      expect(result.isSuccess, true);
+      expect(pieces.first, (0, 200));
+      expect(pieces[1], (50, 100));
+
+      await dir.delete(recursive: true);
+    });
+  }
+
   test('grows the piece back after four clean pieces', () async {
     final (dir, file) = await tempFile(900);
     await seedLocalAsset('local-1');

@@ -638,11 +638,17 @@ class RufhUploadWorker {
               }
               // A transport cut (no status code) is rate evidence: the link
               // could not carry the piece, so halve it for the next attempt.
-              if (result.statusCode == null) {
+              // RUFH-FIX [step 172]: so is any other status left unclassified
+              // here, such as a proxy's own error page after it dropped the
+              // piece (Cloudflare cuts a request at about two minutes and the
+              // client then gets a status, issue #187). A 413 at the floor
+              // has nothing left to halve.
+              if (result.statusCode != 413) {
                 final before = sizer.current;
                 sizer.shrink(sent: end - offset + 1);
+                final reason = result.statusCode == null ? 'transport-cut' : 'http-${result.statusCode}';
                 _logger.info(
-                  'upload.shrink deviceAssetId=$deviceAssetId reason=transport-cut from=$before to=${sizer.current}',
+                  'upload.shrink deviceAssetId=$deviceAssetId reason=$reason from=$before to=${sizer.current}',
                 );
               }
               // A mid-piece abort (client timeout, network drop) leaves the
