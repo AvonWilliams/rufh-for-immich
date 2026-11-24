@@ -59,7 +59,7 @@ const headThroughLink = (key: string, uploadResource: string) =>
 // An album link, because an individual link with no assets is rejected at creation.
 const createUploadLink = async (accessToken: string, email: string) => {
   const owner = await utils.userSetup(accessToken, { ...createUserDto.user1, email });
-  const album = await utils.createAlbum(owner.accessToken, { albumName: 'step 121' });
+  const album = await utils.createAlbum(owner.accessToken, { albumName: 'shared link uploads' });
   const link = await utils.createSharedLink(owner.accessToken, {
     type: SharedLinkType.Album,
     albumId: album.id,
@@ -1551,7 +1551,7 @@ describe('/upload', () => {
     it('should refuse every upload route to an API key without asset.upload, and leave the upload alone', async () => {
       const owner = await utils.userSetup(admin.accessToken, {
         ...createUserDto.user1,
-        email: 'step135-key-owner@immich.cloud',
+        email: 'link-key-owner@immich.cloud',
       });
       const total = randomBytes(2048);
       const uploadResource = await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
@@ -1586,7 +1586,7 @@ describe('/upload', () => {
     it('should let an API key with asset.upload start an upload', async () => {
       const owner = await utils.userSetup(admin.accessToken, {
         ...createUserDto.user1,
-        email: 'step135-key-upload@immich.cloud',
+        email: 'link-key-upload@immich.cloud',
       });
       const { secret } = await utils.createApiKey(owner.accessToken, [Permission.AssetUpload]);
       const total = randomBytes(64);
@@ -1605,7 +1605,7 @@ describe('/upload', () => {
     });
 
     it('should refuse the guest of a deleted link, and keep the owner in charge of its upload', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step135-revoked@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-revoked@immich.cloud');
       const total = randomBytes(2048);
       const start = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
       expect(start.status).toBe(201);
@@ -1628,7 +1628,7 @@ describe('/upload', () => {
     it('should answer a repeated completion of an unchanged kept upload the same way, and keep it', async () => {
       const owner = await utils.userSetup(admin.accessToken, {
         ...createUserDto.user1,
-        email: 'step135-repeat@immich.cloud',
+        email: 'link-repeat@immich.cloud',
       });
       const total = randomBytes(4096);
       const wrong = createHash('sha1').update(randomBytes(16)).digest('base64');
@@ -1667,7 +1667,7 @@ describe('/upload', () => {
 
   describe('shared link scope and caps', () => {
     it('should not let a guest reach an owner upload', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-scope-owner@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-scope-owner@immich.cloud');
       const total = randomBytes(2048);
       const uploadResource = await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
 
@@ -1698,7 +1698,7 @@ describe('/upload', () => {
     });
 
     it('should let a guest reach its own upload', async () => {
-      const { link } = await createUploadLink(admin.accessToken, 'step121-scope-guest@immich.cloud');
+      const { link } = await createUploadLink(admin.accessToken, 'link-scope-guest@immich.cloud');
       const total = randomBytes(2048);
       const start = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
       expect(start.status).toBe(201);
@@ -1713,7 +1713,7 @@ describe('/upload', () => {
     });
 
     it('should hide the owner upload from a guest that starts the same checksum', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-collision-owner@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-collision-owner@immich.cloud');
       const total = randomBytes(2048);
       await startIncompleteUpload(owner, total, total.subarray(0, 1024), assetData);
 
@@ -1730,7 +1730,7 @@ describe('/upload', () => {
     });
 
     it('should point an owner at the guest upload with the same checksum', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-collision-guest@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-collision-guest@immich.cloud');
       const total = randomBytes(2048);
       const guestStart = await startThroughLink(link.key, total, total.subarray(0, 1024), assetData);
       expect(guestStart.status).toBe(201);
@@ -1752,7 +1752,7 @@ describe('/upload', () => {
     });
 
     it('should refuse an eleventh unfinished upload through one link', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-caps@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-caps@immich.cloud');
 
       for (let index = 0; index < 10; index++) {
         const total = randomBytes(32);
@@ -1778,7 +1778,7 @@ describe('/upload', () => {
     });
 
     it('should not answer a guest HEAD for an owner asset outside the link', async () => {
-      const { owner, link } = await createUploadLink(admin.accessToken, 'step121-completed-asset@immich.cloud');
+      const { owner, link } = await createUploadLink(admin.accessToken, 'link-completed-asset@immich.cloud');
       const content = randomBytes(1024);
       const completed = await request(app)
         .post('/upload')
