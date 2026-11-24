@@ -11,7 +11,7 @@ select
   "livePhotoVideoId",
   "metadata"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
@@ -27,7 +27,7 @@ select
   "livePhotoVideoId",
   "metadata"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
@@ -40,7 +40,7 @@ select
   "checksum",
   "fileModifiedAt"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
@@ -78,7 +78,7 @@ select
   "path",
   "updatedAt"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "ownerId" = $1
   and "checksum" = $2
@@ -89,7 +89,7 @@ select
   "path",
   "updatedAt"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "ownerId" = $1
   and "checksum" = $2
@@ -122,7 +122,7 @@ select
       )
   ) as "linkUsable"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
   left join "shared_link" on "shared_link"."id" = "asset_upload"."sharedLinkId"
 where
   "asset_upload"."id" = $1
@@ -130,7 +130,7 @@ where
 
 -- AssetUploadRepository.complete
 begin
-delete from "asset_upload"
+delete from "rufh"."asset_upload" as "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
@@ -140,7 +140,7 @@ commit
 
 -- AssetUploadRepository.remove
 begin
-delete from "asset_upload"
+delete from "rufh"."asset_upload" as "asset_upload"
 where
   "id" = $1
   and "ownerId" = $2
@@ -149,7 +149,7 @@ returning
 commit
 
 -- AssetUploadRepository.touch
-update "asset_upload"
+update "rufh"."asset_upload" as "asset_upload"
 set
   "updatedAt" = now()
 where
@@ -161,7 +161,7 @@ select
   "id",
   "ownerId"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   (
     "updatedAt" < now() - make_interval(hours => $1)
@@ -196,4 +196,4 @@ select
   "id",
   "ownerId"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"

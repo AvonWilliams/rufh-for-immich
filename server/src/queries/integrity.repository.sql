@@ -53,7 +53,7 @@ select
   "asset_upload"."path" as "originalPath",
   null as "encodedVideoPath"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "asset_upload"."path" in $4
 
@@ -98,7 +98,7 @@ union
 select
   "asset_upload"."path" as "path"
 from
-  "asset_upload"
+  "rufh"."asset_upload" as "asset_upload"
 where
   "asset_upload"."path" in $4
 

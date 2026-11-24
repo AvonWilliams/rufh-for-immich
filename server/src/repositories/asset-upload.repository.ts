@@ -78,7 +78,7 @@ export class AssetUploadRepository {
         await tx.selectFrom('user').select('id').where('id', '=', upload.ownerId).forUpdate().executeTakeFirst();
 
         const duplicate = await tx
-          .selectFrom('asset_upload')
+          .selectFrom('rufh.asset_upload as asset_upload')
           .select('id')
           .where('ownerId', '=', upload.ownerId)
           .where('checksum', '=', upload.checksum)
@@ -86,7 +86,7 @@ export class AssetUploadRepository {
         if (!duplicate) {
           const size = BigInt(upload.size);
           const owner = await tx
-            .selectFrom('asset_upload')
+            .selectFrom('rufh.asset_upload as asset_upload')
             .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
             .where('ownerId', '=', upload.ownerId)
             .where('startedByLink', '=', upload.startedByLink === true)
@@ -99,7 +99,7 @@ export class AssetUploadRepository {
           }
           if (upload.sharedLinkId) {
             const link = await tx
-              .selectFrom('asset_upload')
+              .selectFrom('rufh.asset_upload as asset_upload')
               .select((eb) => [eb.fn.countAll<string>().as('count'), eb.fn.sum<string>('size').as('bytes')])
               .where('sharedLinkId', '=', upload.sharedLinkId)
               .executeTakeFirstOrThrow();
@@ -116,7 +116,7 @@ export class AssetUploadRepository {
         // being uploaded meets the checksum constraint first and is answered with the address of the existing upload.
         // Charged first, it was refused as over quota whenever the remaining quota could not hold the file a second
         // time, and the client stopped its run instead of resuming (issue #113). A failed charge rolls the insert back.
-        await tx.insertInto('asset_upload').values(upload).execute();
+        await tx.insertInto('rufh.asset_upload').values(upload).execute();
         const charged = await tx
           .updateTable('user')
           .set({ quotaUsageInBytes: sql`"quotaUsageInBytes" + ${upload.size}` })
@@ -149,7 +149,7 @@ export class AssetUploadRepository {
   get(id: string, ownerId: string, sharedLinkId?: string) {
     return (
       this.db
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         // RUFH-FIX [step 144]: `metadata` is read so the completion can write the items once the asset exists (issue #69)
         .select([
           'path',
@@ -176,7 +176,7 @@ export class AssetUploadRepository {
   getForCleanupJob(id: string, ownerId: string, maxAgeHours: number) {
     return (
       this.db
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['path', 'size', 'checksum', 'fileModifiedAt'])
         .where('id', '=', id)
         .where('ownerId', '=', ownerId)
@@ -195,7 +195,7 @@ export class AssetUploadRepository {
   )
   getByChecksum(ownerId: string, checksum: Buffer, sharedLinkId?: string) {
     return this.db
-      .selectFrom('asset_upload')
+      .selectFrom('rufh.asset_upload as asset_upload')
       .select(['id', 'path', 'updatedAt'])
       .where('ownerId', '=', ownerId)
       .where('checksum', '=', checksum)
@@ -210,7 +210,7 @@ export class AssetUploadRepository {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   getLink(id: string, ownerId: string) {
     return this.db
-      .selectFrom('asset_upload')
+      .selectFrom('rufh.asset_upload as asset_upload')
       .leftJoin('shared_link', 'shared_link.id', 'asset_upload.sharedLinkId')
       .select([
         'asset_upload.sharedLinkId',
@@ -230,7 +230,7 @@ export class AssetUploadRepository {
     return this.db.transaction().execute(async (tx) => {
       // deleting the row first makes a second call a no-op; scoped to the owner (issue #54)
       const upload = await tx
-        .deleteFrom('asset_upload')
+        .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
         .where('ownerId', '=', ownerId)
         .returningAll()
@@ -327,7 +327,7 @@ export class AssetUploadRepository {
       // no-op delete (no such row) must not touch the quota.
       // RUFH-FIX step 58: never below zero; a sync that raced the create may not hold this reservation (issue #73).
       const deleted = await tx
-        .deleteFrom('asset_upload')
+        .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
         .where('ownerId', '=', ownerId)
         .returning('size')
@@ -347,7 +347,7 @@ export class AssetUploadRepository {
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async touch(id: string, ownerId: string): Promise<void> {
     await this.db
-      .updateTable('asset_upload')
+      .updateTable('rufh.asset_upload as asset_upload')
       .set({ updatedAt: sql`now()` })
       .where('id', '=', id)
       .where('ownerId', '=', ownerId)
@@ -362,7 +362,7 @@ export class AssetUploadRepository {
   streamStale(maxAgeHours: number) {
     return (
       this.db
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['id', 'ownerId'])
         // RUFH-FIX [step 118]: also the uploads of a revoked, expired or upload-disabled link, whatever their age
         .where((eb) =>
@@ -376,6 +376,6 @@ export class AssetUploadRepository {
   // torn tail from a crash mid-PATCH and to queue the finalise job for a file that is already whole.
   @GenerateSql({ params: [], stream: true })
   streamAll() {
-    return this.db.selectFrom('asset_upload').select(['id', 'ownerId']).stream();
+    return this.db.selectFrom('rufh.asset_upload as asset_upload').select(['id', 'ownerId']).stream();
   }
 }

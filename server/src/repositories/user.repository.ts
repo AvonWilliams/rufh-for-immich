@@ -323,7 +323,7 @@ export class UserRepository {
               .where('asset.ownerId', '=', eb.ref('user.id')),
             '+',
             eb
-              .selectFrom('asset_upload')
+              .selectFrom('rufh.asset_upload as asset_upload')
               .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_upload.size'), eb.lit(0)).as('reserved'))
               .where('asset_upload.ownerId', '=', eb.ref('user.id')),
           ).$notNull(),

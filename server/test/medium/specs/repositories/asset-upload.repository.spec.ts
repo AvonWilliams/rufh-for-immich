@@ -78,13 +78,21 @@ const newLinkRow = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) 
 };
 
 const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
-  const rows = await ctx.database.selectFrom('asset_upload').select('id').where('ownerId', '=', ownerId).execute();
+  const rows = await ctx.database
+    .selectFrom('rufh.asset_upload as asset_upload')
+    .select('id')
+    .where('ownerId', '=', ownerId)
+    .execute();
   return rows.length;
 };
 
 // the `streamStale` tests later in this file count every row, so each cap test takes its rows away
 const removeAll = async (sut: AssetUploadRepository, ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
-  const rows = await ctx.database.selectFrom('asset_upload').select('id').where('ownerId', '=', ownerId).execute();
+  const rows = await ctx.database
+    .selectFrom('rufh.asset_upload as asset_upload')
+    .select('id')
+    .where('ownerId', '=', ownerId)
+    .execute();
   for (const row of rows) {
     await sut.remove(row.id, ownerId);
   }
@@ -361,7 +369,7 @@ describe(AssetUploadRepository.name, () => {
       await ctx.database.deleteFrom('shared_link').where('id', '=', sharedLink.id).execute();
 
       const row = await ctx.database
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
@@ -409,7 +417,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
@@ -486,7 +494,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select('visibility')
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
@@ -668,7 +676,8 @@ describe(AssetUploadRepository.name, () => {
 
       expect(queries).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/^delete from "asset_upload"/),
+          // RUFH-FIX [step 177]: the table is in the fork's schema `rufh` (issue #193)
+          expect.stringMatching(/^delete from "rufh"\."asset_upload"/),
           expect.stringMatching(/^insert into "asset" /),
           expect.stringMatching(/^insert into "asset_exif"/),
         ]),
@@ -845,10 +854,14 @@ describe(AssetUploadRepository.name, () => {
       const createdAt = new Date(Date.now() - 3_600_000);
       await sut.create({ ...upload, createdAt, updatedAt: createdAt });
 
-      await ctx.database.updateTable('asset_upload').set({ isFavorite: true }).where('id', '=', upload.id).execute();
+      await ctx.database
+        .updateTable('rufh.asset_upload as asset_upload')
+        .set({ isFavorite: true })
+        .where('id', '=', upload.id)
+        .execute();
 
       const row = await ctx.database
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['isFavorite', 'createdAt', 'updatedAt'])
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
@@ -899,7 +912,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.touch(upload.id, user.id);
 
       const row = await ctx.database
-        .selectFrom('asset_upload')
+        .selectFrom('rufh.asset_upload as asset_upload')
         .select(['createdAt', 'updatedAt'])
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();

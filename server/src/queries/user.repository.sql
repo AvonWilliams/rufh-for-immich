@@ -403,7 +403,7 @@ set
     select
       coalesce(sum("asset_upload"."size"), 0) as "reserved"
     from
-      "asset_upload"
+      "rufh"."asset_upload" as "asset_upload"
     where
       "asset_upload"."ownerId" = "user"."id"
   ),

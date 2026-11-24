@@ -49,7 +49,7 @@ import { AssetMetadataAuditTable } from 'src/schema/tables/asset-metadata-audit.
 import { AssetMetadataTable } from 'src/schema/tables/asset-metadata.table.js';
 import { AssetOcrAuditTable } from 'src/schema/tables/asset-ocr-audit.table.js';
 import { AssetOcrTable } from 'src/schema/tables/asset-ocr.table.js';
-import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
+import type { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { AuthChallengeTable } from 'src/schema/tables/auth-challenge.table.js';
 import { ClusterGroupRequestTable } from 'src/schema/tables/cluster-group-request.table.js';
@@ -124,8 +124,6 @@ export class ImmichDatabase {
     AssetOcrTable,
     AssetOcrAuditTable,
     AssetTable,
-    // RUFH-FIX [step 15]: register the table that holds unfinished uploads
-    AssetUploadTable,
     AuthChallengeTable,
     AssetFileTable,
     AssetExifTable,
@@ -242,7 +240,8 @@ export interface DB {
   asset_job_status: AssetJobStatusTable;
   asset_ocr: AssetOcrTable;
   asset_ocr_audit: AssetOcrAuditTable;
-  asset_upload: AssetUploadTable;
+  // RUFH-FIX [step 177]: the fork's table, in its own schema and not registered above (issue #193)
+  'rufh.asset_upload': AssetUploadTable;
   asset_audio: AssetAudioTable;
   asset_video: AssetVideoTable;
   asset_keyframe: AssetKeyframeTable;

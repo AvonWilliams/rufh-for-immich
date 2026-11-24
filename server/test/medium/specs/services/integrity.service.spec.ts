@@ -32,7 +32,7 @@ const setup = (db?: Kysely<DB>) => {
 // RUFH-FIX [step 16]: an unfinished upload is a row in `asset_upload` whose file has no asset row yet.
 const newUpload = (ctx: ReturnType<typeof setup>['ctx'], ownerId: string, path: string) => {
   return ctx.database
-    .insertInto('asset_upload')
+    .insertInto('rufh.asset_upload')
     .values({
       ownerId,
       checksum: randomBytes(20),

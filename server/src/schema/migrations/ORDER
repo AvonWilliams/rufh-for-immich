@@ -102,7 +102,3 @@
 1792511451454-AddPasskeyTable
 1792517020180-AddUpdateIdIndexes
 1792568637987-AddAssetOwnerIdUpdateIdIndex
-1792998482788-AddAssetUploadTable
-1793045122648-AddAssetUploadVisibility
-1794048433474-AddAssetUploadSharedLink
-1794700000000-AddAssetUploadMetadata

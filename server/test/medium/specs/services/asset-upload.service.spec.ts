@@ -231,7 +231,11 @@ const getAssets = ({ ctx }: Context, ownerId: string) =>
   ctx.database.selectFrom('asset').select(['id', 'status', 'visibility']).where('ownerId', '=', ownerId).execute();
 
 const getUploads = ({ ctx }: Context, ownerId: string) =>
-  ctx.database.selectFrom('asset_upload').select(['id', 'path']).where('ownerId', '=', ownerId).execute();
+  ctx.database
+    .selectFrom('rufh.asset_upload as asset_upload')
+    .select(['id', 'path'])
+    .where('ownerId', '=', ownerId)
+    .execute();
 
 // RUFH-FIX [step 144]: the rows the legacy `metadata` field also writes (issue #69)
 const getMetadata = ({ ctx }: Context, assetId: string) =>

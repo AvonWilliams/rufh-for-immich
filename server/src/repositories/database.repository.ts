@@ -30,6 +30,7 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
+import { moveLegacyRufhLayout, runRufhMigrations } from 'src/utils/rufh-schema.js';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
 
@@ -402,6 +403,9 @@ export class DatabaseRepository {
   async runMigrations(): Promise<number> {
     this.logger.log('Running migrations');
 
+    // RUFH-FIX [step 177]: before Immich's migrator, which would stop on the fork's old records (issue #193)
+    await moveLegacyRufhLayout(this.db, this.logger);
+
     const migrator = this.createMigrator();
 
     const { error, results = [] } = await migrator.migrateToLatest();
@@ -430,8 +434,11 @@ export class DatabaseRepository {
       throw error;
     }
 
+    // RUFH-FIX [step 177]: the fork's own track, after Immich's, whose tables it references (issue #193)
+    const forkCount = await runRufhMigrations(this.db, this.logger);
+
     this.logger.log('Finished running migrations');
-    return results.length;
+    return results.length + forkCount;
   }
 
   async migrateFilePaths(sourceFolder: string, targetFolder: string): Promise<void> {

@@ -1,21 +1,5 @@
-import {
-  Column,
-  CreateDateColumn,
-  ForeignKeyColumn,
-  PrimaryGeneratedColumn,
-  Table,
-  Unique,
-  UpdateDateColumn,
-  type Generated,
-  type Int8,
-  type Timestamp,
-} from '@immich/sql-tools';
-import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
+import type { Generated, Int8, Timestamp } from '@immich/sql-tools';
 import { AssetVisibility } from 'src/enum.js';
-import { asset_visibility_enum } from 'src/schema/enums.js';
-import { SharedLinkTable } from 'src/schema/tables/shared-link.table.js';
-import { UserTable } from 'src/schema/tables/user.table.js';
-import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 
 // RUFH-FIX [step 15]: one row per unfinished resumable upload. The row holds what is needed to create the asset and
 // becomes an `asset` row only when the upload is complete and verified.
@@ -30,74 +14,32 @@ import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 // - count a partial row as a duplicate only while it was recently active
 // - only shorten the cleanup window and document the behaviour
 // The final design is mertalev's decision.
-@Table('asset_upload')
-@UpdatedAtTrigger('asset_upload_updatedAt')
-// One unfinished upload per user and file
-@Unique({ name: ASSET_UPLOAD_CHECKSUM_CONSTRAINT, columns: ['ownerId', 'checksum'] })
-export class AssetUploadTable {
-  @PrimaryGeneratedColumn()
-  id!: Generated<string>;
-
-  // no index of its own: the unique constraint above starts with this column
-  @ForeignKeyColumn(() => UserTable, { onDelete: 'CASCADE', onUpdate: 'CASCADE', nullable: false, index: false })
-  ownerId!: string;
-
-  @Column({ type: 'bytea' })
-  checksum!: Buffer; // sha1 checksum
-
-  @Column({ type: 'bigint' })
-  size!: Int8;
-
-  @Column()
-  path!: string;
-
-  @Column()
-  originalFileName!: string;
-
-  @Column({ type: 'timestamp with time zone' })
-  fileCreatedAt!: Timestamp;
-
-  @Column({ type: 'timestamp with time zone' })
-  fileModifiedAt!: Timestamp;
-
-  @Column({ type: 'boolean', default: false })
-  isFavorite!: Generated<boolean>;
-
+// RUFH-FIX [step 177]: a plain type, not a decorated sql-tools table. The table lives in the fork's own schema
+// `rufh` and is created by the fork's own migrator (`schema/rufh-migrations`), so Immich's schema registry, drift
+// check and migration generator never see it, and a stock server starts on a fork database unchanged (issue #193).
+// RUFH-FORK-ONLY: a fork distribution concern, not part of the upstream contribution.
+export interface AssetUploadTable {
+  id: Generated<string>;
+  ownerId: string;
+  checksum: Buffer; // sha1 checksum
+  size: Int8;
+  path: string;
+  originalFileName: string;
+  fileCreatedAt: Timestamp;
+  fileModifiedAt: Timestamp;
+  isFavorite: Generated<boolean>;
   // not a foreign key: the video may itself still be an unfinished upload
-  @Column({ type: 'uuid', nullable: true })
-  livePhotoVideoId!: string | null;
-
-  @Column({ nullable: true })
-  iCloudId!: string | null;
-
-  // RUFH-FIX [step 144]: the metadata items the start carried, held until the asset exists (issue #69). Same shape as
-  // the legacy `POST /assets` `metadata` field, so the completion writes them with the same upsert. Nullable: an
-  // upload without items stores nothing, and the completion then writes nothing.
-  @Column({ type: 'jsonb', nullable: true })
-  metadata!: { key: string; value: Record<string, unknown> }[] | null;
-
-  // RUFH-FIX step 64: the visibility the asset is created with, as sent by the client (issue #78). Same type and
-  // default as `asset.visibility`, so a client that sends none gets the timeline, as before.
-  @Column({ enum: asset_visibility_enum, default: AssetVisibility.Timeline })
-  visibility!: Generated<AssetVisibility>;
-
-  // RUFH-FIX [step 113]: the shared link that started the upload (issue #112, fix (a)). `SET NULL`, not `CASCADE`: a
-  // cascade would drop the row without releasing its reservation or deleting its file, and `RESTRICT` would block the
-  // deletion of a link. `startedByLink` keeps the fact after the link is gone, so the cleanup can find and cancel it.
-  @ForeignKeyColumn(() => SharedLinkTable, { onDelete: 'SET NULL', onUpdate: 'CASCADE', nullable: true, index: true })
-  sharedLinkId!: string | null;
-
-  @Column({ type: 'boolean', default: false })
-  startedByLink!: Generated<boolean>;
-
-  @CreateDateColumn()
-  createdAt!: Generated<Timestamp>;
-
-  @UpdateDateColumn()
-  updatedAt!: Generated<Timestamp>;
-
-  // RUFH-FIX [step 20]: nothing reads this column (the table is not synced to clients). It is here because the
-  // `updated_at()` function behind the trigger above writes it, and without it every UPDATE on the table fails.
-  @UpdateIdColumn()
-  updateId!: Generated<string>;
+  livePhotoVideoId: string | null;
+  iCloudId: string | null;
+  // RUFH-FIX [step 144]: the metadata items the start carried, held until the asset exists (issue #69)
+  metadata: { key: string; value: Record<string, unknown> }[] | null;
+  // RUFH-FIX step 64: the visibility the asset is created with, as sent by the client (issue #78)
+  visibility: Generated<AssetVisibility>;
+  // RUFH-FIX [step 113]: the shared link that started the upload (issue #112, fix (a)); `SET NULL` on delete
+  sharedLinkId: string | null;
+  startedByLink: Generated<boolean>;
+  createdAt: Generated<Timestamp>;
+  updatedAt: Generated<Timestamp>;
+  // RUFH-FIX [step 20]: written by the `updated_at()` trigger function; nothing reads it
+  updateId: Generated<string>;
 }

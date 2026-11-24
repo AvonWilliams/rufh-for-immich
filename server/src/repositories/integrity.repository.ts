@@ -80,7 +80,7 @@ export class IntegrityRepository {
       .where((eb) => eb.or([eb('originalPath', 'in', paths), eb('asset_file.path', 'in', paths)]))
       .union((eb) =>
         eb
-          .selectFrom('asset_upload')
+          .selectFrom('rufh.asset_upload as asset_upload')
           .select(['asset_upload.path as originalPath', sql<string | null>`null`.as('encodedVideoPath')])
           .where('asset_upload.path', 'in', paths),
       )
@@ -118,7 +118,10 @@ export class IntegrityRepository {
           .where('person.thumbnailPath', 'in', paths),
       )
       .union((eb) =>
-        eb.selectFrom('asset_upload').select('asset_upload.path as path').where('asset_upload.path', 'in', paths),
+        eb
+          .selectFrom('rufh.asset_upload as asset_upload')
+          .select('asset_upload.path as path')
+          .where('asset_upload.path', 'in', paths),
       )
       .execute();
   }
