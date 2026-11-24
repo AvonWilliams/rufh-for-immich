@@ -610,13 +610,22 @@ export class DatabaseRepository {
       }
     }
 
-    const uploads = state.forkTable
-      ? await this.db
-          .selectFrom('rufh.asset_upload as asset_upload')
-          .select(['id', 'ownerId', 'path', 'size', 'createdAt'])
-          .orderBy('createdAt')
-          .execute()
-      : [];
+    type Upload = { id: string; ownerId: string; path: string; size: string | number; createdAt: Date };
+    let uploads: Upload[] = [];
+    if (state.forkTable) {
+      uploads = await this.db
+        .selectFrom('rufh.asset_upload as asset_upload')
+        .select(['id', 'ownerId', 'path', 'size', 'createdAt'])
+        .orderBy('createdAt')
+        .execute();
+    } else if (state.legacyTable && state.legacyRecords > 0) {
+      // the old layout keeps them in public until this build starts once and moves the table
+      const { rows: legacy } = await sql<Upload>`
+        SELECT "id", "ownerId", "path", "size", "createdAt" FROM "public"."asset_upload" ORDER BY "createdAt"`.execute(
+        this.db,
+      );
+      uploads = legacy;
+    }
 
     return { ...state, migrations, uploads };
   }

@@ -167,4 +167,19 @@ describe('fork schema layout', () => {
     await runMigrations(db);
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
+
+  // RUFH-FIX [step 181]: on the old layout the unfinished uploads are still in public.asset_upload; the doctor must
+  // count them there, not report none
+  it('reports the unfinished uploads of the old layout', async () => {
+    const db = await getKyselyDB();
+    await toLegacyLayout(db);
+    const ownerId = await newOwner(db);
+    await insertLegacyUpload(db, ownerId);
+    const repository = new DatabaseRepository(db, LoggingRepository.create(), new ConfigRepository());
+
+    const state = await repository.getRufhState();
+
+    expect(state).toEqual(expect.objectContaining({ legacyRecords: 4, legacyTable: true, forkTable: false }));
+    expect(state.uploads).toEqual([expect.objectContaining({ ownerId })]);
+  });
 });
