@@ -11,7 +11,7 @@ container, volume and network is named `rufh-migtest*` and removed at the end.
   R (the restore drill) and R2 (image-swap rollback).
 - `harness.py` — standard-library API client and fingerprint/compare tool.
 - `static_checks.py` — ORDER, migration-prefix and destructive-statement checks across released tags.
-- `rufh-exit.sql` — the fork-to-stock exit script, used by scenario C.
+- `rufh-exit.sql` — the fork-to-stock exit script for the **old layout** (builds up to `rufh-v29`), used by scenario C. Since step 177 it is not needed: the fork keeps its table and migration records in its own schema `rufh`, and a stock server starts on a fork database by switching the image. Scenarios P1-P4 in `run.sh` prove that (issue #193).
 - `summary.py` — turns a compare report into the markdown table in the job summary.
 
 For a local run, set `MIGTEST_OUT` and `MIGTEST_IMAGE_DIR` to a roomy disk; the image directory defaults to

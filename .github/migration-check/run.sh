@@ -4,12 +4,17 @@
 #
 #   ./run.sh A            stock v3.3.5 -> rufh-v25
 #   ./run.sh B <tag>      one older fork tag -> rufh-v25 (one image in the local store at a time)
-#   ./run.sh C            rufh-v25 -> stock refusal, then dump-restore and the exit script
+#   ./run.sh C            rufh-v25 -> stock refusal, then dump-restore and the exit script (old layout only: builds
+#                         up to rufh-v29; since step 177 a stock server starts on a fork database, see P1-P4)
 #   ./run.sh R            rufh-v22 -> rufh-v23 -> rufh-v22, following the release notes' rollback text
 #   ./run.sh R2           rufh-v24 -> rufh-v25 -> rufh-v24, image swap only (no migration)
 #   ./run.sh static       code-level checks only
 #   ./run.sh smoke <url>  upload smoke test against an already-running stack
 #   ./run.sh down         remove every rufh-migtest object (label/name scoped only)
+#   ./run.sh P1           phase 0: stock -> fork -> stock -> fork, image swaps only (issue #193)
+#   ./run.sh P2           phase 0: old fork layout ($MIGTEST_OLD, default rufh-v29) -> fork -> stock -> fork
+#   ./run.sh P3           phase 0: the server is killed in the middle of the one-time move
+#   ./run.sh P4           phase 0: the documented single-database backup and restore with the fork's schema
 #   MIGTEST_TARGET=tag overrides the upgrade target (default rufh-v25); MIGTEST_STOCK=image overrides stock
 #
 # Results go to $MIGTEST_OUT (default /tmp/rufh-migtest).
@@ -30,6 +35,7 @@ LABEL=rufh-migtest=1
 STOCK=${MIGTEST_STOCK:-ghcr.io/immich-app/immich-server:release}
 FORK=ghcr.io/avonwilliams/immich-rufh-server
 TARGET=${MIGTEST_TARGET:-rufh-v25}
+OLD=${MIGTEST_OLD:-rufh-v29}
 DB_IMAGE=ghcr.io/immich-app/postgres:14-vectorchord0.4.3
 REDIS_IMAGE=valkey/valkey:9
 MIN_FREE_GB=5
@@ -97,6 +103,11 @@ start_redis() {
 }
 
 start_server() {
+  run_server "$@"
+  wait_server "$1"
+}
+
+run_server() {
   local image=$1
   local restart_policy=${2:-}
   local restart_arg=()
@@ -109,7 +120,6 @@ start_server() {
     -e IMMICH_MACHINE_LEARNING_URL=http://127.0.0.1:1 \
     -e LOG_LEVEL=log \
     "$image" >/dev/null
-  wait_server "$image"
 }
 
 wait_server() {
@@ -475,12 +485,179 @@ scenario_r2() {
   log "Scenario R2 done"
 }
 
+# ---------------------------------------------------------------- phase 0 (issue #193)
+# Since step 177 the fork keeps its table (rufh.asset_upload) and its migration records (rufh.rufh_migrations) in its
+# own schema, so a stock server must start on a fork database by switching the image alone.
+
+# Prints "<fork rows in kysely_migrations> <public.asset_upload exists> <rufh.asset_upload exists>".
+layout() {
+  docker exec "$DB" psql -U postgres -d immich -At -c \
+    "SELECT (SELECT count(*) FROM kysely_migrations WHERE name LIKE '%-AddAssetUpload%') || ' ' ||
+            (to_regclass('public.asset_upload') IS NOT NULL)::text || ' ' ||
+            (to_regclass('rufh.asset_upload') IS NOT NULL)::text"
+}
+
+expect_layout() {
+  local want=$1 got
+  got=$(layout)
+  case "$want" in
+    new) [ "$got" = "0 false true" ] ;;
+    legacy) [ "$got" = "4 true false" ] ;;
+  esac || { echo "LAYOUT FAIL: expected $want, got '$got' (fork rows, public table, rufh table)" >&2; exit 3; }
+  echo "layout $want: $got"
+}
+
+# The stock server must not have refused or failed its migrations.
+stock_clean() {
+  if docker logs "$SERVER" 2>&1 | grep -E "Migrations failed|Downgrades are not supported|previously executed migration"; then
+    echo "STOCK FAIL: the stock server refused the database" >&2
+    exit 3
+  fi
+  echo "stock server started cleanly on the fork database"
+}
+
+swap() {
+  docker rm -f "$SERVER" >/dev/null
+  start_server "$1"
+}
+
+scenario_p1() {
+  log "Phase 0 P1: $STOCK -> $TARGET -> $STOCK -> $TARGET"
+  check_disk 5
+  fresh_stack
+  pull "$STOCK"
+  pull "$FORK:$TARGET"
+  start_db; start_redis
+  start_server "$STOCK"
+  seed
+  fp p1-stock
+  swap "$FORK:$TARGET"
+  expect_layout new
+  $PY extras --url "$BASE"
+  fp p1-fork
+  $PY compare --before p1-stock --after p1-fork --verdict no-loss
+  log "back to stock by switching the image"
+  swap "$STOCK"
+  stock_clean
+  fp p1-stock-back
+  $PY compare --before p1-fork --after p1-stock-back --verdict no-loss
+  log "and to the fork again: the unfinished upload resumes"
+  swap "$FORK:$TARGET"
+  expect_layout new
+  $PY resume --url "$BASE"
+  $PY smoke --url "$BASE"
+  fp p1-fork-back
+  $PY compare --before p1-stock-back --after p1-fork-back --verdict no-loss
+  log "P1 done: results under $OUT"
+}
+
+scenario_p2() {
+  log "Phase 0 P2: $FORK:$OLD -> $TARGET -> $STOCK -> $TARGET"
+  check_disk 5
+  fresh_stack
+  pull "$FORK:$OLD"
+  pull "$FORK:$TARGET"
+  pull "$STOCK"
+  start_db; start_redis
+  start_server "$FORK:$OLD"
+  seed
+  $PY extras --url "$BASE"
+  expect_layout legacy
+  fp p2-old
+  log "the new build moves the old layout"
+  swap "$FORK:$TARGET"
+  expect_layout new
+  fp p2-new
+  # "exit" tolerates exactly the fork's migration rows going away, which is the point of the move
+  $PY compare --before p2-old --after p2-new --verdict exit
+  log "back to stock by switching the image"
+  swap "$STOCK"
+  stock_clean
+  fp p2-stock
+  $PY compare --before p2-new --after p2-stock --verdict no-loss
+  log "and to the fork again: the upload left unfinished on $OLD resumes"
+  swap "$FORK:$TARGET"
+  $PY resume --url "$BASE"
+  $PY smoke --url "$BASE"
+  log "P2 done: results under $OUT"
+}
+
+scenario_p3() {
+  log "Phase 0 P3: $FORK:$OLD layout, $TARGET killed in the middle of the one-time move"
+  check_disk 4
+  fresh_stack
+  pull "$FORK:$OLD"
+  pull "$FORK:$TARGET"
+  start_db; start_redis
+  start_server "$FORK:$OLD"
+  seed
+  $PY extras --url "$BASE"
+  expect_layout legacy
+  docker rm -f "$SERVER" >/dev/null
+  # Hold the table, so the move blocks inside its transaction on ALTER TABLE ... SET SCHEMA.
+  docker exec -d "$DB" psql -U postgres -d immich -c \
+    "BEGIN; LOCK TABLE public.asset_upload IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(300); COMMIT;"
+  sleep 2
+  run_server "$FORK:$TARGET"
+  local blocked=0
+  for _ in $(seq 1 60); do
+    blocked=$(docker exec "$DB" psql -U postgres -d immich -At -c \
+      "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%SET SCHEMA%'")
+    [ "$blocked" -ge 1 ] && break
+    sleep 1
+  done
+  [ "$blocked" -ge 1 ] || { echo "P3 FAIL: the move never reached the blocked ALTER" >&2; exit 3; }
+  echo "the move is blocked inside its transaction; killing the server"
+  docker kill "$SERVER" >/dev/null
+  docker rm -f "$SERVER" >/dev/null
+  docker exec "$DB" psql -U postgres -d immich -At -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query ILIKE '%pg_sleep(300)%' AND pid <> pg_backend_pid()" >/dev/null
+  sleep 2
+  # Nothing may have happened: the transaction rolled back as a whole.
+  expect_layout legacy
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL" | grep -qx t \
+    || { echo "P3 FAIL: the rolled-back move left a rufh schema" >&2; exit 3; }
+  log "the next start completes the move"
+  start_server "$FORK:$TARGET"
+  expect_layout new
+  $PY resume --url "$BASE"
+  $PY smoke --url "$BASE"
+  log "P3 done: results under $OUT"
+}
+
+scenario_p4() {
+  log "Phase 0 P4: documented single-database backup and restore on $TARGET"
+  check_disk 4
+  fresh_stack
+  pull "$FORK:$TARGET"
+  start_db; start_redis
+  start_server "$FORK:$TARGET"
+  seed
+  $PY extras --url "$BASE"
+  fp p4-before
+  dump_one "$OUT/p4-backup.sql.gz"
+  docker rm -f "$SERVER" >/dev/null
+  reset_db
+  restore_one "$OUT/p4-backup.sql.gz"
+  start_server "$FORK:$TARGET"
+  expect_layout new
+  fp p4-after
+  $PY compare --before p4-before --after p4-after --verdict no-loss
+  $PY resume --url "$BASE"
+  $PY smoke --url "$BASE"
+  log "P4 done: results under $OUT"
+}
+
 case "${1:-}" in
   A) scenario_a ;;
   R) scenario_r ;;
   R2) scenario_r2 ;;
   B) [ -n "${2:-}" ] || { echo "usage: $0 B <tag>" >&2; exit 2; }; scenario_b "$2" ;;
   C) scenario_c ;;
+  P1) scenario_p1 ;;
+  P2) scenario_p2 ;;
+  P3) scenario_p3 ;;
+  P4) scenario_p4 ;;
   static) python3 "$HERE/static_checks.py" "${2:-$HERE/../../immich-rufh}" ;;
   smoke) $PY smoke --url "${2:-$BASE}" ;;
   down) teardown; echo "rufh-migtest objects removed" ;;

@@ -1,7 +1,8 @@
 name: RUFH migration check
 
-# Fork-only gate. Upstream's CI does not run this. Four of this fork's migrations are not upstream's, so a release
-# that cannot be reached from stock, reached from the previous tag, or left behind for stock must not ship.
+# Fork-only gate. Upstream's CI does not run this. A release that cannot be reached from stock, reached from the
+# previous tag, or left for stock by switching the image (step 177: the fork's tables and migration records live in
+# their own schema, issue #193) must not ship.
 #
 # Triggers on every rufh-v* tag and by hand. It pulls the published image for the tag (built by docker-rufh.yml from
 # the same tag), so it checks the exact bytes users get. The harness in .github/migration-check/ is the one in
@@ -18,9 +19,9 @@ on:
         description: 'Fork image tag to check, for example rufh-v25'
         required: true
       stock_image:
-        description: 'Stock Immich server image for the exit check; must be at or newer than the fork upstream base (v3.4.1)'
+        description: 'Stock Immich server image for the stock checks; must be at or newer than the fork upstream base (v3.4.2)'
         required: false
-        default: 'ghcr.io/immich-app/immich-server:v3.4.1'
+        default: 'ghcr.io/immich-app/immich-server:v3.4.2'
 
 # RUFH-FIX step 152: no workflow-wide token rights; each job asks for what it needs (issue #110)
 permissions: {}
@@ -212,9 +213,16 @@ jobs:
             ${{ runner.temp }}/migtest/*/*.rows
             ${{ runner.temp }}/migtest/*/schema-check.txt
 
-  scenario-c:
-    name: Exit to stock
+  # RUFH-FIX step 179: since step 177 the fork keeps its table and migration records in its own schema, so a stock server
+  # starts on a fork database by switching the image alone. The old scenario C (stock refuses, then the exit script)
+  # described builds up to rufh-v29; these four scenarios prove the new layout (issue #193).
+  scenario-p:
+    name: Way back to stock (${{ matrix.scenario }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [P1, P2, P3, P4]
     permissions:
       contents: read
       packages: read
@@ -232,28 +240,29 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check the exit to stock
+      - name: Check the way back to stock
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
-          STOCK: ${{ inputs.stock_image || 'ghcr.io/immich-app/immich-server:v3.4.1' }}
+          SCENARIO: ${{ matrix.scenario }}
+          # the stock release the fork is rebased on (rule 12); P2 starts from the last build with the old layout
+          STOCK: ${{ inputs.stock_image || 'ghcr.io/immich-app/immich-server:v3.4.2' }}
         run: |
           set -o pipefail
           export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
-          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" .github/migration-check/run.sh C 2>&1 | tee migration-c.log
-          echo "### C: \`$TAG\` -> stock exit script" >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
-          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
-          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" MIGTEST_OLD=rufh-v29 \
+            .github/migration-check/run.sh "$SCENARIO" 2>&1 | tee "migration-$SCENARIO.log"
+          echo "### $SCENARIO: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "VERDICT|layout |stock server started|offsetAfterUpgrade|\"patch\"" "migration-$SCENARIO.log" \
+            | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Upload the fingerprints
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: migration-c
+          name: migration-${{ matrix.scenario }}
           retention-days: 14
           path: |
-            migration-c.log
+            migration-${{ matrix.scenario }}.log
             ${{ runner.temp }}/migtest/*/fingerprint.json
             ${{ runner.temp }}/migtest/*/*.rows
             ${{ runner.temp }}/migtest/*/schema-check.txt
