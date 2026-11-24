@@ -5,9 +5,10 @@ name: RUFH CI
 # tasks on every push to server/main and to candidate branches such as a rebase in progress (server/rebase/**), so a
 # branch is checked before server/main is moved to it, and by hand.
 # RUFH-FIX step 165: the branches were renamed when the repos were consolidated (rebase/main -> server/main).
+# RUFH-FIX step 180: also every rollout phase branch (rollout/**, owner rule 14), so each phase is checked before review.
 on:
   push:
-    branches: ['server/main', 'server/rebase/**']
+    branches: ['server/main', 'server/rebase/**', 'rollout/**']
   workflow_dispatch:
 
 permissions:
@@ -37,6 +38,20 @@ jobs:
             echo "$unpinned"
             exit 1
           fi
+
+      # RUFH-FIX step 180: the fork must never add to Immich's own migration track, or a stock server would refuse to
+      # start on a fork database again. Fork migrations belong in server/src/schema/rufh-migrations (issue #193).
+      # .github/rufh-upstream-base names the upstream release the branch is rebased on; a rebase updates it.
+      - name: Check that Immich's migrations folder is upstream's
+        run: |
+          base=$(tr -d '[:space:]' < .github/rufh-upstream-base)
+          git fetch --no-tags --depth=1 https://github.com/immich-app/immich.git "refs/tags/$base:refs/tags/rufh-upstream-base"
+          if ! git diff --quiet rufh-upstream-base HEAD -- server/src/schema/migrations; then
+            echo "server/src/schema/migrations differs from upstream $base:"
+            git diff --stat rufh-upstream-base HEAD -- server/src/schema/migrations
+            exit 1
+          fi
+          echo "server/src/schema/migrations is identical to upstream $base"
 
       - name: Setup Mise
         uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
