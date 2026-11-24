@@ -6,7 +6,8 @@ name: RUFH App CI
 # RUFH-FIX step 166: the branches were renamed when the repos were consolidated (feat/mobile-resumable-upload -> app/main).
 on:
   push:
-    branches: ['app/main']
+    # RUFH-FIX step 183: also the rollout phases and the public staging branch (owner rules 13 and 14)
+    branches: ['app/main', 'rollout/**', 'public/staging']
   workflow_dispatch:
 
 permissions:

@@ -8,7 +8,7 @@ name: RUFH CI
 # RUFH-FIX step 180: also every rollout phase branch (rollout/**, owner rule 14), so each phase is checked before review.
 on:
   push:
-    branches: ['server/main', 'server/rebase/**', 'rollout/**']
+    branches: ['server/main', 'server/rebase/**', 'rollout/**', 'public/staging']
   workflow_dispatch:
 
 permissions:
