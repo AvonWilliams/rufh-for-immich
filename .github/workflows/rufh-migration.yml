@@ -222,7 +222,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [P1, P2, P3, P4]
+        scenario: [P1, P2, P3, P4, P5]
     permissions:
       contents: read
       packages: read

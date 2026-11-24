@@ -15,6 +15,7 @@
 #   ./run.sh P2           phase 0: old fork layout ($MIGTEST_OLD, default rufh-v29) -> fork -> stock -> fork
 #   ./run.sh P3           phase 0: the server is killed in the middle of the one-time move
 #   ./run.sh P4           phase 0: the documented single-database backup and restore with the fork's schema
+#   ./run.sh P5           phase 0: immich-admin rufh-doctor and rufh-purge on the old and the new layout
 #   MIGTEST_TARGET=tag overrides the upgrade target (default rufh-v25); MIGTEST_STOCK=image overrides stock
 #
 # Results go to $MIGTEST_OUT (default /tmp/rufh-migtest).
@@ -648,6 +649,65 @@ scenario_p4() {
   log "P4 done: results under $OUT"
 }
 
+# Runs immich-admin inside the server container and fails unless the output matches.
+admin_expect() {
+  local pattern=$1; shift
+  local out
+  out=$(docker exec "$SERVER" immich-admin "$@" 2>&1) || true
+  printf '%s\n' "$out" | sed 's/^/    /'
+  printf '%s\n' "$out" | grep -qE "$pattern" || { echo "ADMIN FAIL: immich-admin $* did not print /$pattern/" >&2; exit 3; }
+}
+
+scenario_p5() {
+  log "Phase 0 P5: immich-admin rufh-doctor and rufh-purge ($FORK:$OLD layout, then $TARGET)"
+  check_disk 5
+  fresh_stack
+  pull "$FORK:$OLD"
+  pull "$FORK:$TARGET"
+  pull "$STOCK"
+  start_db; start_redis
+  start_server "$FORK:$OLD"
+  seed
+  $PY extras --url "$BASE"
+  expect_layout legacy
+  log "the new build's commands on the old layout, before the new build has started on it"
+  docker rm -f "$SERVER" >/dev/null
+  # Same database, the new image's CLI only: no server start, so nothing is moved yet.
+  docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
+    -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
+    --entrypoint immich-admin "$FORK:$TARGET" rufh-doctor 2>&1 | tee "$OUT/p5-doctor-legacy.txt" | sed 's/^/    /'
+  grep -q "Old layout: 4 fork migration record" "$OUT/p5-doctor-legacy.txt" \
+    || { echo "ADMIN FAIL: rufh-doctor did not report the old layout" >&2; exit 3; }
+  docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
+    -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
+    --entrypoint immich-admin "$FORK:$TARGET" rufh-purge --yes 2>&1 | tee "$OUT/p5-purge-legacy.txt" | sed 's/^/    /'
+  grep -q "old layout" "$OUT/p5-purge-legacy.txt" || { echo "ADMIN FAIL: rufh-purge did not refuse the old layout" >&2; exit 3; }
+  expect_layout legacy
+  log "the new build starts and moves the layout"
+  start_server "$FORK:$TARGET"
+  expect_layout new
+  # Each unfinished upload left by extras is reported, with its file on disk.
+  admin_expect "Unfinished uploads: [1-9][0-9]* \\(.*\\), [1-9][0-9]* with a file on disk" rufh-doctor
+  admin_expect "Would remove [1-9][0-9]* unfinished upload" rufh-purge
+  local before files_before
+  before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM rufh.asset_upload')
+  files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT path FROM rufh.asset_upload')
+  admin_expect "Removed $before unfinished upload" rufh-purge --yes
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL" | grep -qx t \
+    || { echo "P5 FAIL: the rufh schema is still there after the purge" >&2; exit 3; }
+  for f in $files_before; do
+    if docker exec "$SERVER" test -e "$f"; then echo "P5 FAIL: $f still on disk after the purge" >&2; exit 3; fi
+  done
+  echo "purge removed $before unfinished upload(s), their files and the rufh schema"
+  log "stock starts after the purge, and the fork recreates its schema"
+  swap "$STOCK"
+  stock_clean
+  swap "$FORK:$TARGET"
+  expect_layout new
+  $PY smoke --url "$BASE"
+  log "P5 done: results under $OUT"
+}
+
 case "${1:-}" in
   A) scenario_a ;;
   R) scenario_r ;;
@@ -658,6 +718,7 @@ case "${1:-}" in
   P2) scenario_p2 ;;
   P3) scenario_p3 ;;
   P4) scenario_p4 ;;
+  P5) scenario_p5 ;;
   static) python3 "$HERE/static_checks.py" "${2:-$HERE/../../immich-rufh}" ;;
   smoke) $PY smoke --url "${2:-$BASE}" ;;
   down) teardown; echo "rufh-migtest objects removed" ;;
