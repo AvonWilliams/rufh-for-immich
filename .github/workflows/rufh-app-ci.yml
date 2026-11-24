@@ -67,6 +67,16 @@ jobs:
       - name: Perform codegen
         run: mise //mobile:codegen
 
+      # RUFH-FIX step 176: report-only format check and the analyzer, before the long test step (issue #191).
+      # Not upstream's `mise //mobile:format` (it rewrites files) or `mise //mobile:analyze` (it needs DCM, a paid tool).
+      - name: Check formatting
+        working-directory: ./mobile
+        run: mise exec -- dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not \( -name '*.g.dart' -o -name '*.drift.dart' -o -name '*.gr.dart' \))
+
+      - name: Analyze
+        working-directory: ./mobile
+        run: mise exec -- flutter analyze
+
       - name: Run tests
         run: mise //mobile:test
 
