@@ -26,6 +26,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # RUFH-FIX step 175: full history, so the doc-comment check can read the previous tip.
+          fetch-depth: 0
+
+      # RUFH-FIX step 175: a doc comment must stay on the declaration it described (issue #190).
+      # Skipped for a manual run, a new branch, or a previous tip that a force-push made unreachable.
+      - name: Check doc comments stay on their declarations
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "No previous tip to compare with; skipped."
+            exit 0
+          fi
+          python3 .github/scripts/rufh-doc-comment-targets.py "$BEFORE" HEAD
 
       - name: Restore Rust Cache
         id: cache-rust-restore
