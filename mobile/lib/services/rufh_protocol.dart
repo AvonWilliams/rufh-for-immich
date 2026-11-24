@@ -58,7 +58,7 @@ int pieceSize(int? serverMaxAppendSize) {
 // RUFH-FIX [step 129]: bounded adaptive piece size (issue #165). A fixed 85 MiB
 // piece is cut at every piece on a link too slow to push it inside the edge's
 // patience; offsets advance but throughput stays below the link rate. The
-// sizer halves on local evidence of a bad link and doubles back after four
+// sizer halves on local evidence of a bad link and grows back after four
 // clean pieces, bounded by the 1 MiB floor and the server cap.
 const int rufhMinPieceSize = 1 * 1024 * 1024; // 1 MiB
 const Duration rufhSlowPiece = Duration(seconds: 60);
@@ -100,13 +100,15 @@ class RufhPieceSizer {
   }
 
   /// An accepted piece with neither a cut nor a slow wait. Four in a row
-  /// double the piece back towards the cap.
+  /// grow the piece back towards the cap.
+  /// RUFH-FIX [step 174]: by half, not double, so a link that just needed a
+  /// shrink is not sent straight back to the size that was cut (issue #189).
   void recordCleanPiece() {
     if (++_cleanStreak < growAfter) {
       return;
     }
     _cleanStreak = 0;
-    _current = _clampTo(_current * 2, _ceiling, floor);
+    _current = _clampTo(_current + _current ~/ 2, _ceiling, floor);
   }
 
   /// The advertised cap moved (a 413 or a fresh capability read).

@@ -70,7 +70,8 @@ void main() {
       expect(sizer.current, 1);
     });
 
-    test('doubles after four clean pieces, clamped at the ceiling', () {
+    // RUFH-FIX [step 174]: growth adds half, not double (issue #189).
+    test('grows by half after four clean pieces, clamped at the ceiling', () {
       final sizer = RufhPieceSizer(start: 2 * 1024 * 1024, ceiling: 6 * 1024 * 1024);
 
       for (var i = 0; i < 3; i++) {
@@ -78,7 +79,11 @@ void main() {
       }
       expect(sizer.current, 2 * 1024 * 1024);
       sizer.recordCleanPiece();
-      expect(sizer.current, 4 * 1024 * 1024);
+      expect(sizer.current, 3 * 1024 * 1024);
+      for (var i = 0; i < 4; i++) {
+        sizer.recordCleanPiece();
+      }
+      expect(sizer.current, 4.5 * 1024 * 1024);
       for (var i = 0; i < 4; i++) {
         sizer.recordCleanPiece();
       }

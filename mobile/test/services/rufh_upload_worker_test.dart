@@ -1579,8 +1579,8 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, true);
-    // 200 (cut) -> 100 for four clean pieces -> back to the 200-byte cap.
-    expect(pieces.take(6), [(0, 200), (50, 100), (150, 100), (250, 100), (350, 100), (450, 200)]);
+    // 200 (cut) -> 100 for four clean pieces -> grows by half to 150 (step 174, issue #189).
+    expect(pieces.take(6), [(0, 200), (50, 100), (150, 100), (250, 100), (350, 100), (450, 150)]);
 
     await dir.delete(recursive: true);
   });
