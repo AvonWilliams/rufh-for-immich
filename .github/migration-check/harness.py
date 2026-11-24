@@ -22,6 +22,15 @@ import zlib
 DB_CONTAINER = "rufh-migtest-db"
 SERVER_CONTAINER = "rufh-migtest-server"
 UPLOAD_VOLUME = "rufh-migtest-upload"
+# RUFH-FIX step 179: since step 177 a fork build moves these four records out of Immich's migration list (into its own
+# schema, issue #193). Their going away on an upgrade from an older build is the move, not a loss.
+MOVED_FORK_MIGRATIONS = {
+    "1792998482788-AddAssetUploadTable",
+    "1793045122648-AddAssetUploadVisibility",
+    "1794048433474-AddAssetUploadSharedLink",
+    "1794700000000-AddAssetUploadMetadata",
+}
+
 CORE_TABLES = [
     "asset",
     "asset_exif",
@@ -591,8 +600,9 @@ def cmd_compare(args):
                 problems.append(f"{table}: {entry['added']} row(s) added")
         if result["files"]["removedCount"]:
             problems.append(f"upload tree: {result['files']['removedCount']} file(s) removed")
-        if result["migrations"]["removed"] and args.verdict != "exit":
-            problems.append(f"migrations removed: {', '.join(result['migrations']['removed'])}")
+        unexpected = [name for name in result["migrations"]["removed"] if name not in MOVED_FORK_MIGRATIONS]
+        if unexpected and args.verdict != "exit":
+            problems.append(f"migrations removed: {', '.join(unexpected)}")
         if identical and result["migrations"]["added"]:
             problems.append(f"migrations added: {', '.join(result['migrations']['added'])}")
         if problems:
@@ -601,7 +611,12 @@ def cmd_compare(args):
         dropped = len(result["migrations"]["removed"])
         print(
             "VERDICT: PASS - no row, file or migration removed"
-            + (f" (the exit script dropped {dropped} fork migration row(s), as intended)" if dropped else "")
+            + (
+                f" ({dropped} fork migration record(s) moved out of Immich's list or dropped by the exit script,"
+                " as intended)"
+                if dropped
+                else ""
+            )
             + ("; every core table identical" if identical else "")
             + f"; {result['files']['addedCount']} file(s) added, "
             f"{sum(e.get('added', 0) for e in result['tables'].values())} row(s) added"
