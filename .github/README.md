@@ -9,7 +9,7 @@ Immich project and is not affiliated with the Immich team.
 
 The resumable server is the work of **mertalev**, in his pull request
 [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). His commit is the first fork commit in
-this repository, untouched and under his name. Everything here builds on it: this fork exists to test it, repair it
+this repository, under his name, re-applied onto Immich v3.4.2 with only conflicts resolved. Everything here builds on it: this fork exists to test it, repair it
 and keep it rebased onto each Immich release until resumable uploads land upstream. All credit for the design and the
 original implementation is his.
 
