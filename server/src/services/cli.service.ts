@@ -1,13 +1,14 @@
 import { schemaDiff } from '@immich/sql-tools';
 import { Injectable } from '@nestjs/common';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { SALT_ROUNDS } from 'src/constants.js';
 import { MaintenanceAuthDto } from 'src/dtos/maintenance.dto.js';
 import { UserAdminResponseDto, mapUserAdmin } from 'src/dtos/user.dto.js';
-import { MaintenanceAction, SystemMetadataKey } from 'src/enum.js';
+import { MaintenanceAction, StorageFolder, SystemMetadataKey } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 import { createMaintenanceLoginUrl, generateMaintenanceSecret } from 'src/utils/maintenance.js';
 import { getExternalDomain } from 'src/utils/misc.js';
+import { detectMediaLocation } from 'src/utils/storage.js';
 
 export type SchemaReport = {
   migrations: MigrationStatus[];
@@ -21,6 +22,44 @@ type MigrationStatus = {
 
 @Injectable()
 export class CliService extends BaseService {
+  // RUFH-FIX [step 181]: `immich-admin rufh-doctor` (issue #193): the fork's layout and its unfinished uploads
+  async rufhReport() {
+    const state = await this.databaseRepository.getRufhState();
+    const present = await Promise.all(state.uploads.map(({ path }) => this.storageRepository.checkFileExists(path)));
+    return { ...state, presentFiles: present.filter(Boolean).length };
+  }
+
+  // RUFH-FIX [step 181]: `immich-admin rufh-purge` (issue #193): deletes the files of unfinished uploads, then the
+  // fork's schema. A file is deleted only when its path is inside the upload folder, so a bad row can never point the
+  // purge at anything else. The old layout (fork records still in Immich's track) is refused: starting this fork once
+  // moves it first. Immich's own usage job recalculates storage quotas afterwards.
+  async rufhPurge() {
+    const state = await this.databaseRepository.getRufhState();
+    if (state.legacyRecords > 0) {
+      throw new Error(
+        "This database still has the fork's old layout. Start this fork build once (it moves the layout), then purge.",
+      );
+    }
+
+    const { storage } = this.configRepository.getEnv();
+    const mediaLocation = detectMediaLocation(storage.mediaLocation, (path) => this.storageRepository.existsSync(path));
+    const uploadFolder = resolve(mediaLocation, StorageFolder.Upload) + sep;
+
+    let filesRemoved = 0;
+    const skipped: string[] = [];
+    for (const { path } of state.uploads) {
+      if (!resolve(path).startsWith(uploadFolder)) {
+        skipped.push(path);
+        continue;
+      }
+      await this.storageRepository.unlink(path);
+      filesRemoved++;
+    }
+
+    await this.databaseRepository.dropRufhSchema();
+    return { uploads: state.uploads.length, filesRemoved, skipped };
+  }
+
   async schemaReport(): Promise<SchemaReport> {
     const allFiles = await this.storageRepository.readdir(join(import.meta.dirname, '../schema/migrations'));
     const files = allFiles.filter((file) => file.endsWith('.js')).map((file) => file.slice(0, -3));

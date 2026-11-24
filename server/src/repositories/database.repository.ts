@@ -30,7 +30,7 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
-import { moveLegacyRufhLayout, runRufhMigrations } from 'src/utils/rufh-schema.js';
+import { LEGACY_RUFH_MIGRATIONS, moveLegacyRufhLayout, runRufhMigrations } from 'src/utils/rufh-schema.js';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
 
@@ -581,6 +581,50 @@ export class DatabaseRepository {
 
   private async releaseUuidLock(uuid: string, connection: Kysely<DB>): Promise<void> {
     await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
+  }
+
+  // RUFH-FIX [step 181]: what the fork has left in this database, for `immich-admin rufh-doctor` and `rufh-purge`
+  // (issue #193). Works on any layout: the old one (records in Immich's track, table in public), the new one, or none.
+  async getRufhState() {
+    const { rows } = await sql<{
+      legacyRecords: number;
+      legacyTable: boolean;
+      forkSchema: boolean;
+      forkTable: boolean;
+    }>`
+      SELECT
+        (SELECT count(*)::int FROM "kysely_migrations" WHERE "name" IN (${sql.join(LEGACY_RUFH_MIGRATIONS)})) AS "legacyRecords",
+        to_regclass('public.asset_upload') IS NOT NULL AS "legacyTable",
+        to_regnamespace('rufh') IS NOT NULL AS "forkSchema",
+        to_regclass('rufh.asset_upload') IS NOT NULL AS "forkTable"`.execute(this.db);
+    const state = rows[0];
+
+    let migrations: string[] = [];
+    if (state.forkSchema) {
+      const { rows: tracked } = await sql<{ found: boolean }>`
+        SELECT to_regclass('rufh.rufh_migrations') IS NOT NULL AS "found"`.execute(this.db);
+      if (tracked[0].found) {
+        const { rows: names } = await sql<{ name: string }>`
+          SELECT "name" FROM "rufh"."rufh_migrations" ORDER BY "name"`.execute(this.db);
+        migrations = names.map(({ name }) => name);
+      }
+    }
+
+    const uploads = state.forkTable
+      ? await this.db
+          .selectFrom('rufh.asset_upload as asset_upload')
+          .select(['id', 'ownerId', 'path', 'size', 'createdAt'])
+          .orderBy('createdAt')
+          .execute()
+      : [];
+
+    return { ...state, migrations, uploads };
+  }
+
+  // RUFH-FIX [step 181]: removes the fork's schema and with it every unfinished upload and the fork's migration
+  // records; nothing in Immich's own schema is touched (issue #193)
+  async dropRufhSchema() {
+    await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(this.db);
   }
 
   private createMigrator(): Migrator {

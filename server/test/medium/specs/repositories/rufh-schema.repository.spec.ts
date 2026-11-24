@@ -136,4 +136,35 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'public.asset_upload')).toBe(true);
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
+
+  // RUFH-FIX [step 181]: the state `immich-admin rufh-doctor` reports, and what `rufh-purge` removes
+  it('reports the fork state, and a purge leaves nothing the next fork start cannot recreate', async () => {
+    const db = await getKyselyDB();
+    await runMigrations(db);
+    const ownerId = await newOwner(db);
+    await sql`INSERT INTO "rufh"."asset_upload"
+      ("ownerId", "checksum", "size", "path", "originalFileName", "fileCreatedAt", "fileModifiedAt")
+      VALUES (${ownerId}, ${randomBytes(20)}, 1234, '/data/upload/x.jpg', 'x.jpg', now(), now())`.execute(db);
+    const repository = new DatabaseRepository(db, LoggingRepository.create(), new ConfigRepository());
+
+    await expect(repository.getRufhState()).resolves.toEqual(
+      expect.objectContaining({
+        legacyRecords: 0,
+        legacyTable: false,
+        forkSchema: true,
+        forkTable: true,
+        migrations: ['0001-CreateAssetUpload'],
+        uploads: [expect.objectContaining({ ownerId, path: '/data/upload/x.jpg', size: 1234 })],
+      }),
+    );
+
+    await repository.dropRufhSchema();
+    expect(await exists(db, 'rufh.asset_upload')).toBe(false);
+    await expect(repository.getRufhState()).resolves.toEqual(
+      expect.objectContaining({ forkSchema: false, forkTable: false, migrations: [], uploads: [] }),
+    );
+
+    await runMigrations(db);
+    expect(await exists(db, 'rufh.asset_upload')).toBe(true);
+  });
 });
