@@ -116,6 +116,45 @@ void main() {
     verify(() => client.send(any())).called(2);
   });
 
+  // #67: the marker is opt-in per call, so a stock upload looks exactly as it
+  // always did to an older server.
+  test('a fallback reason is sent as the upload fallback header', () async {
+    final headers = <String, String>{};
+    when(() => client.send(any())).thenAnswer((invocation) async {
+      final request = invocation.positionalArguments.single as http.BaseRequest;
+      headers.addAll(request.headers);
+      await request.finalize().drain<void>();
+      return response(201, '{"id":"remote-1"}');
+    });
+
+    final result = await sut.uploadFile(
+      file: file,
+      originalFileName: 'photo.jpg',
+      fields: const {'deviceAssetId': 'a1'},
+      cancelToken: null,
+      logContext: 'a1',
+      httpClient: client,
+      fallbackReason: 'not-supported',
+    );
+
+    expect(result.isSuccess, isTrue);
+    expect(headers['x-immich-upload-fallback'], 'not-supported');
+  });
+
+  test('a plain legacy upload sends no upload fallback header', () async {
+    final headers = <String, String>{};
+    when(() => client.send(any())).thenAnswer((invocation) async {
+      final request = invocation.positionalArguments.single as http.BaseRequest;
+      headers.addAll(request.headers);
+      await request.finalize().drain<void>();
+      return response(201, '{"id":"remote-1"}');
+    });
+
+    await upload();
+
+    expect(headers.containsKey('x-immich-upload-fallback'), isFalse);
+  });
+
   test('a server error response is not resent', () async {
     stubSend((_) => response(500, '{"message":"boom"}'));
 

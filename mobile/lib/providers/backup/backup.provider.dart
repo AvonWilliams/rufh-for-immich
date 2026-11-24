@@ -160,7 +160,10 @@ class BackupNotifier extends StateNotifier<BackupState> {
     if (_cancelToken != null) {
       _logger.info("Foreground backup cancelled: $reason");
     }
-    _cancelToken?.complete();
+    // The run can complete its own token (e.g. a quota abort), so guard the second completion.
+    if (_cancelToken != null && !_cancelToken!.isCompleted) {
+      _cancelToken!.complete();
+    }
     _cancelToken = null;
     _uploadSpeedManager.clear();
     state = state.copyWith(uploadItems: {}, iCloudDownloadProgress: {});

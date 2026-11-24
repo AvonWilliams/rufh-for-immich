@@ -1,13 +1,21 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' hide isNotNull, isNull;
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
+import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/config/app_config.dart';
+import 'package:immich_mobile/domain/models/config/backup_config.dart';
 import 'package:immich_mobile/domain/models/log.model.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/device_permission.service.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
+import 'package:immich_mobile/domain/services/store.service.dart';
+import 'package:immich_mobile/entities/store.entity.dart';
+import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
 import 'package:immich_mobile/models/auth/auth_state.model.dart';
 import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:immich_mobile/providers/app_life_cycle.provider.dart';
@@ -25,6 +33,7 @@ import 'package:immich_mobile/utils/upload_speed_calculator.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../fixtures/user.stub.dart';
 import '../infrastructure/repository.mock.dart';
 import '../repository.mocks.dart';
 import '../service.mocks.dart';
@@ -83,6 +92,15 @@ class TestDriftBackupNotifier extends BackupNotifier {
   TestDriftBackupNotifier() : super(MockForegroundUploadService(), MockBackgroundUploadService(), UploadSpeedManager());
 }
 
+class CountingBackupNotifier extends TestDriftBackupNotifier {
+  int starts = 0;
+
+  @override
+  Future<void> startForegroundBackup(String userId) async {
+    starts++;
+  }
+}
+
 class TestNotificationPermissionNotifier extends NotificationPermissionNotifier {
   @override
   Future<PermissionStatus> getNotificationPermission() async => state;
@@ -108,7 +126,34 @@ void main() {
   late int serverVersionCount;
   late int memoryLaneBuilds;
 
+  ProviderContainer buildContainer({BackupNotifier? backup, AppConfig config = defaultConfig}) {
+    return ProviderContainer(
+      overrides: [
+        authProvider.overrideWith(TestAuthNotifier.new),
+        serverInfoProvider.overrideWith((_) => ServerInfoNotifier(serverInfoService)),
+        websocketProvider.overrideWith((ref) {
+          return websocket = TestWebsocketNotifier(ref);
+        }),
+        backupProvider.overrideWith((_) => backup ?? TestDriftBackupNotifier()),
+        backgroundWorkerLockServiceProvider.overrideWithValue(lockService),
+        backgroundWorkerFgServiceProvider.overrideWithValue(fgService),
+        backgroundSyncProvider.overrideWithValue(backgroundSync),
+        appConfigProvider.overrideWithValue(config),
+        notificationPermissionProvider.overrideWith((_) => TestNotificationPermissionNotifier()),
+        galleryPermissionNotifier.overrideWith((_) => TestGalleryPermissionNotifier()),
+        memoryLaneProvider.overrideWith((_) {
+          memoryLaneBuilds++;
+          return const [];
+        }),
+      ],
+    );
+  }
+
   setUpAll(() async {
+    final db = Drift(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    await StoreService.init(storeRepository: StoreRepository(db));
+    await Store.put(StoreKey.currentUser, UserStub.admin);
+
     final logRepository = MockLogRepository();
     final settingsRepository = MockSettingsRepository();
     registerFallbackValue(FakeLogMessage());
@@ -146,26 +191,8 @@ void main() {
     when(() => backgroundSync.syncRemote()).thenAnswer((_) async => true);
     when(() => backgroundSync.hashAssets()).thenAnswer((_) async {});
 
-    container = ProviderContainer(
-      overrides: [
-        authProvider.overrideWith(TestAuthNotifier.new),
-        serverInfoProvider.overrideWith((_) => ServerInfoNotifier(serverInfoService)),
-        websocketProvider.overrideWith((ref) {
-          return websocket = TestWebsocketNotifier(ref);
-        }),
-        backupProvider.overrideWith((_) => TestDriftBackupNotifier()),
-        backgroundWorkerLockServiceProvider.overrideWithValue(lockService),
-        backgroundWorkerFgServiceProvider.overrideWithValue(fgService),
-        backgroundSyncProvider.overrideWithValue(backgroundSync),
-        appConfigProvider.overrideWithValue(defaultConfig),
-        notificationPermissionProvider.overrideWith((_) => TestNotificationPermissionNotifier()),
-        galleryPermissionNotifier.overrideWith((_) => TestGalleryPermissionNotifier()),
-        memoryLaneProvider.overrideWith((_) {
-          memoryLaneBuilds++;
-          return const [];
-        }),
-      ],
-    );
+    container = buildContainer();
+
     lifeCycle = container.read(appStateProvider.notifier);
     container.read(websocketProvider);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -293,6 +320,28 @@ void main() {
     await lifeCycle.handleAppResume();
 
     verify(() => backgroundSync.syncLocal(full: true)).called(1);
+  });
+
+  test('a resume starts the foreground backup once (#129)', () async {
+    container.dispose();
+    final counting = CountingBackupNotifier();
+    container = buildContainer(
+      backup: counting,
+      config: defaultConfig.copyWith(backup: const BackupConfig(enabled: true)),
+    );
+    lifeCycle = container.read(appStateProvider.notifier);
+    container.read(websocketProvider);
+    websocket.throwOnConnect = false;
+
+    expect(Store.tryGet(StoreKey.currentUser), isNotNull);
+    expect(container.read(appConfigProvider).backup.enabled, isTrue);
+
+    await startResume();
+    await releaseResume();
+    // Give both the awaited and the detached paths time to run.
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+    expect(counting.starts, 1);
   });
 
   test('first resume is skipped on a normal launch', () async {
