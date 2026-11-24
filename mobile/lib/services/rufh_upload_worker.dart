@@ -1261,10 +1261,6 @@ class RufhUploadWorker {
     return const RufhResult(RufhStatus.busy);
   }
 
-  /// Reads the offset, retrying both a 503 busy answer and a transient network
-  /// failure a bounded number of times. The HEAD that re-syncs after a dropped
-  /// PATCH often runs while the network is still down, so a single `failure`
-  /// must not end the upload.
   /// RUFH-FIX [step 173]: one format for every logged HEAD answer; [reason]
   /// marks a HEAD sent inside the append loop to recover the offset (issue #188).
   void _logHead(String deviceAssetId, String uploadId, RufhResult head, {String? reason}) {
@@ -1274,6 +1270,10 @@ class RufhUploadWorker {
     );
   }
 
+  /// Reads the offset, retrying both a 503 busy answer and a transient network
+  /// failure a bounded number of times. The HEAD that re-syncs after a dropped
+  /// PATCH often runs while the network is still down, so a single `failure`
+  /// must not end the upload.
   Future<RufhResult> _getOffset(String uploadId, Future<void>? abortTrigger) async {
     for (var attempt = 0; attempt < 5; attempt++) {
       final result = await _client.getOffset(uploadId: uploadId, abortTrigger: abortTrigger);
