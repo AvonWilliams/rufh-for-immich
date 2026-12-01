@@ -465,6 +465,15 @@ def server_running():
     return proc.returncode == 0 and proc.stdout.strip() == "true"
 
 
+def unfinished_files():
+    """Files of unfinished uploads, relative to the media folder. A server start may shorten them."""
+    for table in ("rufh.asset_upload", "public.asset_upload"):
+        if psql(f"SELECT to_regclass('{table}') IS NOT NULL").strip() == "t":
+            paths = psql(f"SELECT path FROM {table}").split()
+            return [path.removeprefix("/data/") for path in paths]
+    return []
+
+
 def file_hashes():
     inner = "cd /data && find upload -type f -print0 | sort -z | xargs -0 -r md5sum"
     if server_running():
@@ -507,6 +516,7 @@ def cmd_fingerprint(args):
     report["migrations"] = migrations
     report["migrationCount"] = len(migrations)
 
+    report["unfinished"] = unfinished_files()
     files = file_hashes()
     with open(os.path.join(outdir, "files.md5"), "w") as fh:
         fh.write(files)
@@ -565,7 +575,12 @@ def cmd_compare(args):
         "allRemoved": sorted(set(b_files) - set(a_files)),
         "addedFiles": sorted(set(a_files) - set(b_files))[:20],
         "addedCount": len(set(a_files) - set(b_files)),
-        "changed": sorted(k for k in set(b_files) & set(a_files) if b_files[k] != a_files[k]),
+        "changed": sorted(
+            k
+            for k in set(b_files) & set(a_files)
+            # Immich rewrites its .immich marker at every start.
+            if b_files[k] != a_files[k] and k not in before["unfinished"] and os.path.basename(k) != ".immich"
+        ),
     }
     result["migrations"] = {
         "added": sorted(set(after["migrations"]) - set(before["migrations"])),
