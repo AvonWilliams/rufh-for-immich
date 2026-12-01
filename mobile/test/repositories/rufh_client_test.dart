@@ -129,7 +129,7 @@ void main() {
       );
     });
 
-    test('keeps the server message of a plain 400 as detail', () async {
+    test('keeps the server message of a plain 400 as detail (issue #151)', () async {
       final result = await RufhClient(
         httpClient: clientReturning(
           400,
@@ -143,7 +143,7 @@ void main() {
       expect(result.detail, 'Something went wrong');
     });
 
-    test('detects quota by problem type first, then by message', () async {
+    test('detects quota by problem type first, then by message (issue #160)', () async {
       // New servers answer a problem body whose type names quota; the message
       // may be absent or worded differently.
       final byType = await RufhClient(
@@ -219,7 +219,7 @@ void main() {
       );
     });
 
-    test('floors an explicit Retry-After to at least one second', () async {
+    test('floors an explicit Retry-After to at least one second (issue #158)', () async {
       final zero = await RufhClient(
         httpClient: clientReturning(503, headers: {'retry-after': '0'}),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
@@ -234,7 +234,7 @@ void main() {
     });
 
     test('maps a stock server 404 to legacyFallback', () async {
-      // A server without the upload route answers 404.
+      // A server without the upload route answers 404 (issue #146).
       final result = await RufhClient(
         httpClient: clientReturning(404, body: '{"message":"Cannot POST /api/upload","statusCode":404}'),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
@@ -307,7 +307,7 @@ void main() {
       expect(await RufhClient(httpClient: clientReturning(500)).findExistingAsset('AAAA'), isNull);
     });
 
-    test('a stalled create aborts at createTimeout as failure', () async {
+    test('a stalled create aborts at createTimeout as failure (issue #155)', () async {
       Future<void>? capturedTrigger;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
@@ -378,7 +378,7 @@ void main() {
       expect(result.offset, 100);
     });
 
-    test('exposes upload-length when the server sends it', () async {
+    test('exposes upload-length when the server sends it (issue #173)', () async {
       final client = clientReturning(
         204,
         headers: {'upload-offset': '40', 'upload-length': '100', 'upload-complete': '?0'},
@@ -410,7 +410,7 @@ void main() {
       );
     });
 
-    test('maps 405 to legacyFallback like create and append', () async {
+    test('maps 405 to legacyFallback like create and append (issue #154)', () async {
       final result = await RufhClient(httpClient: clientReturning(405)).getOffset(uploadId: 'uuid-1');
 
       expect(result.status, RufhStatus.legacyFallback);
@@ -567,7 +567,7 @@ void main() {
       await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
     });
 
-    test('a stalled cancel gives up at headTimeout without throwing', () async {
+    test('a stalled cancel gives up at headTimeout without throwing (issue #155)', () async {
       Future<void>? capturedTrigger;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
@@ -776,7 +776,7 @@ void main() {
       expect(captured.headers.containsKey('x-immich-upload-resume'), isFalse);
     });
 
-    test('maps a transport error to failure, so the worker resyncs', () async {
+    test('maps a transport error to failure, so the worker resyncs (#163)', () async {
       // The whole-request cap is gone, so a stalled piece is ended by the
       // transport (60 s read/write) rather than by an app timer. Any transport
       // error must still map to `failure`, never to a cancel.
@@ -791,9 +791,9 @@ void main() {
       expect(result.detail, contains('Connection closed'));
     });
 
-    // The default window is 45 s, set by the owner on
+    // RUFH-FIX [step 138]: the default window is 45 s, set by the owner on
     // 2026-11-12: above the server idle cut (30 s), below the transport write
-    // Timeout (60 s) and the Cloudflare edge cut (~100 s).
+    // timeout (60 s) and the Cloudflare edge cut (~100 s) (issue #164).
     test('the default no-body-progress window is 45 seconds', () {
       expect(RufhClient().appendStallTimeout, const Duration(seconds: 45));
     });
@@ -862,7 +862,7 @@ void main() {
       expect(identical(capturedTrigger, trigger), isTrue);
     });
 
-    test('forwards a caller cancel through the composed trigger', () async {
+    test('forwards a caller cancel through the composed trigger (#163)', () async {
       // No whole-request cap: the caller's trigger is composed with the stall
       // watchdog, so completing the caller's trigger still ends the PATCH.
       final trigger = Completer<void>();

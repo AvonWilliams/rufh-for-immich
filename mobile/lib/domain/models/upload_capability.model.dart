@@ -23,7 +23,7 @@ class UploadCapability {
     return UploadCapability(
       mode: UploadCapabilityMode.values.byName(json['mode'] as String),
       maxAppendSize: json['maxAppendSize'] as int?,
-      // A value stored before this field existed has no
+      // RUFH-FIX [step 112]: a value stored before this field existed has no
       // key, which must deserialize to false.
       resumeRecover: json['resumeRecover'] as bool? ?? false,
     );

@@ -35,7 +35,7 @@ class RufhUploadWorker {
   final RufhUploadRepository _uploads;
 
   /// The app's local asset rows, for repairing a stale cached checksum
-  /// . Optional: a worker built without it (share intent, tests)
+  /// (issue #174). Optional: a worker built without it (share intent, tests)
   /// skips the repair.
   final LocalAssetRepository? _localAssets;
   final RufhClient _client;
@@ -46,7 +46,7 @@ class RufhUploadWorker {
   final Stopwatch Function() stopwatchFactory;
 
   /// Smallest adaptive piece. Only a test injects a smaller value so a
-  /// Handful of bytes can exercise every step.
+  /// handful of bytes can exercise every step (issue #165).
   final int minPieceSize;
 
   /// Wait between retries of a HEAD that itself failed (network still down
@@ -55,7 +55,7 @@ class RufhUploadWorker {
 
   /// Rollback sizes tried, in order, when a checksum-mismatched upload is
   /// kept. Injectable only so a test can exercise every tier with small files;
-  /// A test pins these production values .
+  /// a test pins these production values (RUFH-FIX [step 118]).
   static const List<int> defaultRecoveryRollbackTiers = [
     64 * 1024,
     256 * 1024,
@@ -75,7 +75,7 @@ class RufhUploadWorker {
   /// PATCH failures or 409s whose re-sync HEAD shows no progress past the
   /// furthest offset reached before the run gives up, so a server or proxy
   /// that keeps rejecting the PATCH while answering HEAD cannot wedge a worker
-  /// Slot.
+  /// slot (issues #143, #147).
   static const int _maxStalledAppends = 5;
 
   Future<UploadResult> run({
@@ -94,8 +94,8 @@ class RufhUploadWorker {
     String? checksum,
     required Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
-    // Re-exports the file when the temporary copy it was
-    // Read from has been deleted. Optional: without it the worker
+    // RUFH-FIX [step 149]: re-exports the file when the temporary copy it was
+    // read from has been deleted (issue #179). Optional: without it the worker
     // behaves exactly as before.
     Future<File?> Function()? reacquireFile,
     required String logContext,
@@ -105,21 +105,21 @@ class RufhUploadWorker {
     // distinct keys or the still would discard the video's reservation.
     final key = reservationKey ?? deviceAssetId;
     final serverEndpoint = Store.get(StoreKey.serverEndpoint);
-    // The cached capability is read once per upload and
+    // RUFH-FIX [step 117]: the cached capability is read once per upload and
     // passed to every append, so the server keeps a checksum-mismatched upload
     // instead of deleting it.
     final capability = UploadCapabilityService().cached();
     final piece = pieceSize(capability?.maxAppendSize);
-    // One sizer per upload run. A worker pool shares this
+    // RUFH-FIX [step 133]: one sizer per upload run. A worker pool shares this
     // instance across concurrent uploads, so a piece learned by one asset must
     // not size another asset's pieces.
     final sizer = RufhPieceSizer(start: piece, ceiling: piece, floor: minPieceSize);
     final resumeRecover = capability?.resumeRecover ?? false;
 
     try {
-      // The worker is handed a path into the app's own
+      // RUFH-FIX [step 149]: the worker is handed a path into the app's own
       // temporary export directory, which its cache cleanup can delete between
-      // Runs. Re-acquire the file and carry on with the same
+      // runs (issue #179). Re-acquire the file and carry on with the same
       // reservation instead of failing the item.
       final initial = await _statOrReacquire(file, reacquireFile, deviceAssetId);
       var currentFile = initial.file;
@@ -165,9 +165,9 @@ class RufhUploadWorker {
       // The file changed since CREATE: discard the old reservation and start
       // fresh. An unconfirmed discard keeps the row and defers the item:
       // creating now could leave two reservations for one asset and leak the
-      // Old one. The stored endpoint is not compared: a switch from
+      // old one (issue #137). The stored endpoint is not compared: a switch from
       // one URL to another on the same server must resume, not restart
-      // A genuinely different server answers 404 to the HEAD.
+      // (issue #173); a genuinely different server answers 404 to the HEAD.
       if (row != null) {
         final source = await _sourceCheck(row, fileSize, currentFile);
         if (source.changed) {
@@ -184,9 +184,9 @@ class RufhUploadWorker {
             );
           }
           row = null;
-          // The reservation was created from the caller's
+          // RUFH-FIX [step 139]: the reservation was created from the caller's
           // cached checksum. Start the replacement with the file's current
-          // SHA-1 so the run settles without a second full send.
+          // SHA-1 so the run settles without a second full send (issue #174).
           if (source.checksum != null) {
             base64Sha1 = source.checksum!;
           }
@@ -201,7 +201,7 @@ class RufhUploadWorker {
         int offset;
         if (row == null) {
           final created = await _create(assetData, fileSize, base64Sha1, abortTrigger);
-          // A duplicate answer names an asset by the checksum
+          // RUFH-FIX [#120]: a duplicate answer names an asset by the checksum
           // this run sent. When that checksum came from the caller's cache and
           // the file no longer matches it, the asset is the file's old version,
           // not this one; accepting it would report the edited file as uploaded
@@ -230,12 +230,12 @@ class RufhUploadWorker {
             case RufhStatus.incomplete:
               uploadId = created.uploadId!;
               offset = created.offset ?? 0;
-              // A duplicate reservation carries the length
+              // RUFH-FIX [step 148]: a duplicate reservation carries the length
               // it was created with. When that length differs from this file,
               // the reservation belongs to other content (a file changed in
               // place behind a stale cached checksum) and no number of retries
               // can finish it: take the #174 fresh-checksum restart now instead
-              // Of sending into a 460. A failed or busy HEAD keeps
+              // of sending into a 460 (issue #114). A failed or busy HEAD keeps
               // today's behaviour.
               if (created.status == RufhStatus.incomplete) {
                 final head = await _getOffset(uploadId, abortTrigger);
@@ -273,7 +273,7 @@ class RufhUploadWorker {
               await _upsert(key, serverEndpoint, uploadId, fileSize, base64Sha1, fileMtime, livePhotoVideoId);
               // The reservation is stored now; without this the check after
               // the append loop never runs for a fresh create, and a create
-              // That reports the whole file re-POSTs forever.
+              // that reports the whole file re-POSTs forever (issue #145).
               row = await _uploads.getByLocalAssetId(key);
               _logger.info(
                 'upload.create deviceAssetId=$deviceAssetId uploadId=$uploadId uploadLength=$fileSize '
@@ -287,7 +287,7 @@ class RufhUploadWorker {
             case RufhStatus.legacyFallback:
               // A 404 falls back for this item only: a RUFH server in
               // maintenance mode also 404s, so it must not switch the server
-              // To legacy for good.
+              // to legacy for good (issue #146).
               if (created.statusCode != 404) {
                 await UploadCapabilityService().markLegacy();
               }
@@ -295,7 +295,7 @@ class RufhUploadWorker {
             case RufhStatus.alreadyCompleted:
               // An asset with this checksum already exists on the server.
               // Answer like the legacy upload's duplicate: success with the
-              // Existing asset's id.
+              // existing asset's id (issue #150).
               final existingId = await _client.findExistingAsset(base64Sha1, abortTrigger: abortTrigger);
               if (existingId != null) {
                 _logger.info('upload.duplicate deviceAssetId=$deviceAssetId assetId=$existingId');
@@ -303,15 +303,15 @@ class RufhUploadWorker {
               }
               return UploadResult.error(statusCode: 400, errorMessage: 'Asset already uploaded');
             case RufhStatus.tooManyUploads:
-              // The server supports RUFH and is enforcing
+              // RUFH-FIX [step 170]: the server supports RUFH and is enforcing
               // its cap of unfinished uploads; no reservation was created. The
               // legacy path is only for servers without RUFH, so the item waits
-              // For the next run.
+              // for the next run (issue #121).
               _logger.info('upload.defer deviceAssetId=$deviceAssetId reason=too-many-unfinished');
               return UploadResult.deferred(reason: 'Too many unfinished uploads on the server; the next run retries');
             case RufhStatus.quotaExceeded:
               // Recognised by problem type or the legacy message; the run stops
-              // On the flag as well as the text.
+              // on the flag as well as the text (issues #151, #160).
               return UploadResult.error(
                 statusCode: 400,
                 errorMessage: 'Quota has been exceeded!',
@@ -327,8 +327,8 @@ class RufhUploadWorker {
           uploadId = row.uploadUrl;
           final head = await _getOffset(uploadId, abortTrigger);
           _logHead(deviceAssetId, uploadId, head);
-          // The row may have been created against a
-          // Different endpoint. Adopt the stored id only when the
+          // RUFH-FIX [step 130]: the row may have been created against a
+          // different endpoint (issue #173). Adopt the stored id only when the
           // answer describes this file: same upload length and an offset
           // inside it. The test runs before the switch for every HEAD answer,
           // including a completed one; otherwise a 204 for a foreign file
@@ -340,7 +340,7 @@ class RufhUploadWorker {
           // offset is also inside the range, passes this test and is adopted.
           // A HEAD answer carries no digest, so the mismatch then surfaces at
           // the completed PATCH: the server answers 460, the checksum ladder
-          // recreates the upload, and the row ends on this server.
+          // recreates the upload (step 114), and the row ends on this server.
           // Adding a digest to the HEAD contract would let this test reject it
           // earlier.
           final headLength = head.uploadLength;
@@ -371,7 +371,7 @@ class RufhUploadWorker {
             case RufhStatus.legacyFallback:
               // The route is gone, so release the reservation (best-effort: the
               // server may not implement DELETE) and drop the row before the
-              // Caller retries the file through the legacy uploader.
+              // caller retries the file through the legacy uploader (issue #159).
               await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
               await _uploads.deleteByLocalAssetId(key);
               await UploadCapabilityService().markLegacy();
@@ -408,8 +408,8 @@ class RufhUploadWorker {
               onProgress: onProgress == null ? null : (bytes, _) => onProgress(offset + bytes, fileSize),
             );
           } on FileSystemException catch (error) {
-            // The export was deleted between the stat and
-            // The first piece read. Re-acquire it once and resume
+            // RUFH-FIX [step 149]: the export was deleted between the stat and
+            // the first piece read (issue #179). Re-acquire it once and resume
             // the same upload from the offset the server already reported.
             if (reacquired || !_isMissingFile(error) || reacquireFile == null) {
               rethrow;
@@ -462,16 +462,16 @@ class RufhUploadWorker {
 
           _logger.info(
             'upload.append deviceAssetId=$deviceAssetId uploadId=$uploadId offset=$offset pieceBytes=${end - offset + 1} isLast=${end == fileSize - 1} status=${result.status.name}'
-            // Name what a failed append got back.
+            // RUFH-FIX [step 173]: name what a failed append got back (issue #188).
             '${result.statusCode == null ? '' : ' httpStatus=${result.statusCode}'}'
             '${result.detail == null ? '' : ' detail=${result.detail}'}',
           );
 
           switch (result.status) {
             case RufhStatus.appended:
-              // A piece that took 60 s is throughput
+              // RUFH-FIX [step 129]: a piece that took 60 s is throughput
               // evidence even when the server accepted it; otherwise it is a
-              // Clean piece and four in a row grow the piece back.
+              // clean piece and four in a row grow the piece back (issue #165).
               if (watch.elapsed >= rufhSlowPiece) {
                 final before = sizer.current;
                 sizer.shrink(sent: end - offset + 1);
@@ -483,7 +483,7 @@ class RufhUploadWorker {
               }
               offset = end + 1;
               // Progress clears the busy budget: only consecutive 503s with no
-              // Accepted append in between count towards the bound.
+              // accepted append in between count towards the bound (issue #161).
               counters.busy = 0;
               if (offset > counters.furthest) {
                 counters.furthest = offset;
@@ -502,7 +502,7 @@ class RufhUploadWorker {
               if (head.status == RufhStatus.appended) {
                 // Same no-progress budget as the failure branch: a 409 whose
                 // HEAD never moves past the furthest offset must not loop
-                // Forever.
+                // forever (issue #147).
                 final resumed = head.offset ?? offset;
                 if (resumed > counters.furthest) {
                   counters.furthest = resumed;
@@ -534,7 +534,7 @@ class RufhUploadWorker {
                 );
               }
             case RufhStatus.checksumMismatch:
-              // Keep-on-460 leaves the upload and its row
+              // RUFH-FIX [step 118]: keep-on-460 leaves the upload and its row
               // in place, so recover it: re-validate the source, roll back the
               // damaged tail in bounded steps, or cleanly restart when it
               // cannot be rescued.
@@ -556,9 +556,9 @@ class RufhUploadWorker {
               );
               switch (recovered.outcome) {
                 case _RecoveryOutcome.success:
-                  // A recovered upload is a completed
+                  // RUFH-FIX [step 121]: a recovered upload is a completed
                   // upload, so it logs the same one `upload.done` line as the
-                  // Normal path. The recovery already deleted the
+                  // normal path (issue #170). The recovery already deleted the
                   // row, and `succeed` only logs and builds the result.
                   return succeed(uploadId, recovered.result!.remoteAssetId);
                 case _RecoveryOutcome.deferred:
@@ -596,7 +596,7 @@ class RufhUploadWorker {
               // this checksum appeared while the upload ran, the server removed
               // the upload. Look the asset up as the create path does; without
               // it report an error, so a wrong id is never stored and the next
-              // Run's create finds the duplicate.
+              // run's create finds the duplicate (issue #152).
               final existingId = await _client.findExistingAsset(base64Sha1, abortTrigger: abortTrigger);
               if (existingId != null) {
                 return succeed(uploadId, existingId);
@@ -605,7 +605,7 @@ class RufhUploadWorker {
             case RufhStatus.busy:
               // A busy PATCH is retried, but only a bounded number of times:
               // a server or proxy that keeps answering 503 would otherwise
-              // Wedge this worker slot. Fail the item and keep the
+              // wedge this worker slot (issue #158). Fail the item and keep the
               // reservation so a later run HEAD-resumes.
               if (++counters.busy >= _maxStalledAppends) {
                 return UploadResult.error(
@@ -617,13 +617,13 @@ class RufhUploadWorker {
             case RufhStatus.legacyFallback:
               // The route is gone, so release the reservation (best-effort: the
               // server may not implement DELETE) and drop the row before the
-              // Caller retries the file through the legacy uploader.
+              // caller retries the file through the legacy uploader (issue #159).
               await _client.cancel(uploadId: uploadId, abortTrigger: abortTrigger);
               await _uploads.deleteByLocalAssetId(key);
               await UploadCapabilityService().markLegacy();
               return UploadResult.legacyFallback();
             case RufhStatus.failure:
-              // A 413 means this piece did not fit. Halve
+              // RUFH-FIX [step 131]: a 413 means this piece did not fit. Halve
               // it and resend without spending the stalled budget, which is
               // for a server that makes no progress. Nothing refreshes the
               // cached capability on a 413, so the ceiling cannot shrink; only
@@ -640,10 +640,10 @@ class RufhUploadWorker {
               }
               // A transport cut (no status code) is rate evidence: the link
               // could not carry the piece, so halve it for the next attempt.
-              // So is any other status left unclassified
+              // RUFH-FIX [step 172]: so is any other status left unclassified
               // here, such as a proxy's own error page after it dropped the
               // piece (Cloudflare cuts a request at about two minutes and the
-              // Client then gets a status, ). A 413 at the floor
+              // client then gets a status, issue #187). A 413 at the floor
               // has nothing left to halve.
               if (result.statusCode != 413) {
                 final before = sizer.current;
@@ -683,15 +683,15 @@ class RufhUploadWorker {
                 errorMessage: result.detail ?? 'Upload failed (${result.status.name})',
               );
             case RufhStatus.stalled:
-              // No body progress for the whole stall
+              // RUFH-FIX [step 128]: no body progress for the whole stall
               // window. Not a failure and not a cancel: keep the reservation
               // and the server upload, and let the next run HEAD-resume
-              // .
+              // (issue #164).
               _logger.warning('upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=append-stalled');
               return UploadResult.deferred(reason: 'Upload stalled; the next run resumes it');
             case RufhStatus.quotaExceeded:
               // A quota rejection can arrive on any PATCH that crosses the
-              // Limit; stop the run the same way a create does.
+              // limit; stop the run the same way a create does (issue #160).
               return UploadResult.error(
                 statusCode: 400,
                 errorMessage: 'Quota has been exceeded!',
@@ -717,7 +717,7 @@ class RufhUploadWorker {
           if (head.status == RufhStatus.appended && head.offset == fileSize) {
             // The server holds every byte but never finalised the upload (a
             // failed completion or a crash during the final re-hash). An empty
-            // PATCH with Upload-Complete: ?1 finishes it.
+            // PATCH with Upload-Complete: ?1 finishes it (issue #148).
             final done = await _client.append(
               uploadId: uploadId,
               offset: fileSize,
@@ -738,7 +738,7 @@ class RufhUploadWorker {
               return UploadResult.deferred(reason: 'Upload stalled; the next run resumes it');
             }
             if (done.status == RufhStatus.checksumMismatch) {
-              // The completing PATCH itself can be the one
+              // RUFH-FIX [step 119]: the completing PATCH itself can be the one
               // that finds the kept upload corrupt (B2). Enter the same
               // recovery entry point the append loop uses.
               final recovered = await _recoverFromChecksumMismatch(
@@ -759,8 +759,8 @@ class RufhUploadWorker {
               );
               switch (recovered.outcome) {
                 case _RecoveryOutcome.success:
-                  // Same completion marker as the normal
-                  // Path for a recovered completing PATCH.
+                  // RUFH-FIX [step 121]: same completion marker as the normal
+                  // path for a recovered completing PATCH (issue #170).
                   return succeed(uploadId, recovered.result!.remoteAssetId);
                 case _RecoveryOutcome.deferred:
                   return recovered.result!;
@@ -800,7 +800,7 @@ class RufhUploadWorker {
     }
   }
 
-  /// Checksum-mismatch recovery, one entry point for every
+  /// RUFH-FIX [step 118]: checksum-mismatch recovery, one entry point for every
   /// 460 site. Re-validate the source first (R1), then roll the damaged tail
   /// back in bounded steps, or cleanly restart when the upload cannot be
   /// rescued. Returns the next step for the run loop.
@@ -834,7 +834,7 @@ class RufhUploadWorker {
         final discarded = await _discard(key, row, abortTrigger);
         if (discarded == RufhCancelResult.unknown) {
           // No create while the old reservation may survive, and no ladder: the
-          // Next run retries the DELETE with the row intact.
+          // next run retries the DELETE with the row intact (issue #137).
           _logger.warning(
             'upload.defer deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=unconfirmed-cancel',
           );
@@ -845,8 +845,8 @@ class RufhUploadWorker {
             ),
           );
         }
-        // The check already computed the fresh SHA-1; the
-        // Restart uses it without a second pass over the file.
+        // RUFH-FIX [step 139]: the check already computed the fresh SHA-1; the
+        // restart uses it without a second pass over the file (issue #174).
         if (source.checksum == null) {
           return _RecoveryResult(
             outcome: _RecoveryOutcome.failed,
@@ -1043,10 +1043,10 @@ class RufhUploadWorker {
                 result: UploadResult.success(remoteAssetId: appended.assetId ?? uploadId),
               );
             case RufhStatus.alreadyCompleted:
-              // A ladder resend can find the upload already
+              // RUFH-FIX [step 147]: a ladder resend can find the upload already
               // completed and removed, exactly as an append can; answer it the
               // way the main loop does, so the run ends in success instead of
-              // An item error.
+              // an item error (issue #115).
               await _uploads.deleteByLocalAssetId(key);
               final existingId = await _client.findExistingAsset(checksum, abortTrigger: abortTrigger);
               if (existingId != null) {
@@ -1113,7 +1113,7 @@ class RufhUploadWorker {
               }
             case RufhStatus.stalled:
               // The ladder resend stalled: leave the upload and the row for the
-              // Next run, no clean restart.
+              // next run, no clean restart (issue #164).
               _logger.warning('upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=ladder-stalled');
               return _RecoveryResult(
                 outcome: _RecoveryOutcome.deferred,
@@ -1206,10 +1206,10 @@ class RufhUploadWorker {
         await _uploads.deleteByLocalAssetId(key);
         return _recoverySuccess(uploadId);
       case RufhCancelResult.unknown:
-        // Never create while the old reservation may
+        // RUFH-FIX [step 137]: never create while the old reservation may
         // survive on the server. Keep the row and defer, so the next run
         // retries the cancel with the upload id intact, as the discard path
-        // Already does.
+        // already does (issue #137 rule).
         _logger.warning('upload.defer uploadId=$uploadId reason=unconfirmed-cancel');
         return _RecoveryResult(
           outcome: _RecoveryOutcome.deferred,
@@ -1261,8 +1261,8 @@ class RufhUploadWorker {
     return const RufhResult(RufhStatus.busy);
   }
 
-  /// One format for every logged HEAD answer; [reason]
-  /// Marks a HEAD sent inside the append loop to recover the offset.
+  /// RUFH-FIX [step 173]: one format for every logged HEAD answer; [reason]
+  /// marks a HEAD sent inside the append loop to recover the offset (issue #188).
   void _logHead(String deviceAssetId, String uploadId, RufhResult head, {String? reason}) {
     _logger.info(
       'upload.head deviceAssetId=$deviceAssetId uploadId=$uploadId offset=${head.offset} complete=${head.status == RufhStatus.completed} status=${head.status.name}'
@@ -1290,14 +1290,14 @@ class RufhUploadWorker {
     return const RufhResult(RufhStatus.busy);
   }
 
-  /// True when [error] is the OS saying the file is gone.
+  /// RUFH-FIX [step 149]: true when [error] is the OS saying the file is gone.
   /// A missing path has to be treated as re-acquirable; any other file error
   /// (permissions, I/O) is a real failure.
   static bool _isMissingFile(Object error) =>
       error is PathNotFoundException || (error is FileSystemException && error.osError?.errorCode == 2);
 
-  /// Stats [file], asking the caller for a fresh export
-  /// Once when the temporary file has been deleted. `File.stat`
+  /// RUFH-FIX [step 149]: stats [file], asking the caller for a fresh export
+  /// once when the temporary file has been deleted (issue #179). `File.stat()`
   /// reports a missing path as [FileSystemEntityType.notFound] instead of
   /// throwing, so both shapes are handled. With no fresh export the original
   /// (missing) stat is returned, so the run fails exactly as it did before.
@@ -1355,17 +1355,17 @@ class RufhUploadWorker {
   /// SHA-1, or null when it cannot be hashed. Size is a cheap filter; the SHA-1
   /// is the authority. The mtime is not compared: on iOS the file is a temporary
   /// export that is deleted after each asset and re-exported with a new mtime on
-  /// The next run.
+  /// the next run (issue #144).
   Future<({bool changed, String? checksum})> _sourceCheck(RufhUploadEntityData row, int fileSize, File file) async {
     final fresh = await _hashFileSha1(file);
     return (changed: fileSize != row.uploadLength || fresh != row.checksum, checksum: fresh);
   }
 
-  /// The caller's checksum came from the local asset row,
+  /// RUFH-FIX [step 140]: the caller's checksum came from the local asset row,
   /// which is written once and never recomputed. When this run proves it stale,
   /// write the file's current SHA-1 back through the same repository the hash
   /// service uses, so later runs and the standard upload see the right value
-  /// .
+  /// (issue #174).
   Future<void> _repairCachedChecksum(String localAssetId, String? cached, String? fresh) async {
     if (_localAssets == null || cached == null || fresh == null || fresh == cached) {
       return;
@@ -1378,7 +1378,7 @@ class RufhUploadWorker {
   /// is dropped only once the server confirms it: an unconfirmed cancel keeps
   /// the row with its upload id, so the next run can retry the DELETE instead of
   /// leaking the reservation and its quota until the server's stale cleanup
-  /// . Retries an unknown answer once, like `_cleanRestart`.
+  /// (issue #137). Retries an unknown answer once, like `_cleanRestart`.
   Future<RufhCancelResult> _discard(String deviceAssetId, RufhUploadEntityData row, Future<void>? abortTrigger) async {
     _logger.info('upload.cancel deviceAssetId=$deviceAssetId uploadId=${row.uploadUrl} reason=stale-or-changed');
     var cancelled = await _client.cancel(uploadId: row.uploadUrl, abortTrigger: abortTrigger);
@@ -1429,7 +1429,7 @@ class RufhUploadWorker {
 }
 
 /// Mutable per-run append counters, shared by the append loop and the
-/// Checksum-mismatch recovery .
+/// checksum-mismatch recovery (RUFH-FIX [step 118]).
 class _AppendCounters {
   _AppendCounters(this.furthest);
 

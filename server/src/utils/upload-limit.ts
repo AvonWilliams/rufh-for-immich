@@ -1,7 +1,7 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 
-// Limits how many callers may be inside the per-upload lock (`DatabaseRepository.withUuidLock`)
-// Of one process at the same time, holding the lock OR waiting for it. Every such caller keeps one pooled
+// RUFH-FIX [step 29]: limits how many callers may be inside the per-upload lock (`DatabaseRepository.withUuidLock`)
+// of one process at the same time, holding the lock OR waiting for it (issue #9). Every such caller keeps one pooled
 // database connection for the whole request (the lock belongs to a database session) and needs a second one from the
 // same pool for each of its queries. POST, PATCH, HEAD and DELETE of `/upload` all take the lock, so 10 of them in
 // flight on one API process took every connection: none could run its first query, none gave its connection back,
@@ -21,7 +21,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 //   queue (`backgroundTask`) runs 5 jobs at a time by default, which fits; above that the extra jobs fail with this
 //   error and the next nightly run picks their uploads up again.
 //
-// TODO: provisional, like the upload lock timeout: mertalev needs to decide the final design. Alternatives not
+// TODO: provisional, like the lock timeout of step 14: mertalev needs to decide the final design. Alternatives not
 // taken: (b) run the queries of the callback on the reserved connection (one connection per upload and no stall, but
 // every repository call inside the lock has to be given the connection); (c) a separate small pool for the upload
 // locks (more connections to Postgres); (d) no database session for the lock at all (a lock in Redis, a lease column
@@ -29,7 +29,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 // of answering 503 at once (timers, and a request that waits must be dropped when its client goes away).
 // Limits: an upload request keeps its place while its body arrives, so 5 slow uploads make the process answer 503 to
 // every other upload request (the rest of the API keeps working); the count is per process, not per user.
-// On the upload routes this 503 carries a `Retry-After` header, see utils/upload-retry.ts
+// RUFH-FIX [step 31]: on the upload routes this 503 carries a `Retry-After` header, see utils/upload-retry.ts
 export const UPLOAD_LOCK_LIMIT = 5;
 
 export type UploadLockLimit = <R>(run: () => Promise<R>) => Promise<R>;

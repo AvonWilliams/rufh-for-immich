@@ -1,7 +1,7 @@
 import Foundation
 import native_video_player
 
-// RUFH-APP-ID: own keychain label, so the fork and the official app cannot fight over one item.
+// RUFH-APP-ID (#177): own keychain label, so the fork and the official app cannot fight over one item.
 let CLIENT_CERT_LABEL = "app.alextran.immich.rufh.client_identity"
 let HEADERS_KEY = "immich.request_headers"
 let SERVER_URLS_KEY = "immich.server_urls"

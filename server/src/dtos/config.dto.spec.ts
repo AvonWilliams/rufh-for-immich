@@ -119,8 +119,8 @@ describe('passkey config', () => {
   });
 });
 
-// The checksum-recovery flag is optional with a default, so a stored config row written before
-// The field existed still loads
+// RUFH-FIX [step 97]: the checksum-recovery flag is optional with a default, so a stored config row written before
+// the field existed still loads (issue #103)
 describe('backup.upload.resumeRecover', () => {
   it('should default to true', () => {
     expect(defaults.backup.upload.resumeRecover).toBe(true);

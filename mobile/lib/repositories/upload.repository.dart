@@ -66,8 +66,8 @@ class UploadRepository {
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
     Client? httpClient,
-    // Set only when this POST is a real RUFH fallback, so
-    // The server can tell it apart from the stock path.
+    // RUFH-FIX [step 125]: set only when this POST is a real RUFH fallback, so
+    // the server can tell it apart from the stock path (server issue #67).
     String? fallbackReason,
   }) async {
     final String savedEndpoint = Store.get(StoreKey.serverEndpoint);
@@ -173,13 +173,13 @@ class UploadResult {
   final bool isLegacyFallback;
 
   /// The item was not uploaded and must not be treated as failed either: the
-  /// Local reservation is kept and the next run retries it.
+  /// local reservation is kept and the next run retries it (issues #137, #164).
   /// Callers log it and leave the item for the next backup run.
   final bool isDeferred;
 
   /// The server rejected the upload because the user's quota is full. Set from
   /// the problem `type` or the legacy message, so old and new servers both
-  /// Stop the backup run.
+  /// stop the backup run (issues #151, #160).
   final bool isQuotaExceeded;
 
   final String? remoteAssetId;
@@ -219,7 +219,7 @@ class UploadResult {
 
   /// The item was left for the next run. Not an error and not a cancellation:
   /// no reservation was released and no asset was created, so the caller must
-  /// Not count it as a failure.
+  /// not count it as a failure (issue #137).
   factory UploadResult.deferred({String? reason}) {
     return UploadResult(isSuccess: false, isCancelled: false, isDeferred: true, errorMessage: reason);
   }

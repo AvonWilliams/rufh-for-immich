@@ -522,7 +522,7 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case AssetEditRepository:
     case AssetFileRepository:
     case AssetJobRepository:
-    case AssetUploadRepository: // Medium tests use the real repository for unfinished uploads
+    case AssetUploadRepository: // RUFH-FIX [step 15]: medium tests use the real repository for unfinished uploads
     case ClusterGroupRepository:
     case DuplicateRepository:
     case IntegrityRepository:

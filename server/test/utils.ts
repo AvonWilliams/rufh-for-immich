@@ -342,7 +342,7 @@ export const getMocks = () => {
     assetEdit: automock(AssetEditRepository),
     assetFile: automock(AssetFileRepository),
     assetJob: automock(AssetJobRepository),
-    // Mock of the repository for unfinished uploads, in the same position as in BaseService
+    // RUFH-FIX [step 15]: mock of the repository for unfinished uploads, in the same position as in BaseService
     assetUpload: automock(AssetUploadRepository),
     authChallenge: automock(AuthChallengeRepository),
     clusterGroup: automock(ClusterGroupRepository),
@@ -505,7 +505,7 @@ const templateName = 'mich';
 
 const withDatabase = (url: string, name: string) => url.replace(`/${templateName}`, () => `/${name}`);
 
-// An optional `log` hook lets a test capture the SQL a query emits (e.g. to pin a transaction whose
+// RUFH-FIX [#55]: an optional `log` hook lets a test capture the SQL a query emits (e.g. to pin a transaction whose
 // statements are normally hidden behind a data-dependent branch).
 export const getKyselyDB = async (suffix?: string, log?: KyselyConfig['log']): Promise<Kysely<DB>> => {
   const testUrl = process.env.IMMICH_TEST_POSTGRES_URL!;

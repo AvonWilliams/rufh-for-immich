@@ -22,14 +22,14 @@ type MigrationStatus = {
 
 @Injectable()
 export class CliService extends BaseService {
-  // `immich-admin rufh-doctor`: the fork's layout and its unfinished uploads
+  // RUFH-FIX [step 181]: `immich-admin rufh-doctor` (issue #193): the fork's layout and its unfinished uploads
   async rufhReport() {
     const state = await this.databaseRepository.getRufhState();
     const present = await Promise.all(state.uploads.map(({ path }) => this.storageRepository.checkFileExists(path)));
     return { ...state, presentFiles: present.filter(Boolean).length };
   }
 
-  // `immich-admin rufh-purge`: deletes the files of unfinished uploads, then the
+  // RUFH-FIX [step 181]: `immich-admin rufh-purge` (issue #193): deletes the files of unfinished uploads, then the
   // fork's schema. A file is deleted only when its path is inside the upload folder, so a bad row can never point the
   // purge at anything else. The old layout (fork records still in Immich's track) is refused: starting this fork once
   // moves it first. Immich's own usage job recalculates storage quotas afterwards.

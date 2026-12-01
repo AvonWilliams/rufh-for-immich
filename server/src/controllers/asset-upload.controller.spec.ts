@@ -41,7 +41,7 @@ describe(AssetUploadController.name, () => {
   beforeAll(async () => {
     ctx = await controllerSetup(AssetUploadController, [
       { provide: AssetUploadService, useValue: service },
-      // The upload interceptor counts the lock refusals
+      // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
       { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
     ]);
     return () => ctx.close();
@@ -273,7 +273,7 @@ describe(AssetUploadController.name, () => {
       expect(dto.assetData.filename).toBe('photo_été.jpg');
     });
 
-    // Like the legacy upload, the asset data may carry a visibility
+    // RUFH-FIX step 64: like the legacy upload, the asset data may carry a visibility (issue #78)
     it('should pass the visibility from the asset data', async () => {
       await request(ctx.getHttpServer())
         .post('/upload')
@@ -647,7 +647,7 @@ describe(AssetUploadController.name, () => {
     });
   });
 
-  // The two 503 answers of the upload lock tell the client when to ask again. The
+  // RUFH-FIX [step 31]: the two 503 answers of the upload lock tell the client when to ask again (issue #6). The
   // service is mocked and fails the way the lock fails; the answer is written by the real exception filter.
   describe('Retry-After', () => {
     const uploadId = factory.uuid();
@@ -659,7 +659,7 @@ describe(AssetUploadController.name, () => {
     beforeAll(async () => {
       app = await controllerSetup(AssetUploadController, [
         { provide: AssetUploadService, useValue: service },
-        // The upload interceptor counts the lock refusals
+        // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
         { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
         { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
@@ -716,7 +716,7 @@ describe(AssetUploadController.name, () => {
       {
         cause: 'the upload limit',
         message: 'Too many uploads are running, try again later',
-        // the real error once seen: a limit of 0 turns every caller away
+        // the real error of step 29: a limit of 0 turns every caller away
         create: () => createUploadLockLimit(0)(() => Promise.resolve()).catch((error: unknown) => error),
       },
     ];

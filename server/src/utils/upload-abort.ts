@@ -1,7 +1,7 @@
 import type { Readable } from 'node:stream';
 
-// Decides whether an `UploadAbort` event applies to a request that is receiving upload data
-// . The event applies when it is newer than the request. An event from this process carries a Date. An
+// RUFH-FIX [step 27]: decides whether an `UploadAbort` event applies to a request that is receiving upload data
+// (issue #24). The event applies when it is newer than the request. An event from this process carries a Date. An
 // event from another API process went through `JSON.stringify` in the Redis adapter of socket.io (`serverSideEmit`),
 // so its time arrives as an ISO string; `string > Date` is always false, and a request held by another process was
 // never aborted. The time is converted here, on receipt, and the message itself stays as it was, so API processes
@@ -13,7 +13,7 @@ import type { Readable } from 'node:stream';
 export const isUploadAbortNewer = (abortTime: Date | string, startTime: Date): boolean =>
   new Date(abortTime).getTime() > startTime.getTime();
 
-// A request that the upload service holds for an upload, with its phase (, design item
+// RUFH-FIX [step 28]: a request that the upload service holds for an upload, with its phase (issue #40, design item
 // S8). It is "receiving" until its body has ended and "completing" from then on: it writes out and flushes its file
 // and, when it was the last part, compares the checksum and turns the upload into an asset. A HEAD, a DELETE, a new
 // PATCH or an `UploadAbort` event from another API process may abort only a request that is still receiving; the
@@ -25,13 +25,13 @@ export const isUploadAbortNewer = (abortTime: Date | string, startTime: Date): b
 // `req.readableEnded` instead of storing a phase; only tests and a comment; run the completion as a job.
 // Limit: a request that has received all its bytes but has not emitted 'end' yet still counts as receiving. An abort
 // at that moment can lose the answer to the client, not the completion.
-// A request is put on the list before its handler's first database query, and the database clock that
+// RUFH-FIX [#80]: a request is put on the list before its handler's first database query, and the database clock that
 // orders it against an `UploadAbort` event is read one query later, so `startTime` can be missing for a moment. The
 // list's order is the order the requests arrived in, which is what orders them inside one process; the time is needed
 // only for an event from another process.
 export type HeldUploadRequest = { req: Readable; startTime?: Date; phase: 'receiving' | 'completing' };
 
-// What `registerRequest` puts in the list and what the request it displaced was. The caller aborts the
+// RUFH-FIX [#80]: what `registerRequest` puts in the list and what the request it displaced was. The caller aborts the
 // previous request once its ownership check has passed.
 export type UploadRequestRegistration = { held: HeldUploadRequest; previous?: HeldUploadRequest };
 

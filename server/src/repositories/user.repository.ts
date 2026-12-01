@@ -311,8 +311,8 @@ export class UserRepository {
     const query = this.db
       .updateTable('user')
       .set({
-        // The usage also holds the reservations of unfinished resumable uploads (charged at start,
-        // Released by remove), so the sync must count them or it erases them.
+        // RUFH-FIX step 58: the usage also holds the reservations of unfinished resumable uploads (charged at start,
+        // released by remove), so the sync must count them or it erases them (issue #73).
         quotaUsageInBytes: (eb) =>
           eb(
             eb

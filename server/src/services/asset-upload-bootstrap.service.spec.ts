@@ -5,7 +5,8 @@ import { getMocks } from 'test/utils.js';
 
 const MIB = 1024 * 1024;
 
-// The round-down granularity is the startup rollback, the same span the append path fsyncs at
+// RUFH-FIX step 84: the round-down granularity is the startup rollback, the same span the append path fsyncs at
+// (issue #94)
 const ROLLBACK = 1024 * 1024;
 
 const row = () => ({ id: factory.uuid(), ownerId: factory.uuid() });
@@ -54,8 +55,8 @@ describe(AssetUploadBootstrapService.name, () => {
       ]);
     });
 
-    // A file longer than its stored size is cut to that size and finished like a whole file; the
-    // Finalise job's checksum check decides whether it becomes an asset
+    // RUFH-FIX step 70: a file longer than its stored size is cut to that size and finished like a whole file; the
+    // finalise job's checksum check decides whether it becomes an asset (issue #66, case moved in from #41)
     it('should cut a file longer than its stored size to that size and queue the finalise job', async () => {
       const upload = row();
       const path = `/upload/${upload.id}/file.jpg`;
@@ -216,8 +217,8 @@ describe(AssetUploadBootstrapService.name, () => {
       expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
     });
 
-    // A row that cannot be locked still holds its bytes; when it later completes or is cancelled its
-    // Size is taken off the gauge, so it must have been counted here
+    // RUFH-FIX step 71: a row that cannot be locked still holds its bytes; when it later completes or is cancelled its
+    // size is taken off the gauge, so it must have been counted here (issue #81)
     it('should seed the gauge with a row whose upload lock cannot be taken', async () => {
       const locked = row();
       const other = row();

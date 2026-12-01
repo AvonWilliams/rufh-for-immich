@@ -13,22 +13,22 @@ import {
 
 export const IMMICH_SERVER_START = 'Immich Server is listening';
 
-// One span, used twice. An append request fsyncs the file at every multiple of this
+// RUFH-FIX step 84: one span, used twice (issue #94). An append request fsyncs the file at every multiple of this
 // size, so everything below the last multiple it reached is on disk; the startup pass truncates an unfinished file
 // down to that multiple, which discards exactly the span a host crash could leave unsynced. The two values must
 // stay equal: a rollback smaller than the sync interval would keep bytes that never reached the disk, and those
 // fail the completion checksum (460).
 export const UPLOAD_ROLLBACK_BYTES = 1024 * 1024; // 1 MiB
 
-// Caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes.
+// RUFH-FIX [step 119]: caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes.
 // The per-user caps apply once to the uploads the owner started and once to the uploads guests started through all
 // of the owner's shared links; the per-link caps apply to the uploads one link started.
-export const UPLOAD_MAX_OPEN_PER_USER = 50; // Provisional, for review
-export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional, for review
-export const UPLOAD_MAX_OPEN_PER_LINK = 10; // Provisional, for review
-export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional, for review
-// The largest declared Upload-Length a resumable start may claim: the per-user reservation cap,
-// Since a larger file could never be reserved anyway. Refused with 413 before anything is reserved.
+export const UPLOAD_MAX_OPEN_PER_USER = 50; // provisional, for review (issue #112)
+export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional, for review (issue #112)
+export const UPLOAD_MAX_OPEN_PER_LINK = 10; // provisional, for review (issue #112)
+export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional, for review (issue #112)
+// RUFH-FIX [step 133]: the largest declared Upload-Length a resumable start may claim: the per-user reservation cap,
+// since a larger file could never be reserved anyway. Refused with 413 before anything is reserved (issue #105).
 export const UPLOAD_MAX_SIZE = UPLOAD_MAX_RESERVED_BYTES_PER_USER;
 
 export const ErrorMessages = {

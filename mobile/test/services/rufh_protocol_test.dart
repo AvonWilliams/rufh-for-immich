@@ -70,7 +70,7 @@ void main() {
       expect(sizer.current, 1);
     });
 
-    // Growth adds half, not double.
+    // RUFH-FIX [step 174]: growth adds half, not double (issue #189).
     test('grows by half after four clean pieces, clamped at the ceiling', () {
       final sizer = RufhPieceSizer(start: 2 * 1024 * 1024, ceiling: 6 * 1024 * 1024);
 
@@ -157,7 +157,7 @@ void main() {
       expect(data.toStructuredDictionary(), contains('icloud-id="cloud-id"'));
     });
 
-    test('emits visibility as an sf-string only when set', () {
+    test('emits visibility as an sf-string only when set (issue #153)', () {
       const hidden = RufhAssetData(
         deviceAssetId: 'a',
         deviceId: 'd',
@@ -206,7 +206,7 @@ void main() {
       expect(dict.codeUnits.every((unit) => unit < 0x80), isTrue);
     });
 
-    test('carries the mobile-app metadata items as a JSON array in one member', () {
+    test('carries the mobile-app metadata items as a JSON array in one member (issue #69)', () {
       const data = RufhAssetData(
         deviceAssetId: 'a',
         deviceId: 'd',

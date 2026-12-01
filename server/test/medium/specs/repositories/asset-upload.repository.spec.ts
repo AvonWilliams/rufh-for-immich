@@ -59,7 +59,7 @@ const countAssets = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string
   return assets.length;
 };
 
-// Helpers for the cap tests below
+// RUFH-FIX [step 119]: helpers for the cap tests below (issue #112)
 const capLimits = (overrides: Partial<UploadCaps> = {}): UploadCaps => ({
   maxOpenPerUser: 1000,
   maxBytesPerUser: 2 ** 50,
@@ -102,7 +102,7 @@ beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
-// An unfinished upload is a row in `asset_upload` and becomes an asset only when `complete` runs.
+// RUFH-FIX [step 15]: an unfinished upload is a row in `asset_upload` and becomes an asset only when `complete` runs.
 // These tests prove against a real Postgres that nothing shows up in `asset` (or in the quota) before that moment.
 describe(AssetUploadRepository.name, () => {
   describe('create', () => {
@@ -119,13 +119,13 @@ describe(AssetUploadRepository.name, () => {
         checksum: upload.checksum,
         fileModifiedAt: upload.fileModifiedAt,
         createdAt: expect.any(Date),
-        // `get` also reads `updatedAt`, the last-activity column the remaining-lifetime
+        // RUFH-FIX [step 92]: `get` also reads `updatedAt`, the last-activity column the remaining-lifetime
         // answer counts from.
         updatedAt: expect.any(Date),
-        // Step 77 made `get` read the motion video for the completion check; the fixture
+        // RUFH-FIX [#99]: step 77 (#88) made `get` read the motion video for the completion check; the fixture
         // does not set one.
         livePhotoVideoId: null,
-        // `get` also reads the items the completion writes; this fixture has none.
+        // RUFH-FIX [step 144]: `get` also reads the items the completion writes (issue #69); this fixture has none.
         metadata: null,
       });
       await expect(sut.getByChecksum(user.id, upload.checksum)).resolves.toEqual({
@@ -166,8 +166,8 @@ describe(AssetUploadRepository.name, () => {
       await expect(sut.create({ ...newUpload(other.id), checksum: upload.checksum })).resolves.toBe('created');
     });
 
-    // An expected duplicate start is not a broken query, so no query dump, like the asset table's
-    // Checksum constraint
+    // RUFH-FIX step 67: an expected duplicate start is not a broken query, so no query dump, like the asset table's
+    // checksum constraint (issue #50)
     it('should not print the query dump for a duplicate upload, and only for it', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
@@ -190,8 +190,8 @@ describe(AssetUploadRepository.name, () => {
       }
     });
 
-    // A second start of a file that is already being uploaded reaches the checksum constraint,
-    // And so the address of the existing upload, before the quota is asked
+    // RUFH-FIX [step 130]: a second start of a file that is already being uploaded reaches the checksum constraint,
+    // and so the address of the existing upload, before the quota is asked (issue #113)
     it('should raise the checksum constraint, not refuse for quota, for a duplicate when the quota is nearly full', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser({ quotaSizeInBytes: 2 * 1234 - 1 });
@@ -243,10 +243,10 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // An upload records the shared link that started it, and survives the link's deletion with the
-  // Link cleared and the flag kept, so the cleanup can still find and cancel it.
-  // A caller cannot hold an unbounded number of unfinished uploads, or bytes, per user or per
-  // Link. The caps are checked under the owner lock, inside the same transaction as the insert.
+  // RUFH-FIX [step 113]: an upload records the shared link that started it, and survives the link's deletion with the
+  // link cleared and the flag kept, so the cleanup can still find and cancel it (issue #112, fix (a)).
+  // RUFH-FIX [step 119]: a caller cannot hold an unbounded number of unfinished uploads, or bytes, per user or per
+  // link. The caps are checked under the owner lock, inside the same transaction as the insert (issue #112).
   describe('caps', () => {
     it('should refuse the third open upload of a user and reserve nothing', async () => {
       const { ctx, sut } = setup();
@@ -375,11 +375,11 @@ describe(AssetUploadRepository.name, () => {
         .executeTakeFirstOrThrow();
       expect(row).toEqual({ sharedLinkId: null, startedByLink: true });
 
-      // An upload of a deleted link is now listed by `streamStale`, whose tests count every row
+      // RUFH-FIX [step 118]: an upload of a deleted link is now listed by `streamStale`, whose tests count every row
       await sut.remove(upload.id, user.id);
     });
 
-    // A guest reaches only the uploads its own link started; the owner reaches all of them
+    // RUFH-FIX [step 115]: a guest reaches only the uploads its own link started; the owner reaches all of them
     it('should scope get and getByChecksum to the shared link that started the upload', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
@@ -469,7 +469,7 @@ describe(AssetUploadRepository.name, () => {
       expect(metadata).toEqual([{ key: AssetMetadataKey.MobileApp, value: { iCloudId: 'icloud-1' } }]);
     });
 
-    // Like the legacy upload, the asset is created with the visibility the client sent
+    // RUFH-FIX step 64: like the legacy upload, the asset is created with the visibility the client sent (issue #78)
     it('should create the asset with the visibility stored on the upload', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
@@ -608,7 +608,7 @@ describe(AssetUploadRepository.name, () => {
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Hidden });
     });
 
-    // Like asset.util onBeforeLink, only a video on the timeline is hidden
+    // RUFH-FIX step 60: like asset.util onBeforeLink, only a video on the timeline is hidden (issue #75)
     it('should link but not hide a live photo video that is not on the timeline', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
@@ -655,7 +655,7 @@ describe(AssetUploadRepository.name, () => {
       expect(untouched).toEqual([{ visibility: AssetVisibility.Timeline }, { visibility: AssetVisibility.Timeline }]);
     });
 
-    // The generated `.sql` snapshot for `complete` only shows the `delete` because the SQL generator
+    // RUFH-FIX [#55]: the generated `.sql` snapshot for `complete` only shows the `delete` because the SQL generator
     // runs with a dummy id that matches no row, so the transaction short-circuits after the delete. This test pins
     // the real SQL of the full transaction, so the asset INSERT and the exif INSERT cannot be lost without a failure
     // here. (The quota is reserved at create, not charged here, so there is no quota UPDATE to pin.)
@@ -676,7 +676,7 @@ describe(AssetUploadRepository.name, () => {
 
       expect(queries).toEqual(
         expect.arrayContaining([
-          // The table is in the fork's schema `rufh`
+          // RUFH-FIX [step 177]: the table is in the fork's schema `rufh` (issue #193)
           expect.stringMatching(/^delete from "rufh"\."asset_upload"/),
           expect.stringMatching(/^insert into "asset" /),
           expect.stringMatching(/^insert into "asset_exif"/),
@@ -689,8 +689,8 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // The cleanup job carries the owner, so the stale lookup is scoped to the owner.
-  // Staleness is checked in the database (see streamStale), so a fresh upload returns nothing.
+  // RUFH-FIX [#54]: the cleanup job carries the owner, so the stale lookup is scoped to the owner.
+  // RUFH-FIX [#53]: staleness is checked in the database (see streamStale), so a fresh upload returns nothing.
   describe('getForCleanupJob', () => {
     it('should return the upload by id only when it is stale', async () => {
       const { ctx, sut } = setup();
@@ -709,14 +709,14 @@ describe(AssetUploadRepository.name, () => {
       await expect(sut.getForCleanupJob(fresh.id, user.id, 72)).resolves.toBeUndefined();
       await expect(sut.getForCleanupJob(randomUUID(), user.id, 72)).resolves.toBeUndefined();
 
-      // The stale upload must not outlive this test, or the later `streamStale` test (which streams
+      // RUFH-FIX [#56]: the stale upload must not outlive this test, or the later `streamStale` test (which streams
       // every stale upload, not just this user's) also sees it and its exact-length assertion fails.
       await sut.remove(stale.id, user.id);
       await sut.remove(fresh.id, user.id);
     });
   });
 
-  // The cleanup takes a guest's upload whose link can no longer take it, whatever its age
+  // RUFH-FIX [step 118]: the cleanup takes a guest's upload whose link can no longer take it, whatever its age
   describe('uploads of a link that can no longer take them', () => {
     it('should list and return a fresh guest upload once its link is deleted, expired or upload-disabled', async () => {
       const { ctx, sut } = setup();
@@ -814,8 +814,8 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // The quota sync must count open reservations, or it erases them and a later remove drives the
-  // Usage negative.
+  // RUFH-FIX step 58: the quota sync must count open reservations, or it erases them and a later remove drives the
+  // usage negative (issue #73).
   describe('quota sync', () => {
     it('should keep the reservation of an unfinished upload through a quota sync', async () => {
       const { ctx, sut } = setup();
@@ -844,8 +844,8 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // The "updated at" trigger of the table also writes `updateId`. Without that column every
-  // UPDATE on the table failed.
+  // RUFH-FIX [step 20]: the "updated at" trigger of the table also writes `updateId`. Without that column every
+  // UPDATE on the table failed (issue #39).
   describe('update', () => {
     it('should allow an update and refresh updatedAt', async () => {
       const { ctx, sut } = setup();
@@ -871,8 +871,8 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
-  // An upload is stale when nothing arrived for a long time, however long ago it was started
-  // The cutoff is `now` in the database, so the test times are relative to the current time.
+  // RUFH-FIX [step 21]: an upload is stale when nothing arrived for a long time, however long ago it was started
+  // RUFH-FIX [#53]: the cutoff is `now()` in the database, so the test times are relative to the current time.
   describe('streamStale', () => {
     it('should return only uploads without activity for longer than maxAgeHours', async () => {
       const { ctx, sut } = setup();

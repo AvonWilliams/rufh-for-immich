@@ -1,9 +1,9 @@
 import { serializeDictionary } from 'structured-headers';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 
-// The checksum-recovery opt-in is a structured boolean on the completing PATCH only
+// RUFH-FIX [step 98]: the checksum-recovery opt-in is a structured boolean on the completing PATCH only (issue #103)
 const RESUME_HEADER = 'x-immich-upload-resume';
-// The read-only status opt-in on HEAD
+// RUFH-FIX [step 143]: the read-only status opt-in on HEAD (issue #102)
 const PEEK_HEADER = 'x-rufh-peek';
 
 const resumeHeaders = () => ({
@@ -57,7 +57,7 @@ describe('ResumeUploadSchema resume-recover header', () => {
   });
 });
 
-// A client can ask HEAD for a status that does not abort the request in flight
+// RUFH-FIX [step 143]: a client can ask HEAD for a status that does not abort the request in flight (issue #102)
 const statusHeaders = () => ({ 'upload-draft-interop-version': '8' });
 
 describe('GetUploadStatusSchema peek header', () => {
@@ -91,7 +91,7 @@ describe('StartUploadSchema', () => {
   });
 });
 
-// The iOS `mobile-app` sidecar travels as a JSON array in an sf-string member
+// RUFH-FIX [step 144]: the iOS `mobile-app` sidecar travels as a JSON array in an sf-string member (issue #69)
 const MOBILE_APP_ITEM = {
   key: 'mobile-app',
   value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' },
@@ -174,7 +174,7 @@ describe('StartUploadSchema asset data metadata', () => {
   });
 });
 
-// The truncate route requires both offsets; a missing or non-integer value is a 400
+// RUFH-FIX [step 104]: the truncate route requires both offsets; a missing or non-integer value is a 400 (issue #104)
 const truncateHeaders = () => ({ 'upload-offset': '1024', 'x-immich-upload-expected-offset': '2048' });
 
 describe('TruncateUploadSchema', () => {

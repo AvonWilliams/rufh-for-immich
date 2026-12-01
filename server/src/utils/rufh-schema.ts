@@ -4,14 +4,15 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
-// The fork keeps its database objects and its migration bookkeeping in its own schema `rufh`,
-// Out of Immich's `kysely_migrations` and `ORDER`. Then:
+// RUFH-FIX [step 177]: the fork keeps its database objects and its migration bookkeeping in its own schema `rufh`,
+// out of Immich's `kysely_migrations` and `ORDER` (issue #193). Then:
 // - a stock server starts on a fork database unchanged (it refuses to start when `kysely_migrations` lists a
 //   migration it does not ship), so going back to stock is just switching the image;
 // - the fork's migrations never interleave with upstream's, whose order is enforced outside dev;
 // - no upstream table can ever collide with the fork's.
 // Alternatives not taken: an "uninstall" command run before switching (not automatic; forget it and stock will not
 // start), and renaming the fork's migrations on every rebase (fixes the order only).
+// RUFH-FORK-ONLY: a fork distribution concern, not part of the upstream contribution.
 
 export const RUFH_SCHEMA = 'rufh';
 

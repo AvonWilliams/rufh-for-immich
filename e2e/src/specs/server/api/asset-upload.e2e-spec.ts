@@ -12,7 +12,7 @@ import { serializeDictionary } from 'structured-headers';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// Helpers for the recovery truncate route
+// RUFH-FIX [step 108]: helpers for the recovery truncate route (issue #104)
 async function startIncompleteUpload(owner: LoginResponseDto, total: Buffer, firstPart: Buffer, assetData: string) {
   const response = await request(app)
     .post('/upload')
@@ -41,8 +41,8 @@ const headUpload = (token: string, uploadResource: string) =>
     .set('Authorization', `Bearer ${token}`)
     .set('Upload-Draft-Interop-Version', '8');
 
-// The same requests through a shared link, which carries the link key instead
-// Of a user access token.
+// RUFH-FIX [step 121]: the same requests through a shared link, which carries the link key instead
+// of a user access token (issues #112, #14).
 const startThroughLink = (key: string, total: Buffer, firstPart: Buffer, assetData: string) =>
   request(app)
     .post(`/upload?key=${key}`)
@@ -89,7 +89,7 @@ describe('/upload', () => {
   let cancelQuotaUser: LoginResponseDto;
 
   let assetData: string;
-  // Built from the server's own configuration, so a change to a limit does not need a test edit
+  // RUFH-FIX [#90]: built from the server's own configuration, so a change to a limit does not need a test edit
   let uploadLimits: string;
   let uploadMaxAgeSeconds: number;
 
@@ -108,9 +108,9 @@ describe('/upload', () => {
       throw new Error('the server config has no upload section');
     }
     uploadMaxAgeSeconds = uploadConfig.maxAgeHours * 3600;
-    // The capability token is appended when backup.upload.resumeRecover is on, which is the
-    // Default
-    // The peek token says a HEAD can be read-only
+    // RUFH-FIX [step 99]: the capability token is appended when backup.upload.resumeRecover is on, which is the
+    // default (issue #103)
+    // RUFH-FIX [step 143]: the peek token says a HEAD can be read-only (issue #102)
     uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}, resume-recover=?1, peek=?1`;
   });
 
@@ -404,7 +404,7 @@ describe('/upload', () => {
 
       expect(firstRequest.status).toBe(201);
       expect(firstRequest.headers['upload-complete']).toBe('?0');
-      // A creation request carries its first part, so the offset it answers is the size it just wrote
+      // RUFH-FIX [#90]: a creation request carries its first part, so the offset it answers is the size it just wrote
       expect(firstRequest.headers['upload-offset']).toBe(String(content.length));
       expect(firstRequest.headers['location']).toMatch(/^\/api\/upload\/[a-zA-Z0-9-]+$/);
 
@@ -414,7 +414,7 @@ describe('/upload', () => {
         .set('Upload-Draft-Interop-Version', '8')
         .set('X-Immich-Asset-Data', assetData)
         .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
-        // A completion request must carry the whole length, and this one carries no body
+        // RUFH-FIX [#90]: a completion request must carry the whole length, and this one carries no body
         .set('Upload-Complete', '?0')
         .set('Content-Type', 'image/jpeg')
         .set('Upload-Length', '1024')
@@ -466,7 +466,7 @@ describe('/upload', () => {
       expect(userData).toEqual(expect.objectContaining({ quotaUsageInBytes: 500 }));
     });
 
-    // The refusal is a problem body, and it keeps the message a client that compares the string reads
+    // RUFH-FIX [#91]: the refusal is a problem body, and it keeps the message a client that compares the string reads
     it('should refuse an over-quota start with a problem body', async () => {
       const content = randomBytes(200);
 
@@ -576,8 +576,9 @@ describe('/upload', () => {
         .set('Upload-Length', '1024')
         .send(imageContent);
 
-      // The completion refuses the link, like the multipart upload, instead of dropping it silently
-      // The start refuses it, with the legacy access check and its wording
+      // RUFH-FIX [#88]: the completion refuses the link, like the multipart upload, instead of dropping it silently
+      // RUFH-FIX [step 129]: since step 128 the start refuses it, with the legacy access check and its wording
+      // (issue #106)
       expect(imageResponse.status).toBe(400);
       expect(imageResponse.body).toEqual(errorDto.badRequest('Not found or no asset.update access'));
 
@@ -615,7 +616,7 @@ describe('/upload', () => {
         .set('Upload-Length', '1024')
         .send(image2Content);
 
-      // The completion refuses the link, like the multipart upload, instead of dropping it silently
+      // RUFH-FIX [#88]: the completion refuses the link, like the multipart upload, instead of dropping it silently
       expect(image2Response.status).toBe(400);
       expect(image2Response.body).toEqual(errorDto.badRequest('Live photo video must be a video'));
 
@@ -764,7 +765,7 @@ describe('/upload', () => {
       const id = uploadResource.replace('/api/upload/', '');
       expect(body).toEqual(expect.objectContaining({ id }));
 
-      // The CI runner's prebuilt sharp has no JPEG-XL decoder, so the thumbnail job never
+      // RUFH-FIX [step 96]: the CI runner's prebuilt sharp has no JPEG-XL decoder, so the thumbnail job never
       // emits and this wait times out. The upload itself finished above; CI sets the flag and skips only the
       // derivative checks. Unset locally, where the whole check runs.
       if (process.env.RUFH_E2E_SKIP_JXL_DERIVATIVES !== '1') {
@@ -977,9 +978,9 @@ describe('/upload', () => {
     });
   });
 
-  // Keep-on-460 is opt-in and applies only to the completing PATCH
+  // RUFH-FIX [step 100]: keep-on-460 is opt-in and applies only to the completing PATCH (issue #103)
   describe('checksum mismatch recovery', () => {
-    // A fresh quota user, because the shared quotaUser is already at its limit by this point
+    // RUFH-FIX [step 101]: a fresh quota user, because the shared quotaUser is already at its limit by this point
     let recoveryQuotaUser: LoginResponseDto;
 
     beforeAll(async () => {
@@ -1100,7 +1101,7 @@ describe('/upload', () => {
     });
   });
 
-  // The recovery truncate route
+  // RUFH-FIX [step 108]: the recovery truncate route (issue #104)
   describe('truncateUpload', () => {
     it('should answer 409 with the authoritative offset on a stale expected offset, then accept the retry', async () => {
       const firstPart = randomBytes(1024);
@@ -1374,7 +1375,7 @@ describe('/upload', () => {
         .send(content);
       const uploadResource = response.headers['location'];
 
-      // The whole declared size is reserved when the upload starts, so the unfinished upload already
+      // RUFH-FIX [#90]: the whole declared size is reserved when the upload starts, so the unfinished upload already
       // counts; the cancel releases it.
       const userDataBefore = await getMyUser({ headers: asBearerAuth(cancelQuotaUser.accessToken) });
       expect(userDataBefore).toEqual(expect.objectContaining({ quotaUsageInBytes: content.length }));
@@ -1446,11 +1447,11 @@ describe('/upload', () => {
       expect(headers['upload-offset']).toBe('512');
       expect(headers['upload-complete']).toBe('?0');
       expect(headers['upload-length']).toBe('512');
-      // Max-age is what is left of the upload, counted from its last activity
+      // RUFH-FIX [#16]: max-age is what is left of the upload, counted from its last activity
       const maxAge = Number(/max-age=(\d+)/.exec(headers['upload-limit'])![1]);
       expect(maxAge).toBeGreaterThan(uploadMaxAgeSeconds - 60);
       expect(maxAge).toBeLessThanOrEqual(uploadMaxAgeSeconds);
-      // The capability token is appended when backup.upload.resumeRecover is on
+      // RUFH-FIX [step 101]: the capability token is appended when backup.upload.resumeRecover is on (issue #103)
       expect(headers['upload-limit']).toMatch(
         /^min-size=1, max-age=\d+, max-append-size=\d+, resume-recover=\?1, peek=\?1$/,
       );
@@ -1467,7 +1468,7 @@ describe('/upload', () => {
     });
   });
 
-  // An unfinished upload is not an asset, so the endpoints that standard apps, web and CLI use do
+  // RUFH-FIX [step 17]: an unfinished upload is not an asset, so the endpoints that standard apps, web and CLI use do
   // not see it. A standard upload of the same file goes through, and the unfinished upload then ends as "completed".
   describe('unfinished upload and the standard upload endpoints', () => {
     it('should not expose an unfinished upload as an asset or as a duplicate', async () => {
@@ -1541,12 +1542,12 @@ describe('/upload', () => {
     });
   });
 
-  // A guest reaches only the uploads its link started, a guest collision with
+  // RUFH-FIX [step 121]: a guest reaches only the uploads its link started, a guest collision with
   // an owner upload carries no address, and one link cannot hold more than ten unfinished uploads
-  // . Each test makes its own user, so the per-user and per-link caps cannot
+  // (issues #112, #14). Each test makes its own user, so the per-user and per-link caps cannot
   // leak between tests.
-  // Callers that must be refused, end to end: an API key without the upload permission, a guest
-  // Of a link that was deleted, and a completion repeated on an unchanged kept upload
+  // RUFH-FIX [step 135]: callers that must be refused, end to end: an API key without the upload permission, a guest
+  // of a link that was deleted, and a completion repeated on an unchanged kept upload (issue #111)
   describe('adversarial callers', () => {
     it('should refuse every upload route to an API key without asset.upload, and leave the upload alone', async () => {
       const owner = await utils.userSetup(admin.accessToken, {

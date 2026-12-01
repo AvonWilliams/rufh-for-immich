@@ -26,7 +26,7 @@ beforeAll(async () => {
 
 describe(DatabaseRepository.name, () => {
   describe('withUuidLock', () => {
-    // A request must not wait forever (and pin a database connection) behind a held upload lock
+    // RUFH-FIX [step 14]: a request must not wait forever (and pin a database connection) behind a held upload lock
     it('should give up when the lock is held by another connection for too long', async () => {
       const { ctx, sut } = setup();
       const id = randomUUID();
@@ -46,9 +46,9 @@ describe(DatabaseRepository.name, () => {
       await expect(sut.withUuidLock(id, () => Promise.resolve('ok'))).resolves.toBe('ok');
     }, 20_000);
 
-    // Every caller keeps one pooled connection for its lock and needs a second one for its
+    // RUFH-FIX [step 29]: every caller keeps one pooled connection for its lock and needs a second one for its
     // queries. As many callers as the pool has connections (10) took them all and none could run its query: the
-    // Whole pool stalled for ever. The callbacks give up after 5 s so that the old code fails this test
+    // whole pool stalled for ever (issue #9). The callbacks give up after 5 s so that the old code fails this test
     // instead of hanging, and gives the connections back.
     it('should not stall the pool when 10 locks for 10 uploads are taken at once', async () => {
       const { ctx, sut } = setup();
@@ -77,8 +77,8 @@ describe(DatabaseRepository.name, () => {
       ).resolves.toEqual(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => 'ok'));
     }, 20_000);
 
-    // A caller that waits for a lock holds a connection too, so it counts; and its place is free
-    // again when the wait ends with the lock-timeout 503
+    // RUFH-FIX [step 29]: a caller that waits for a lock holds a connection too, so it counts; and its place is free
+    // again when the wait ends with the 503 of step 14
     it('should count the callers that wait for a lock, and free their places when the wait times out', async () => {
       const { ctx, sut } = setup();
       const id = randomUUID();
@@ -112,9 +112,9 @@ describe(DatabaseRepository.name, () => {
       ).resolves.toEqual(Array.from({ length: UPLOAD_LOCK_LIMIT }, () => 'ok'));
     }, 30_000);
 
-    // Postgres can grant the lock to a waiter whose wait has just timed out and still fail the
+    // RUFH-FIX [step 30]: Postgres can grant the lock to a waiter whose wait has just timed out and still fail the
     // statement with 55P03. The caller got the 503 and never released, so its pooled connection kept the lock and
-    // The upload answered 503 until a restart. Forced here, not left to chance: the waiting backend is
+    // the upload answered 503 until a restart (issue #49). Forced here, not left to chance: the waiting backend is
     // paused (`kill -STOP` inside the Postgres container, the test user is a superuser) until its lock timeout has
     // passed, the holder unlocks, which gives the lock to the paused waiter, and the backend goes on.
     it('should not keep a lock that was granted while the wait timed out', async () => {
@@ -182,8 +182,8 @@ describe(DatabaseRepository.name, () => {
       await expect(sut.withUuidLock(id, () => Promise.resolve('ok'))).resolves.toBe('ok');
     }, 30_000);
 
-    // A wait that ends with the lock timeout is an expected answer (503), not a failed query, but
-    // The query log printed it as one: a dump of 22 lines for every such request and no short line. Now
+    // RUFH-FIX [step 32]: a wait that ends with the lock timeout is an expected answer (503), not a failed query, but
+    // the query log printed it as one: a dump of 22 lines for every such request and no short line (issue #6). Now
     // the repository logs one line with the id of the upload and the query log leaves this one statement out. Every
     // other failed query is still printed in full, another lock timeout too.
     it('should log one line instead of the query dump when the wait times out, and only then', async () => {

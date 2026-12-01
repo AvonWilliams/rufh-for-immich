@@ -29,7 +29,7 @@ enum BackgroundTaskType { case refresh, processing }
  * NOTE: This must be tested on a physical device, not in the simulator.
  * In testing, only the background processing task can be reliably simulated.
  * These commands submit the respective task to BGTaskScheduler for immediate processing.
- * RUFH-APP-ID: identifiers follow the fork bundle id (see Runner/Info.plist).
+ * RUFH-APP-ID (#177): identifiers follow the fork bundle id (see Runner/Info.plist).
  * Use the expiration commands to test how the app handles iOS terminating background tasks.
  */
 

@@ -22,7 +22,7 @@ const createRes = () => {
   return res;
 };
 
-// An unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is only
+// RUFH-FIX [step 17]: an unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is only
 // asked whether a finished asset exists (duplicate check at the start, and requests for an upload that is gone).
 const uploadPath = '/data/upload/user-id/ab/cd/asset.jpg';
 const newUpload = () => ({
@@ -32,17 +32,17 @@ const newUpload = () => ({
   updatedAt: new Date(),
   checksum: Buffer.from('checksum'),
   size: 100,
-  // The completion reads the motion video of a live photo before it creates the asset
+  // RUFH-FIX [#88]: the completion reads the motion video of a live photo before it creates the asset
   livePhotoVideoId: null,
-  // The completion reads the items the start stored
+  // RUFH-FIX [step 144]: the completion reads the items the start stored (issue #69)
   metadata: null,
 });
 const newCompletedAsset = () => newUpload();
-// The headers a response sends: the last value set for each name
+// RUFH-FIX [step 124]: the headers a response sends: the last value set for each name (issue #108)
 const sentHeaders = (res: any) => Object.fromEntries(res.setHeader.mock.calls as [string, string][]);
 const newChecksumError = (constraint: string) =>
   Object.assign(new Error('duplicate key value violates unique constraint'), { constraint_name: constraint });
-// The real stream is an `fs.WriteStream`, which counts its bytes for the outcome metric (issue
+// RUFH-FIX [step 158]: the real stream is an `fs.WriteStream`, which counts its bytes for the outcome metric (issue
 // #119); a plain `Writable` has no `bytesWritten`, so the mock counts what it was given.
 const newWriteStream = () => {
   const stream = new Writable({
@@ -59,19 +59,19 @@ const newRequest = (data?: string) => {
   req.end(data);
   return req;
 };
-// The real timers, recorded, so a test can see whether a request got them
+// RUFH-FIX step 69: the real timers, recorded, so a test can see whether a request got them (issue #65)
 vitest.mock('src/utils/upload-timer.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('src/utils/upload-timer.js')>();
   return { ...actual, armUploadRequestTimers: vitest.fn(actual.armUploadRequestTimers) };
 });
 
-// A mock for the last call before a request is registered; the client goes away during it
+// RUFH-FIX step 68: a mock for the last call before a request is registered; the client goes away during it
 const closeOnCall = (req: PassThrough) => async () => {
   req.destroy();
   await once(req, 'close');
   return new Date();
 };
-// Holds the ownership check of the first PATCH until the test has started the second request
+// RUFH-FIX [#80]: holds the ownership check of the first PATCH until the test has started the second request
 const blockedGet = () => {
   let release!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));
@@ -81,30 +81,30 @@ const completedUploadProblem = {
   type: 'https://iana.org/assignments/http-problem-types#completed-upload',
   title: 'upload is already completed',
 };
-// The distinct refusal for a truncate target outside the file
+// RUFH-FIX [step 105]: the distinct refusal for a truncate target outside the file (issue #104)
 const targetOutOfRangeProblem = (target: number, current: number) => ({
   type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
   title: 'truncate target is outside the upload',
   target,
   'current-offset': current,
 });
-// The answer when a part is larger than the advertised `max-append-size`
+// RUFH-FIX [#87]: the answer when a part is larger than the advertised `max-append-size`
 const maxAppendSizeProblem = {
   type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
   title: 'request body exceeds the max append size',
 };
-// The quota refusal keeps the legacy message so a client that compares it keeps working
+// RUFH-FIX [#91]: the quota refusal keeps the legacy message so a client that compares it keeps working
 const quotaExceededProblem = {
   type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
   title: 'Quota has been exceeded!',
   message: 'Quota has been exceeded!',
 };
-// A caller already holds the maximum number of unfinished uploads, or bytes
+// RUFH-FIX [step 119]: a caller already holds the maximum number of unfinished uploads, or bytes (issue #112)
 const tooManyUploadsProblem = {
   type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
   title: 'too many unfinished uploads',
 };
-// The arguments of a counted failure and a resumable start for the outcome metrics
+// RUFH-FIX [step 158]: the arguments of a counted failure and a resumable start for the outcome metrics (issue #119)
 const uploadFailure = (reason: string) => ['immich.uploads.failed', 1, { attributes: { reason } }];
 const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
   assetData: { filename: 'test.jpg' },
@@ -127,22 +127,22 @@ describe(AssetUploadService.name, () => {
     mocks.assetUpload.create.mockResolvedValue('created');
     mocks.assetUpload.remove.mockResolvedValue();
     mocks.assetUpload.touch.mockResolvedValue();
-    // RUFH-BUILD [S10]: onCancel reads the row to release its declared bytes, so `get` is a default here.
+    // RUFH-BUILD [S10]: onCancel reads the row to release its declared bytes (issue #67), so `get` is a default here.
     mocks.assetUpload.get.mockResolvedValue(newUpload());
-    // The jobs read the link an upload was started through; the default is an owner upload
+    // RUFH-FIX [step 117]: the jobs read the link an upload was started through; the default is an owner upload
     mocks.assetUpload.getLink.mockResolvedValue({
       sharedLinkId: null,
       startedByLink: false,
       albumId: null,
       linkUsable: false,
     });
-    // Start and abort times come from the database clock (DatabaseRepository.now), one call per
+    // RUFH-FIX [#24]: start and abort times come from the database clock (DatabaseRepository.now), one call per
     // handler. The mock returns an increasing time so an abort that arrives after a request is newer than it.
     let clock = Date.now();
     mocks.database.now.mockImplementation(() => Promise.resolve(new Date(++clock)));
   });
 
-  // The upload service must reject shared links that do not allow uploads, like asset-media does
+  // RUFH-FIX [step 8]: the upload service must reject shared links that do not allow uploads, like asset-media does
   describe('shared link access', () => {
     const noUploadLink = Object.freeze({
       ...authStub.adminSharedLink,
@@ -176,8 +176,8 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // A shared-link guest reaches only the uploads its own link started, and only the completed
-  // Assets its link can reach
+  // RUFH-FIX [step 115]: a shared-link guest reaches only the uploads its own link started, and only the completed
+  // assets its link can reach (issues #14, #112)
   describe('shared link scope', () => {
     const id = factory.uuid();
     const guest = authStub.adminSharedLink;
@@ -287,7 +287,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // The declared upload length must bound what a client can write
+  // RUFH-FIX [step 10]: the declared upload length must bound what a client can write
   describe('declared length', () => {
     const req = { on: vitest.fn() } as any;
 
@@ -335,10 +335,11 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
-      // A rejected start must not leave an upload record behind
+      // RUFH-FIX [step 11]: a rejected start must not leave an upload record behind
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
+    // RUFH-FIX [step 11]
     it('should not create an upload record when a complete start has a content length that differs from the upload length', async () => {
       const res = createRes();
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
@@ -365,7 +366,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // An upload completes only when the file has the length stored when the upload was started
+  // RUFH-FIX [step 25]: an upload completes only when the file has the length stored when the upload was started
   describe('size check on completion', () => {
     const id = factory.uuid();
     const inconsistentLengthProblem = {
@@ -430,7 +431,7 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id });
     });
 
-    // A failure to record the activity must not stop the completion of the last part
+    // RUFH-FIX step 66: a failure to record the activity must not stop the completion of the last part (issue #46)
     it('should complete the last part when recording the activity fails', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(newUpload());
@@ -476,8 +477,8 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Node emits 'close' once, so a request that closed before it was registered must not stay on the
-  // List of running requests
+  // RUFH-FIX step 68: Node emits 'close' once, so a request that closed before it was registered must not stay on the
+  // list of running requests (issue #47)
   describe('request closed before it is registered', () => {
     const id = factory.uuid();
 
@@ -546,7 +547,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // A request goes on the list of running requests before its first database query, so a request that
+  // RUFH-FIX [#80]: a request goes on the list of running requests before its first database query, so a request that
   // arrives a millisecond later sees it; the request it displaces is aborted only after its own ownership check
   describe('requests that arrive while another one checks its ownership', () => {
     const id = factory.uuid();
@@ -581,7 +582,7 @@ describe(AssetUploadService.name, () => {
       await patch.catch(() => {});
     });
 
-    // The substance of the overtake: the offset a HEAD answers must be the one the file ends with
+    // RUFH-FIX [#52]: the substance of the overtake: the offset a HEAD answers must be the one the file ends with
     it('should not append the bytes of a cut PATCH that a HEAD has already measured', async () => {
       const gate = blockedGet();
       const chunks: Buffer[] = [];
@@ -661,8 +662,8 @@ describe(AssetUploadService.name, () => {
       expect(ownerEntry.req.destroyed).toBe(false);
     });
 
-    // A request that never passed the ownership check must not take the owner's entry with it
-    // When its socket closes first
+    // RUFH-FIX [step 151]: a request that never passed the ownership check must not take the owner's entry with it
+    // when its socket closes first (issue #123)
     it('should keep the older request abortable when the caller without the upload closes its socket', async () => {
       const gate = blockedGet();
       const ownerReq = new PassThrough();
@@ -695,7 +696,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // A request that closed while it waited for the lock must not hold the lock forever
+  // RUFH-FIX [step 13]: a request that closed while it waited for the lock must not hold the lock forever
   describe('request closed while waiting for the lock', () => {
     it('should fail the upload and close the file instead of waiting forever', async () => {
       const req = new PassThrough();
@@ -750,11 +751,11 @@ describe(AssetUploadService.name, () => {
       mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
-      // An incomplete start answers the size of the file it wrote; a start with no body writes none
+      // RUFH-FIX [#86]: an incomplete start answers the size of the file it wrote; a start with no body writes none
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
     });
 
-    // The first part travels in the start request, so the same cap applies before the record exists
+    // RUFH-FIX [#87]: the first part travels in the start request, so the same cap applies before the record exists
     it('should reject a start whose body is larger than the max-append-size', async () => {
       const res = createRes();
       mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { maxAppendSize: 2 } } } as any);
@@ -767,7 +768,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
-    // An over-quota start answers the protocol's problem body, with the legacy message kept
+    // RUFH-FIX [#91]: an over-quota start answers the protocol's problem body, with the legacy message kept
     it('should answer a problem body when the quota is exceeded at creation', async () => {
       const res = createRes();
       mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
@@ -779,8 +780,8 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith(quotaExceededProblem);
     });
 
-    // The cap answer comes before any body is read, any interim answer is written or the lock is
-    // Taken, like the quota refusal
+    // RUFH-FIX [step 119]: the cap answer comes before any body is read, any interim answer is written or the lock is
+    // taken, like the quota refusal (issue #112)
     it('should answer 429 when the caller has too many unfinished uploads', async () => {
       const res = createRes();
       mocks.assetUpload.create.mockResolvedValue('too-many-unfinished-uploads');
@@ -798,7 +799,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
-    // The metadata waits on the upload record, because the asset does not exist yet
+    // RUFH-FIX [step 144]: the metadata waits on the upload record, because the asset does not exist yet (issue #69)
     it('should store the metadata items on the upload record', async () => {
       const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
       const dto = { ...startDto, assetData: { ...startDto.assetData, metadata } };
@@ -817,8 +818,8 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${assetId}`);
-      // A new incomplete upload answers its offset, so the client knows where to resume
-      // The offset is the size of the file, not a fixed 0: this request wrote its 2 bytes
+      // RUFH-FIX [#42]: a new incomplete upload answers its offset, so the client knows where to resume
+      // RUFH-FIX [#86]: the offset is the size of the file, not a fixed 0: this request wrote its 2 bytes
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '2');
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -833,7 +834,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
-    // A start that sends no body writes no bytes, so it still answers offset 0
+    // RUFH-FIX [#86]: a start that sends no body writes no bytes, so it still answers offset 0
     it('should answer offset 0 for an incomplete start with an empty body', async () => {
       const res = createRes();
       const dto = { ...startDto, uploadComplete: false, contentLength: 0 };
@@ -844,7 +845,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '0');
     });
 
-    // The visibility is kept on the upload record until completion creates the asset
+    // RUFH-FIX step 64: the visibility is kept on the upload record until completion creates the asset (issue #78)
     it('should store the visibility of the asset data on the upload record', async () => {
       const dto = { ...startDto, assetData: { ...startDto.assetData, visibility: AssetVisibility.Hidden } };
 
@@ -905,8 +906,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
-    // The duplicate answer at start relies on the checksum the client declares, so it must not add
-    // The existing asset to the shared link: that would let a guest add any asset whose checksum it knows
+    // RUFH-FIX step 59: the duplicate answer at start relies on the checksum the client declares, so it must not add
+    // the existing asset to the shared link: that would let a guest add any asset whose checksum it knows (issue #74)
     it('should not add the existing asset to the shared link when a shared-link upload starts as a duplicate', async () => {
       const res = createRes();
       mocks.asset.getUploadAssetIdByChecksum.mockResolvedValue(factory.uuid());
@@ -924,7 +925,7 @@ describe(AssetUploadService.name, () => {
       res.socket = { destroyed: false, write: vitest.fn() };
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath, updatedAt: new Date() });
-      // The answer carries the current offset, the size of the bytes that already arrived
+      // RUFH-FIX [#42]: the answer carries the current offset, the size of the bytes that already arrived
       mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
 
       await sut.startUpload(authStub.user1, newRequest(data), res, startDto);
@@ -936,8 +937,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
-    // A declared length above the largest upload the server takes is refused before anything is
-    // Reserved
+    // RUFH-FIX [step 133]: a declared length above the largest upload the server takes is refused before anything is
+    // reserved (issue #105)
     it('should refuse a declared length above the largest upload with 413 and reserve nothing', async () => {
       const res = createRes();
 
@@ -970,7 +971,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ size: UPLOAD_MAX_SIZE }));
     });
 
-    // A guest that collides with an upload its link did not start is refused without an address
+    // RUFH-FIX [step 116]: a guest that collides with an upload its link did not start is refused without an address
     it('should answer 409 without an address when a guest collides with an upload it cannot see', async () => {
       const res = createRes();
       res.socket = { destroyed: false, write: vitest.fn() };
@@ -1013,7 +1014,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
     });
 
-    // The answer to an existing upload advertises the time it has left, not the configured lifetime
+    // RUFH-FIX [#16]: the answer to an existing upload advertises the time it has left, not the configured lifetime
     it('should advertise what is left of the existing upload lifetime', async () => {
       const existingId = factory.uuid();
       const res = createRes();
@@ -1041,13 +1042,13 @@ describe(AssetUploadService.name, () => {
       const res = createRes();
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue({ id: existingId, path: uploadPath, updatedAt: new Date() });
-      // Was `newUpload` (size 100); the unfinished upload must have the length of this request
+      // RUFH-FIX [step 25]: was `newUpload()` (size 100); the unfinished upload must have the length of this request
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: data.length });
 
       await sut.startUpload(authStub.user1, newRequest(data), res, conventionalDto);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id, undefined);
-      // The large stream buffer is opt-in and only the upload path asks for it
+      // RUFH-FIX [step 141]: the large stream buffer is opt-in and only the upload path asks for it (issue #83)
       expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, {
         flush: true,
         highWaterMark: 1024 * 1024,
@@ -1061,8 +1062,8 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id: existingId });
     });
 
-    // Conventional and resumable starts both arm only the idle timeout; a request that keeps making
-    // Progress is never cut
+    // RUFH-FIX step 85: conventional and resumable starts both arm only the idle timeout; a request that keeps making
+    // progress is never cut (issue #95)
     it('should give a conventional and a resumable upload the idle timeout only', async () => {
       vitest.mocked(armUploadRequestTimers).mockClear();
 
@@ -1103,8 +1104,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledWith(expect.stringContaining(`${assetId}.jpg`));
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
-      // Keep-on-460 is scoped to the completing PATCH; a single-request complete POST has no
-      // Resumable tail and keeps the legacy delete
+      // RUFH-FIX [step 100]: keep-on-460 is scoped to the completing PATCH; a single-request complete POST has no
+      // resumable tail and keeps the legacy delete (issue #103)
       expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
     });
 
@@ -1140,8 +1141,8 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
-      // Was `{ flush: false }`, a part that is not the last is flushed now
-      // The large stream buffer is opt-in and only the upload path asks for it
+      // RUFH-FIX [step 24]: was `{ flush: false }`, a part that is not the last is flushed now
+      // RUFH-FIX [step 141]: the large stream buffer is opt-in and only the upload path asks for it (issue #83)
       expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, {
         flush: true,
         highWaterMark: 1024 * 1024,
@@ -1152,8 +1153,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
-    // A part that is still arriving is made durable at each rollback boundary, not only when it
-    // Closes, so a host crash cannot leave more than that span unsynced
+    // RUFH-FIX step 84: a part that is still arriving is made durable at each rollback boundary, not only when it
+    // closes, so a host crash cannot leave more than that span unsynced (issue #94)
     it('should sync the file when a part reaches a rollback boundary', async () => {
       const res = createRes();
       const data = 'x'.repeat(1024 * 1024 + 10);
@@ -1180,7 +1181,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
-    // The advertised max-append-size is a limit, not a hint
+    // RUFH-FIX [#87]: the advertised max-append-size is a limit, not a hint
     describe('max append size', () => {
       beforeEach(() => {
         mocks.systemMetadata.get.mockResolvedValue({ backup: { upload: { maxAppendSize: 5 } } } as any);
@@ -1217,7 +1218,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    // The stale-upload cleanup goes by the last activity, so a request that writes data records it
+    // RUFH-FIX [step 21]: the stale-upload cleanup goes by the last activity, so a request that writes data records it
     it('should record the activity once when a part was written', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
@@ -1241,8 +1242,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
     });
 
-    // The activity time is bookkeeping only; a failure to record it must not turn a correct write
-    // Into a 500
+    // RUFH-FIX step 66: the activity time is bookkeeping only; a failure to record it must not turn a correct write
+    // into a 500 (issue #46)
     it('should answer the written offset when recording the activity fails', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(newUpload());
@@ -1300,7 +1301,7 @@ describe(AssetUploadService.name, () => {
       expect(res.send).toHaveBeenCalledWith({ id });
     });
 
-    // The items are written at completion, with the legacy upsert, not at the start
+    // RUFH-FIX [step 144]: the items are written at completion, with the legacy upsert, not at the start (issue #69)
     it('should apply the metadata items when the upload completes', async () => {
       const metadata = [
         { key: 'mobile-app', value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' } },
@@ -1324,7 +1325,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.asset.upsertMetadata).not.toHaveBeenCalled();
     });
 
-    // Legacy returns the existing asset on a checksum duplicate and writes no metadata
+    // RUFH-FIX [step 144]: legacy returns the existing asset on a checksum duplicate and writes no metadata (issue #69)
     it('should write no metadata when the completion hits an existing asset', async () => {
       const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), metadata });
@@ -1380,8 +1381,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
-    // A client that opted in keeps the file and the row on a checksum mismatch, so it can
-    // Roll back a bounded tail instead of uploading the whole file again
+    // RUFH-FIX [step 100]: a client that opted in keeps the file and the row on a checksum mismatch, so it can
+    // roll back a bounded tail instead of uploading the whole file again (issue #103)
     describe('checksum mismatch recovery', () => {
       const recoveringDto = { ...finalDto, resumeRecover: true };
 
@@ -1409,13 +1410,14 @@ describe(AssetUploadService.name, () => {
         expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
       });
 
-      // A repeated completion of an unchanged kept file is answered without reading it again
+      // RUFH-FIX [step 124]: a repeated completion of an unchanged kept file is answered without reading it again
+      // (issue #108)
       it('should not hash the file again when nothing was written since the last kept mismatch', async () => {
         const first = createRes();
         const second = createRes();
-        // This compares the two answers header by header, so the time they read must not move
+        // RUFH-FIX [step 152]: this compares the two answers header by header, so the time they read must not move
         // between them. The suite clock starts before the row is built and steps one millisecond per read, so a
-        // Sub-second gap made max-age 259201 in one answer and 259200 in the other. Pin both, as the
+        // sub-second gap made max-age 259201 in one answer and 259200 in the other (issue #116). Pin both, as the
         // two lifetime tests above do.
         mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
         mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), updatedAt: new Date('2026-01-01T11:00:00Z') });
@@ -1459,8 +1461,8 @@ describe(AssetUploadService.name, () => {
         expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
       });
 
-      // The cycle "truncate, append, complete" is bounded: past the limit the upload is removed as
-      // Without recovery
+      // RUFH-FIX [step 125]: the cycle "truncate, append, complete" is bounded: past the limit the upload is removed as
+      // without recovery (issue #108)
       it('should remove the upload at the mismatch after the last one it may keep', async () => {
         const answers: number[] = [];
         for (let round = 0; round <= UPLOAD_MAX_KEPT_MISMATCHES; round++) {
@@ -1537,7 +1539,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Truncate is the recovery action after a kept 460
+  // RUFH-FIX [step 105]: truncate is the recovery action after a kept 460 (issue #104)
   describe('truncateUpload', () => {
     const id = factory.uuid();
 
@@ -1638,7 +1640,7 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 64);
       expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
-      // The route is bodyless, so it must not arm the idle request timer
+      // RUFH-FIX [step 106]: the route is bodyless, so it must not arm the idle request timer (issue #43, #104)
       expect(armUploadRequestTimers).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '64');
@@ -1657,8 +1659,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
     });
 
-    // The ownership read comes before the upload lock, so a caller without the upload is
-    // Answered without waiting for another request's lock
+    // RUFH-FIX [step 150]: the ownership read comes before the upload lock, so a caller without the upload is
+    // answered without waiting for another request's lock (issue #123)
     it('should read the upload before it takes the lock', async () => {
       const res = createRes();
 
@@ -1757,7 +1759,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
     });
 
-    // Asking for the status is not activity; only data that arrives keeps an upload alive
+    // RUFH-FIX [step 21]: asking for the status is not activity; only data that arrives keeps an upload alive
     it('should not count a status request as activity', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
@@ -1782,7 +1784,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Length', '100');
     });
 
-    // HEAD on an existing upload advertises the time it has left, counted from its last activity
+    // RUFH-FIX [#16]: HEAD on an existing upload advertises the time it has left, counted from its last activity
     it('should advertise what is left of the upload lifetime', async () => {
       const res = createRes();
       mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
@@ -1797,7 +1799,7 @@ describe(AssetUploadService.name, () => {
       );
     });
 
-    // A plain status request still aborts the request that is writing, as it did
+    // RUFH-FIX [step 143]: a plain status request still aborts the request that is writing, as it did (issue #102)
     it('should abort a running request for a plain status request', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
@@ -1810,7 +1812,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    // The opt-in status read leaves the request in flight alone
+    // RUFH-FIX [step 143]: the opt-in status read leaves the request in flight alone (issue #102)
     it('should not abort a running request when the client asks to peek', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
@@ -1818,11 +1820,11 @@ describe(AssetUploadService.name, () => {
       await sut.getUploadStatus(authStub.user1, createRes(), id, { version: 8, peek: true } as any);
 
       expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
-      // And it does not wait for the upload lock a running PATCH holds
+      // RUFH-FIX [step 146]: and it does not wait for the upload lock a running PATCH holds
       expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
     });
 
-    // The lock a running PATCH holds must not delay or refuse a peek
+    // RUFH-FIX [step 146]: the lock a running PATCH holds must not delay or refuse a peek (issue #102)
     it('should answer a peek without taking the upload lock', async () => {
       const res = createRes();
       const held = new PassThrough();
@@ -1877,7 +1879,8 @@ describe(AssetUploadService.name, () => {
       );
     });
 
-    // The capability token tells a client that checksum-mismatch recovery is available
+    // RUFH-FIX [step 99]: the capability token tells a client that checksum-mismatch recovery is available
+    // (issue #103)
     it('should advertise resume-recover when the config allows it', async () => {
       const res = createRes();
 
@@ -1902,7 +1905,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Only a caller who has the upload may abort the request that is writing to it
+  // RUFH-FIX [step 22]: only a caller who has the upload may abort the request that is writing to it
   describe('abort of a running request', () => {
     const id = factory.uuid();
     const owner = authStub.user1;
@@ -2000,7 +2003,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
-    // An `UploadAbort` event from another API process went through JSON on the way (the Redis
+    // RUFH-FIX [step 27]: an `UploadAbort` event from another API process went through JSON on the way (the Redis
     // adapter of socket.io), so the time in it arrives as a string, not as a Date
     const received = (abortTime: Date) => JSON.parse(JSON.stringify({ assetId: id, abortTime }));
 
@@ -2027,8 +2030,8 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Once the body of a request has ended, nothing may abort it: the flush, the final checksum and
-  // The creation of the asset run to the end, and whoever wanted to abort waits for the lock
+  // RUFH-FIX [step 28]: once the body of a request has ended, nothing may abort it: the flush, the final checksum and
+  // the creation of the asset run to the end, and whoever wanted to abort waits for the lock (issue #40)
   describe('abort while an upload completes', () => {
     const id = factory.uuid();
     const owner = authStub.user1;
@@ -2175,7 +2178,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // A request that ends early must keep the upload lock until its file is written and closed
+  // RUFH-FIX [step 23]: a request that ends early must keep the upload lock until its file is written and closed
   describe('request closed while the file is still being written', () => {
     const id = factory.uuid();
     const owner = authStub.user1;
@@ -2316,7 +2319,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Every part is flushed to disk (fsync) before its file is closed, not only the last one
+  // RUFH-FIX [step 24]: every part is flushed to disk (fsync) before its file is closed, not only the last one
   describe('flush to disk on every part', () => {
     const id = factory.uuid();
     const owner = authStub.user1;
@@ -2390,7 +2393,7 @@ describe(AssetUploadService.name, () => {
     });
 
     it('should still flush the last part', async () => {
-      // The stored size was 100; a last part must end at the stored size to be accepted
+      // RUFH-FIX [step 25]: the stored size was 100; a last part must end at the stored size to be accepted
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), size: 4 });
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
 
@@ -2402,7 +2405,7 @@ describe(AssetUploadService.name, () => {
   });
 
   describe('onStart', () => {
-    // OnStart reports an over-quota start as a sentinel instead of throwing; these tests want the
+    // RUFH-FIX [#91]: onStart reports an over-quota start as a sentinel instead of throwing; these tests want the
     // created record, and the sentinel has its own test.
     const startRecord = async () => {
       const result = await sut.onStart(authStub.user1, mockDto);
@@ -2461,7 +2464,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.asset.create).not.toHaveBeenCalled();
     });
 
-    // A start through a shared link records the link
+    // RUFH-FIX [step 114]: a start through a shared link records the link (issue #112, fix (a))
     it('should record the shared link that starts an upload', async () => {
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
 
@@ -2487,7 +2490,7 @@ describe(AssetUploadService.name, () => {
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockResolvedValue('quota-exceeded');
 
-      // OnStart reports it to its caller; startUpload turns it into the problem body
+      // RUFH-FIX [#91]: onStart reports it to its caller; startUpload turns it into the problem body
       await expect(sut.onStart(authStub.user1, mockDto)).resolves.toBe('quota-exceeded');
       expect(mocks.assetUpload.create).toHaveBeenCalled();
     });
@@ -2521,7 +2524,7 @@ describe(AssetUploadService.name, () => {
 
     it('should return the unfinished upload of the same file via the checksum constraint', async () => {
       const existingId = factory.uuid();
-      // The duplicate must be written to the file the existing upload points to (its path)
+      // RUFH-FIX [step 9]: the duplicate must be written to the file the existing upload points to (its path)
       const existingPath = `/data/upload/${authStub.user1.user.id}/ab/cd/${existingId}.jpg`;
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
@@ -2553,7 +2556,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.create).toHaveBeenCalledTimes(2);
     });
 
-    // For a guest, an empty scoped lookup is followed by an owner-wide one; only when both find
+    // RUFH-FIX [step 116]: for a guest, an empty scoped lookup is followed by an owner-wide one; only when both find
     // nothing is the create retried
     it('should retry the create for a guest only when no upload with the checksum exists at all', async () => {
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
@@ -2578,7 +2581,7 @@ describe(AssetUploadService.name, () => {
 
       await expect(sut.onStart(authStub.user1, mockDto)).rejects.toThrow(InternalServerErrorException);
       expect(mocks.assetUpload.create).toHaveBeenCalledTimes(3);
-      // The query log no longer prints this constraint, so the service logs the 500
+      // RUFH-FIX step 67: the query log no longer prints this constraint (issue #50), so the service logs the 500
       expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('3 attempts'));
     });
 
@@ -2602,7 +2605,7 @@ describe(AssetUploadService.name, () => {
       };
 
       mocks.crypto.randomUUID.mockReturnValue(factory.uuid());
-      // Linking a motion video needs asset.update on it, as in the legacy upload
+      // RUFH-FIX [step 128]: linking a motion video needs asset.update on it, as in the legacy upload (issue #106)
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([livePhotoVideoId]));
 
       await sut.onStart(authStub.user1, dtoWithICloud);
@@ -2612,7 +2615,8 @@ describe(AssetUploadService.name, () => {
       );
     });
 
-    // The legacy live-photo access branch runs at the start, while the caller's auth is present
+    // RUFH-FIX [step 128]: the legacy live-photo access branch runs at the start, while the caller's auth is present
+    // (issue #106)
     describe('live photo access at the start', () => {
       const videoId = factory.uuid();
       const withVideo = { ...mockDto, assetData: { ...mockDto.assetData, livePhotoVideoId: videoId } };
@@ -2705,7 +2709,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    // The multipart path rejects an unusable live-photo link, so the resumable path no longer drops it
+    // RUFH-FIX [#88]: the multipart path rejects an unusable live-photo link, so the resumable path no longer drops it
     describe('live photo linking', () => {
       const videoId = factory.uuid();
       beforeEach(() => {
@@ -2721,8 +2725,8 @@ describe(AssetUploadService.name, () => {
         expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
       });
 
-      // A guest upload is checked against its link again at completion, which also covers the
-      // Jobs and an upload started before the start check existed
+      // RUFH-FIX [step 128]: a guest upload is checked against its link again at completion, which also covers the
+      // jobs and an upload started before the start check existed (issue #106)
       it('should reject a guest completion whose link no longer reaches the motion video', async () => {
         mocks.asset.getById.mockResolvedValue({
           id: videoId,
@@ -2815,7 +2819,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    // A completion into an album shared link tells the album's sessions; before, only the duplicate
+    // RUFH-FIX [#89]: a completion into an album shared link tells the album's sessions; before, only the duplicate
     // path did, so members' clients did not refresh
     it('should announce the album when the upload completes through an album shared link', async () => {
       const albumId = factory.uuid();
@@ -2852,7 +2856,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.album.getById).not.toHaveBeenCalled();
     });
 
-    // The legacy order: the file time is set before the metadata job can read it
+    // RUFH-FIX [step 132]: the legacy order: the file time is set before the metadata job can read it (issue #109)
     it('should create the asset, then set the file time, then queue the job, then announce it', async () => {
       const asset = { id: assetId } as any;
       mocks.assetUpload.complete.mockResolvedValue(asset);
@@ -2867,7 +2871,8 @@ describe(AssetUploadService.name, () => {
       expect(order).toEqual([...order].sort((a, b) => a - b));
     });
 
-    // Each effect after the commit has its own try, so one failure does not drop the others
+    // RUFH-FIX [step 132]: each effect after the commit has its own try, so one failure does not drop the others
+    // (issue #109)
     describe('effects after the commit', () => {
       const videoId = factory.uuid();
       const albumId = factory.uuid();
@@ -2924,7 +2929,7 @@ describe(AssetUploadService.name, () => {
       });
     });
 
-    // The hide of the live photo video is announced like asset.util onBeforeLink does
+    // RUFH-FIX step 60: the hide of the live photo video is announced like asset.util onBeforeLink does (issue #75)
     it('should announce the live photo video that the completion hid', async () => {
       const videoId = factory.uuid();
       mocks.assetUpload.complete.mockResolvedValue({
@@ -3174,7 +3179,7 @@ describe(AssetUploadService.name, () => {
       });
 
       mocks.storage.stat.mockResolvedValue({ size: 1024 } as any);
-      // A different Buffer instance with the same bytes, like the real hash result. The check used
+      // RUFH-FIX [step 12]: a different Buffer instance with the same bytes, like the real hash result. The check used
       // `===`, which only passes for the very same instance, so a matching file was never completed.
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
 
@@ -3195,7 +3200,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
 
-    // A completion the client cannot repair is cancelled here, not retried every night
+    // RUFH-FIX [#88]: a completion the client cannot repair is cancelled here, not retried every night
     it('should cancel the upload when the completion rejects a live photo', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue({
         path,
@@ -3234,8 +3239,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(assetId, authStub.user1.user.id);
     });
 
-    // Once the asset exists, its file must stay, whatever fails afterwards
-    // Since #96 a queue failure is logged and the completion still succeeds, because the asset row
+    // RUFH-FIX [step 17]: once the asset exists, its file must stay, whatever fails afterwards
+    // RUFH-FIX [#98]: since #96 a queue failure is logged and the completion still succeeds, because the asset row
     // is already committed; rejecting here would make the caller treat a stored asset as a failed upload.
     it('should keep the file when the asset was created but the metadata job could not be queued', async () => {
       mocks.assetUpload.getForCleanupJob.mockResolvedValue({
@@ -3358,7 +3363,7 @@ describe(AssetUploadService.name, () => {
   // RUFH-BUILD [S7]: finaliseUpload finishes a whole file left over by a crash during the final re-hash. Unlike
   // removeStaleUpload it has no staleness filter and never deletes a file that is not whole (the startup round-down
   // already handled the torn tail); a not-whole file is skipped, left for the client to finish.
-  // The jobs complete a guest's upload only through a link that can still take it
+  // RUFH-FIX [step 117]: the jobs complete a guest's upload only through a link that can still take it (#107, #112)
   describe('guest uploads completed by a job', () => {
     const assetId = factory.uuid();
     const ownerId = authStub.user1.user.id;
@@ -3479,7 +3484,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
 
-    // The job that finishes a whole file completes it by the same path, metadata included
+    // RUFH-FIX [step 144]: the job that finishes a whole file completes it by the same path, metadata included (#69)
     it('should apply the metadata items when a job completes the upload', async () => {
       const metadata = [{ key: 'mobile-app', value: { iCloudId: 'icloud-1' } }];
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), metadata });
@@ -3492,7 +3497,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.asset.upsertMetadata).toHaveBeenCalledWith(assetId, metadata);
     });
 
-    // Same rule as removeStaleUpload
+    // RUFH-FIX [#88]: same rule as removeStaleUpload
     it('should cancel the upload when the completion rejects a live photo', async () => {
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: factory.uuid() });
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
@@ -3569,7 +3574,7 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // RUFH-BUILD [S10]: telemetry for the resumable-upload lifecycle. The partial-bytes gauge is an up/down
+  // RUFH-BUILD [S10]: telemetry for the resumable-upload lifecycle (issue #67). The partial-bytes gauge is an up/down
   // counter seeded at bootstrap (asset-upload-bootstrap.service.spec.ts) and moved here: +on start, -on completion and
   // -on cancel. The counters cover resumes, checksum mismatches and the bootstrap round-downs/cutoffs.
   describe('S10 telemetry', () => {
@@ -3641,9 +3646,9 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Outcome metrics for the resumable-upload path: starts, completions, refusals and
+  // RUFH-FIX [step 158]: outcome metrics for the resumable-upload path (issue #119): starts, completions, refusals and
   // the bytes that actually reached the disk, so an operator can see the health of the path, not only its traffic.
-  describe('upload outcome metrics', () => {
+  describe('upload outcome metrics (#119)', () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
     const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
@@ -3819,8 +3824,8 @@ describe(AssetUploadService.name, () => {
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.bytes_received', 4);
     });
 
-    // The 400 refusals that have no reason of their own are counted as `other`, so the four
-    // Counters describe every refusal
+    // RUFH-FIX [step 158]: the 400 refusals that have no reason of their own are counted as `other`, so the four
+    // counters describe every refusal (issue #119)
     it('should count an inconsistent length refusal', async () => {
       const res = createRes();
       mocks.crypto.randomUUID.mockReturnValue(assetId);

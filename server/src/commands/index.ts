@@ -31,7 +31,7 @@ export const commandsAndQuestions = [
   PromptMediaLocationQuestions,
   PromptConfirmMoveQuestions,
   SchemaCheck,
-  // The fork's admin commands
+  // RUFH-FIX [step 181]: the fork's admin commands (issue #193)
   RufhDoctorCommand,
   RufhPurgeCommand,
 ];

@@ -14,7 +14,7 @@ describe(CliService.name, () => {
     ({ sut, mocks } = newTestService(CliService));
   });
 
-  // `immich-admin rufh-doctor` and `rufh-purge`
+  // RUFH-FIX [step 181]: `immich-admin rufh-doctor` and `rufh-purge` (issue #193)
   describe('rufh', () => {
     const inUploads = '/media/upload/u1/ab/cd/upload-1.jpg';
     const state = (overrides = {}) => ({
