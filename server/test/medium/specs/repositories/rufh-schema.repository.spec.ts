@@ -158,8 +158,12 @@ describe('fork schema layout', () => {
       }),
     );
 
-    await repository.dropRufhSchema();
+    const { rows: kept } = await sql<{ id: string }>`SELECT "id" FROM "rufh"."asset_upload"`.execute(db);
+    await expect(repository.dropRufhSchema([])).resolves.toBe(false);
+    expect(await exists(db, 'rufh.asset_upload')).toBe(true);
+    await expect(repository.dropRufhSchema(kept.map(({ id }) => id))).resolves.toBe(true);
     expect(await exists(db, 'rufh.asset_upload')).toBe(false);
+    await expect(repository.dropRufhSchema([])).resolves.toBe(true);
     await expect(repository.getRufhState()).resolves.toEqual(
       expect.objectContaining({ forkSchema: false, forkTable: false, migrations: [], uploads: [] }),
     );
@@ -181,5 +185,63 @@ describe('fork schema layout', () => {
 
     expect(state).toEqual(expect.objectContaining({ legacyRecords: 4, legacyTable: true, forkTable: false }));
     expect(state.uploads).toEqual([expect.objectContaining({ ownerId })]);
+  });
+
+  // Immich's web restore drops the `public` schema with CASCADE, which takes a column, the foreign keys, defaults and
+  // the trigger of the fork's table with it.
+  it('creates its table again when a restore has damaged it', async () => {
+    const db = await getKyselyDB();
+    await runMigrations(db);
+    const ownerId = await newOwner(db);
+    await sql`ALTER TABLE "rufh"."asset_upload" DROP COLUMN "visibility",
+      DROP CONSTRAINT "asset_upload_ownerId_fkey", DROP CONSTRAINT "asset_upload_sharedLinkId_fkey",
+      ALTER COLUMN "updateId" DROP DEFAULT`.execute(db);
+
+    await runMigrations(db);
+
+    await sql`INSERT INTO "rufh"."asset_upload"
+      ("ownerId", "checksum", "size", "path", "originalFileName", "fileCreatedAt", "fileModifiedAt", "visibility")
+      VALUES (${ownerId}, ${randomBytes(20)}, 1, '/data/upload/x.jpg', 'x.jpg', now(), now(), 'hidden')`.execute(db);
+    const { rows } = await sql<{ count: number }>`SELECT count(*)::int AS "count" FROM pg_constraint
+      WHERE conrelid = 'rufh.asset_upload'::regclass AND contype = 'f'`.execute(db);
+    expect(rows[0].count).toBe(2);
+  });
+
+  it('keeps an undamaged table and its uploads on every start', async () => {
+    const db = await getKyselyDB();
+    await toLegacyLayout(db);
+    const uploadId = await insertLegacyUpload(db, await newOwner(db));
+    await runMigrations(db);
+
+    await runMigrations(db);
+
+    const { rows } = await sql<{ id: string }>`SELECT "id" FROM "rufh"."asset_upload"`.execute(db);
+    expect(rows.map(({ id }) => id)).toEqual([uploadId]);
+  });
+
+  it('moves the table of a restored old-layout backup over the one that was there', async () => {
+    const db = await getKyselyDB();
+    await toLegacyLayout(db);
+    const uploadId = await insertLegacyUpload(db, await newOwner(db));
+    await sql`CREATE SCHEMA "rufh"`.execute(db);
+    await sql`CREATE TABLE "rufh"."asset_upload" (LIKE "public"."asset_upload")`.execute(db);
+
+    await runMigrations(db);
+
+    expect(await exists(db, 'public.asset_upload')).toBe(false);
+    const { rows } = await sql<{ id: string }>`SELECT "id" FROM "rufh"."asset_upload"`.execute(db);
+    expect(rows.map(({ id }) => id)).toEqual([uploadId]);
+  });
+
+  it('refuses an early pre-release layout and changes nothing', async () => {
+    const db = await getKyselyDB();
+    await toLegacyLayout(db);
+    await sql`DELETE FROM "kysely_migrations" WHERE "name" = ${FORK_MIGRATIONS[3]}`.execute(db);
+
+    await expect(runMigrations(db)).rejects.toThrow(/early pre-release build/);
+
+    expect(await forkRows(db)).toEqual(FORK_MIGRATIONS.slice(0, 3));
+    expect(await exists(db, 'public.asset_upload')).toBe(true);
+    expect(await exists(db, 'rufh.asset_upload')).toBe(false);
   });
 });

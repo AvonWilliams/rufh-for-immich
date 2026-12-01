@@ -621,10 +621,26 @@ export class DatabaseRepository {
     return { ...state, migrations, uploads };
   }
 
-  // Removes the fork's schema, and with it every unfinished upload and the fork's migration records; nothing in
-  // Immich's own schema is touched.
-  async dropRufhSchema() {
-    await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(this.db);
+  // Removes the fork's schema, with its migration records; nothing in Immich's own schema is touched. Answers false
+  // and removes nothing when the table holds an upload that is not in `exceptIds`. The table is locked first, so no
+  // upload can start between the check and the drop.
+  dropRufhSchema(exceptIds: string[]): Promise<boolean> {
+    return this.db.transaction().execute(async (tx) => {
+      const { rows: found } = await sql<{ table: boolean }>`
+        SELECT to_regclass('rufh.asset_upload') IS NOT NULL AS "table"`.execute(tx);
+      if (found[0].table) {
+        await sql`LOCK TABLE "rufh"."asset_upload" IN ACCESS EXCLUSIVE MODE`.execute(tx);
+        const { rows } = await sql<{ count: number }>`
+          SELECT count(*)::int AS "count" FROM "rufh"."asset_upload" WHERE NOT ("id" = ANY(${exceptIds}::uuid[]))`.execute(
+          tx,
+        );
+        if (rows[0].count > 0) {
+          return false;
+        }
+      }
+      await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
+      return true;
+    });
   }
 
   private createMigrator(): Migrator {

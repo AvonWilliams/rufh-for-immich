@@ -29,12 +29,13 @@ export class CliService extends BaseService {
     return { ...state, presentFiles: present.filter(Boolean).length };
   }
 
-  // `immich-admin rufh-purge`: deletes the files of unfinished uploads, then the fork's schema. A file is deleted only
-  // when its path is inside the upload folder, so a bad row can never point the purge at anything else. The old layout
-  // (fork records still in Immich's track) is refused: starting this fork once moves it first. Immich's own usage job
-  // recalculates storage quotas afterwards.
+  // `immich-admin rufh-purge`: removes every unfinished upload with its file, then the fork's schema. Each upload is
+  // removed under its upload lock and only when its row still exists, because a server that is still running can
+  // complete it meanwhile: the asset then owns the file. A file is deleted only when its path is inside the upload
+  // folder, so a bad row can never point the purge at anything else. The old layout (fork records still in Immich's
+  // track) is refused: starting this fork once moves it first.
   async rufhPurge() {
-    const state = await this.databaseRepository.getRufhState();
+    let state = await this.databaseRepository.getRufhState();
     if (state.legacyRecords > 0) {
       throw new Error(
         "This database still has the fork's old layout. Start this fork build once (it moves the layout), then purge.",
@@ -45,19 +46,39 @@ export class CliService extends BaseService {
     const mediaLocation = detectMediaLocation(storage.mediaLocation, (path) => this.storageRepository.existsSync(path));
     const uploadFolder = resolve(mediaLocation, StorageFolder.Upload) + sep;
 
+    let uploads = 0;
     let filesRemoved = 0;
-    const skipped: string[] = [];
-    for (const { path } of state.uploads) {
-      if (!resolve(path).startsWith(uploadFolder)) {
-        skipped.push(path);
-        continue;
+    const skipped = new Map<string, string>();
+    const removeUpload = async (id: string, ownerId: string) => {
+      const upload = await this.assetUploadRepository.get(id, ownerId);
+      if (!upload) {
+        return;
       }
-      await this.storageRepository.unlink(path);
-      filesRemoved++;
-    }
+      uploads++;
+      if (!resolve(upload.path).startsWith(uploadFolder)) {
+        skipped.set(id, upload.path);
+        return;
+      }
+      if (await this.storageRepository.checkFileExists(upload.path)) {
+        await this.storageRepository.unlink(upload.path);
+        filesRemoved++;
+      }
+      await this.assetUploadRepository.remove(id, ownerId);
+    };
 
-    await this.databaseRepository.dropRufhSchema();
-    return { uploads: state.uploads.length, filesRemoved, skipped };
+    // Uploads can start while the earlier ones are removed, so the schema goes only when no other row is left.
+    for (let round = 0; round < 5; round++) {
+      for (const { id, ownerId } of state.uploads) {
+        if (!skipped.has(id)) {
+          await this.databaseRepository.withUuidLock(id, () => removeUpload(id, ownerId));
+        }
+      }
+      if (await this.databaseRepository.dropRufhSchema(skipped.keys().toArray())) {
+        return { uploads, filesRemoved, skipped: skipped.values().toArray() };
+      }
+      state = await this.databaseRepository.getRufhState();
+    }
+    throw new Error('New uploads keep starting. Stop the uploads, then run the purge again.');
   }
 
   async schemaReport(): Promise<SchemaReport> {

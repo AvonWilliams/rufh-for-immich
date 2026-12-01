@@ -51,13 +51,65 @@ describe(CliService.name, () => {
       expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
     });
 
-    it('should delete only files inside the upload folder, then drop the schema', async () => {
-      mocks.database.getRufhState.mockResolvedValue(state());
+    describe('purge', () => {
+      const uploads = state().uploads;
+      let rows: typeof uploads;
 
-      await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 2, filesRemoved: 1, skipped: ['/etc/passwd'] });
-      expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
-      expect(mocks.storage.unlink).toHaveBeenCalledWith(inUploads);
-      expect(mocks.database.dropRufhSchema).toHaveBeenCalledTimes(1);
+      beforeEach(() => {
+        rows = [...uploads];
+        mocks.database.getRufhState.mockImplementation(() => Promise.resolve(state({ uploads: [...rows] })));
+        mocks.database.withUuidLock.mockImplementation((_, callback) => callback());
+        mocks.assetUpload.get.mockImplementation((id) => Promise.resolve(rows.find((row) => row.id === id) as any));
+        mocks.assetUpload.remove.mockImplementation((id) => {
+          rows = rows.filter((row) => row.id !== id);
+          return Promise.resolve();
+        });
+        mocks.storage.checkFileExists.mockResolvedValue(true);
+        mocks.database.dropRufhSchema.mockResolvedValue(true);
+      });
+
+      it('should delete only files inside the upload folder, then drop the schema', async () => {
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 2, filesRemoved: 1, skipped: ['/etc/passwd'] });
+        expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(inUploads);
+        expect(mocks.database.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
+      });
+
+      it('should keep the file of an upload that completes before its turn', async () => {
+        mocks.database.withUuidLock.mockImplementation((id, callback) => {
+          rows = rows.filter((row) => row.id !== id);
+          return callback();
+        });
+
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 0, filesRemoved: 0, skipped: [] });
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      });
+
+      it('should remove the file and the row of an upload under its lock', async () => {
+        mocks.database.withUuidLock.mockRejectedValue(new Error('Upload is busy'));
+
+        await expect(sut.rufhPurge()).rejects.toThrow('Upload is busy');
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+        expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
+      });
+
+      it('should also remove an upload that starts during the purge', async () => {
+        const late = { ...uploads[0], id: 'upload-3', path: '/media/upload/u1/ab/cd/upload-3.jpg' };
+        mocks.database.dropRufhSchema.mockImplementationOnce(() => {
+          rows.push(late);
+          return Promise.resolve(false);
+        });
+
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 3, filesRemoved: 2, skipped: ['/etc/passwd'] });
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(late.path);
+      });
+
+      it('should not count a file that is not on disk', async () => {
+        mocks.storage.checkFileExists.mockResolvedValue(false);
+
+        await expect(sut.rufhPurge()).resolves.toEqual(expect.objectContaining({ filesRemoved: 0 }));
+      });
     });
   });
 

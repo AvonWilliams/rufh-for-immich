@@ -70,6 +70,10 @@ export class RufhPurgeCommand extends CommandRunner {
       console.log(
         `Removed ${result.uploads} unfinished upload(s), ${result.filesRemoved} file(s) and the "rufh" schema.`,
       );
+      console.log(
+        'A fork server that is still running now fails on uploads and quota checks: switch it to the standard image, ' +
+          'or restart it to start the fork afresh.',
+      );
       for (const path of result.skipped) {
         console.log(`Not deleted (outside the upload folder): ${path}`);
       }

@@ -40,10 +40,20 @@ export const moveLegacyRufhLayout = async (db: Kysely<any>, logger: LoggingRepos
     if (rows.length === 0) {
       return false;
     }
+    // Only the last pre-release builds have the table in its final shape. An earlier one is refused before anything is
+    // moved, because the fork's first migration does not add columns to an existing table.
+    if (rows.length < LEGACY_RUFH_MIGRATIONS.length) {
+      throw new Error(
+        `This database was last used by an early pre-release build of the fork (${rows.length} of ` +
+          `${LEGACY_RUFH_MIGRATIONS.length} fork migrations). Start the last pre-release build once, then this one.`,
+      );
+    }
 
     await sql`CREATE SCHEMA IF NOT EXISTS ${sql.id(RUFH_SCHEMA)}`.execute(tx);
     await sql`DO $$ BEGIN
-      IF to_regclass('public.asset_upload') IS NOT NULL AND to_regclass('rufh.asset_upload') IS NULL THEN
+      IF to_regclass('public.asset_upload') IS NOT NULL THEN
+        -- A table that is already there is from before a backup with the old layout was restored.
+        DROP TABLE IF EXISTS "rufh"."asset_upload";
         ALTER TABLE "public"."asset_upload" SET SCHEMA "rufh";
       END IF;
     END $$`.execute(tx);
@@ -57,9 +67,38 @@ export const moveLegacyRufhLayout = async (db: Kysely<any>, logger: LoggingRepos
   });
 };
 
+// Immich's restore from the web UI recreates the `public` schema with DROP SCHEMA ... CASCADE. The fork's schema stays,
+// but its table loses everything that depends on `public`: a column, the foreign keys, defaults and the trigger. Such a
+// table is removed with its migration records, so that the migrations below create it again. Its unfinished uploads
+// belong to the database from before the restore; a client starts them again.
+const dropDamagedTable = async (db: Kysely<any>, logger: LoggingRepository) => {
+  await db.transaction().execute(async (tx) => {
+    const { rows } = await sql<{ present: boolean; column: boolean; foreignKeys: number }>`SELECT
+      to_regclass('rufh.asset_upload') IS NOT NULL AS "present",
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('rufh.asset_upload')
+        AND attname = 'visibility' AND NOT attisdropped) AS "column",
+      (SELECT count(*)::int FROM pg_constraint WHERE conrelid = to_regclass('rufh.asset_upload') AND contype = 'f')
+        AS "foreignKeys"`.execute(tx);
+    const { present, column, foreignKeys } = rows[0];
+    if (!present || (column && foreignKeys >= 2)) {
+      return;
+    }
+
+    const { rows: uploads } = await sql<{ count: number }>`
+      SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"`.execute(tx);
+    await sql`DROP TABLE "rufh"."asset_upload"`.execute(tx);
+    await sql`DROP TABLE IF EXISTS "rufh"."rufh_migrations", "rufh"."rufh_migrations_lock"`.execute(tx);
+    logger.warn(
+      `The database was restored without the fork's table. Creating it again; ${uploads[0].count} unfinished upload(s) ` +
+        'have to start again',
+    );
+  });
+};
+
 // Runs the fork's own migrations, after Immich's. Returns how many ran.
 export const runRufhMigrations = async (db: Kysely<any>, logger: LoggingRepository): Promise<number> => {
   await sql`CREATE SCHEMA IF NOT EXISTS ${sql.id(RUFH_SCHEMA)}`.execute(db);
+  await dropDamagedTable(db, logger);
 
   const migrator = new Migrator({
     db,
