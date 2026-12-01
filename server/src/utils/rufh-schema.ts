@@ -13,7 +13,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 export const RUFH_SCHEMA = 'rufh';
 
-// The four migrations earlier fork builds added to Immich's own track.
+// The four migrations that pre-release builds of the fork added to Immich's own track.
 export const LEGACY_RUFH_MIGRATIONS = [
   '1792998482788-AddAssetUploadTable',
   '1793045122648-AddAssetUploadVisibility',
@@ -22,10 +22,10 @@ export const LEGACY_RUFH_MIGRATIONS = [
 ];
 const LEGACY_RUFH_OVERRIDE = 'trigger_asset_upload_updatedAt';
 
-// Moves an older fork layout out of Immich's track, before Immich's migrator runs (it would otherwise stop on the
-// four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole and the next
-// start tries again. Acts only when the fork's own rows are present, so a `public.asset_upload` that is not the
-// fork's (an upstream table of the same name, one day) is never touched.
+// Moves the layout of a pre-release build out of Immich's track, before Immich's migrator runs (it would otherwise
+// stop on the four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole
+// and the next start tries again. Acts only when the fork's own rows are present, so a `public.asset_upload` that is
+// not the fork's (an upstream table of the same name, one day) is never touched.
 export const moveLegacyRufhLayout = async (db: Kysely<any>, logger: LoggingRepository): Promise<boolean> => {
   return db.transaction().execute(async (tx) => {
     const { rows: tracked } = await sql<{

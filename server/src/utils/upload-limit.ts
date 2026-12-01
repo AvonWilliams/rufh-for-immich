@@ -13,7 +13,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 //   `maxConnections = 10`; no setting and no environment variable changes it (a spec compares it with this limit).
 // - one caller: 1 connection for the lock, and at most 1 more at a time for its queries (they run one after the
 //   other; the completion is one transaction on one connection).
-// - so nothing can stall for ever as long as at most 9 callers are inside: one connection is then always free for a
+// - so nothing can stall forever as long as at most 9 callers are inside: one connection is then always free for a
 //   query, and a query gives its connection back.
 // - 5 leaves half of the pool for those queries and for every other route of the API.
 // - the cleanup job takes the same lock in the microservices worker, which has its own pool and its own count. Its

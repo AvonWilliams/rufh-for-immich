@@ -99,9 +99,8 @@ jobs:
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Postgres and Redis only: the server runs on the host against the same
-      # build CI already produces, so the job does not pay for a second image
-      # build. .github/e2e-ci-compose.yml adds the Redis port the host needs.
+      # Postgres and Redis only: the server runs on the host, so the job does not build an image.
+      # .github/e2e-ci-compose.yml adds the Redis port the host needs.
       - name: Start e2e services
         run: docker compose -f e2e/docker-compose.yml -f .github/e2e-ci-compose.yml up -d database redis
 

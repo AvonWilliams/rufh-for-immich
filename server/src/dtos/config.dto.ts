@@ -177,9 +177,8 @@ const AdminConfigSchemaWithVisibility = z
         upload: z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
-            // The largest single PATCH the server accepts, advertised as max-append-size. 100 MiB stays within
-            // Cloudflare's 100 MiB request cap; the client still chooses 85 MiB pieces via min(85 MiB,
-            // max-append-size).
+            // The largest single PATCH the server accepts, advertised as max-append-size. The app sends at most
+            // min(85 MiB, max-append-size), which stays below the 100 MB body cap of a proxy such as Cloudflare.
             maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
             // Request timer, on by default. The idle timeout bounds the silence between two chunks and stops once the
             // body has arrived, so a request that keeps sending data is never cut however long it takes. Resumable

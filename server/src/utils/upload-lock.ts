@@ -38,7 +38,7 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
 // Tells the query log (`getKyselyConfig` in utils/database.ts) that a failed query is a wait for a per-upload lock that
 // ended with the lock timeout. That wait is an expected event: the request answers `503 "Upload is busy, try again
 // later"` and the client tries again. Without this, the query log prints it like a broken query, with `console.error`
-// and a full dump (the error with its stack, the statement, the id) for an answer that is no fault, and clients that
+// and a full dump (the error with its stack, the statement, the id) for an answer that is not a fault, and clients that
 // retry behind one busy upload fill the log with it. The query log leaves this one event out, and
 // `DatabaseRepository.acquireUuidLock` writes one line with the id of the upload instead, at `warn`: a lock that
 // stays busy is something an operator has to see with the default log level, as the dump was.
@@ -46,7 +46,7 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
 // Both conditions must hold, the error code alone is not enough: Postgres answers 55P03 to every statement that
 // gives up waiting for a lock. The migrations take their lock with a lock timeout of their own (one hour, kysely
 // `PostgresAdapter.acquireMigrationLock`), and an operator can set `lock_timeout` on the database or on the role.
-// Those failures, and every other failed query, are printed in full as before.
+// Those failures, and every other failed query, are still printed in full.
 // The text is the statement of `acquireUuidLock` as the query log sees it. If the statement is changed there and
 // not here, the dump comes back next to the short line, so nothing is hidden, and a test on a real Postgres fails
 // (test/medium/specs/repositories/database.repository.spec.ts).

@@ -39,7 +39,7 @@ describe('armUploadRequestTimers', () => {
   });
 
   // A part that keeps arriving is never cut, however long it takes; only silence cuts it.
-  it('should not destroy a request that keeps sending data past 85 seconds', () => {
+  it('should not destroy a request that keeps sending data for 100 seconds', () => {
     armUploadRequestTimers(req, { idleMs });
 
     for (let i = 0; i < 20; i += 1) {

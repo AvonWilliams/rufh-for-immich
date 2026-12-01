@@ -132,7 +132,7 @@ class RufhClient {
   String get _endpoint => Store.get(StoreKey.serverEndpoint);
 
   /// Starts a resumable upload with an empty body. The first bytes go via
-  /// [append]; the server's 201 `Upload-Offset` is hard-coded to 0.
+  /// [append], so the 201 answers `Upload-Offset: 0`.
   Future<RufhResult> create({
     required int totalBytes,
     required String base64Sha1,
@@ -193,7 +193,7 @@ class RufhClient {
           return const RufhResult(RufhStatus.tooManyUploads, statusCode: 429);
         case 404:
         case 405:
-          // A create cannot hit an existing upload, so 404 here means the
+          // A create names no upload, so 404 cannot mean that one is gone: the
           // server has no upload route (stock server), like 405.
           await response.stream.drain();
           return RufhResult(RufhStatus.legacyFallback, statusCode: status);

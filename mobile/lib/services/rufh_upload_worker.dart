@@ -869,7 +869,8 @@ class RufhUploadWorker {
   }
 
   /// Rolls the kept upload back tier by tier and resends the tail. `o` is only
-  /// ever updated from a 460/409/HEAD response (the authoritative offset).
+  /// ever updated from a server answer (460, 409, HEAD or a truncate), the authoritative
+  /// offset.
   Future<_RecoveryResult> _runRollbackLadder({
     required String key,
     required String uploadId,
@@ -1288,7 +1289,8 @@ class RufhUploadWorker {
   /// Stats [file], asking the caller for a fresh export once when the
   /// temporary file has been deleted. `File.stat()` reports a missing path as
   /// [FileSystemEntityType.notFound] instead of throwing, so both shapes are
-  /// handled. With no fresh export the original (missing) stat is returned.
+  /// handled. With no fresh export the first shape returns the missing stat and
+  /// the second rethrows.
   Future<({File file, FileStat stat, bool reacquired})> _statOrReacquire(
     File file,
     Future<File?> Function()? reacquireFile,
@@ -1323,9 +1325,8 @@ class RufhUploadWorker {
     return (file: fresh, stat: await fresh.stat(), reacquired: true);
   }
 
-  /// SHA-1 (base64) of the file's bytes, matching the server's
-  /// `MessageDigest("SHA-1")` + `Base64.NO_WRAP` encoding, so the same
-  /// `sha=:<b64>:` repr-digest round-trips. Hashes the file directly (pure Dart)
+  /// SHA-1 (base64) of the file's bytes, in the form the app's native
+  /// hashing stores and the server expects in the `sha=:<b64>:` repr-digest. Hashes the file directly (pure Dart)
   /// rather than the native `hashAssets`, which hashes by local asset id and so
   /// cannot hash a motion-video or share-intent file (their ids do not name the
   /// file being uploaded).

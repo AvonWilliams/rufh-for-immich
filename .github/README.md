@@ -72,8 +72,8 @@ that was not uploaded yet is still on your phone.
 
 ## How it is tested
 
-An image is published only after the server tests, the app tests and the upgrade and way-back checks have passed on that
-exact image. See [how it is tested](rufh/TESTING.md).
+An image is published only after the server tests, the app tests and the upgrade and way-back checks have passed on it.
+See [how it is tested](rufh/TESTING.md), including the checks that only apply to pre-release builds.
 
 ## Known limits
 

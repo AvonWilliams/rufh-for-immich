@@ -17,10 +17,10 @@ export const isUploadAbortNewer = (abortTime: Date | string, startTime: Date): b
 // of running requests) and ignores `destroy()` after that; the phase makes it explicit for the request timers.
 // Limit: a request that has received all its bytes but has not emitted 'end' yet still counts as receiving. An abort
 // at that moment can lose the answer to the client, not the completion.
-// A request is put on the list before its handler's first database query, and the database clock that orders it
-// against an `UploadAbort` event is read one query later, so `startTime` can be missing for a moment. The list's order
-// is the order the requests arrived in, which is what orders them inside one process; the time is needed only for an
-// event from another process.
+// A request for an existing upload is put on the list before its handler's first query, and the database clock that
+// orders it against an `UploadAbort` event is read one query later, so `startTime` can be missing for a moment. The
+// list's order is the order the requests arrived in, which is what orders them inside one process; the time is needed
+// only for an event from another process.
 export type HeldUploadRequest = { req: Readable; startTime?: Date; phase: 'receiving' | 'completing' };
 
 // What `registerRequest` puts in the list and what the request it displaced was. The caller aborts the previous

@@ -74,8 +74,8 @@ describe(releaseUploadLockIfHeld.name, () => {
   });
 });
 
-// The wait for an upload lock that ends with the lock timeout is the only failed query that the query log does not
-// print. What the real statement and a real Postgres do is covered in
+// The wait for an upload lock that ends with the lock timeout is one of the failed queries that the query log leaves
+// out. What the real statement and a real Postgres do is covered in
 // test/medium/specs/repositories/database.repository.spec.ts.
 const uploadId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
 const lockStatement = 'SELECT pg_advisory_lock(uuid_hash_extended($1, 0))';

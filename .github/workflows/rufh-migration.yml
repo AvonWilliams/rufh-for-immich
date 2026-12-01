@@ -21,7 +21,7 @@ on:
         type: string
         required: false
       old_layout_tag:
-        description: 'Tag of an unpublished build with the old table layout, for P2, P3 and P5'
+        description: 'Tag of a pre-release build with the old table layout, for P2, P3 and P5'
         type: string
         required: false
 

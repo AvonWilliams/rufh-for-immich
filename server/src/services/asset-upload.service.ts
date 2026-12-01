@@ -803,7 +803,7 @@ export class AssetUploadService extends BaseService {
         this.telemetryRepository.api.addToCounter('immich.uploads.started', 1);
         // The number of open reservations is not exported as a gauge: the API and microservices workers hold their
         // own registry, so a start lands in one and a job-driven completion or cleanup in the other, and a
-        // per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM asset_upload` instead.
+        // per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM rufh.asset_upload` instead.
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
         if (error instanceof BadRequestException) {
@@ -1005,11 +1005,11 @@ export class AssetUploadService extends BaseService {
     this.logger.warn(`Upload request cut off: ${reason} timeout`);
   }
 
-  // The request goes on the list before the first database query of its handler. Without that, a HEAD that arrives
-  // 1 ms after a PATCH whose ownership check is still running finds nothing to abort and answers the offset from
-  // before that PATCH; and a PATCH that registers late aborts a newer request, because the list is looked up again
-  // when the check has passed. Registering aborts nothing, so the ownership check still comes first; the request
-  // that was on the list is aborted by confirmRequest.
+  // A request for an existing upload goes on the list before the first database query of its handler. Without that, a
+  // HEAD that arrives 1 ms after a PATCH whose ownership check is still running finds nothing to abort and answers the
+  // offset from before that PATCH; and a PATCH that registers late aborts a newer request, because the list is looked
+  // up again when the check has passed. Registering aborts nothing, so the ownership check still comes first; the
+  // request that was on the list is aborted by confirmRequest.
   private registerRequest(assetId: string, req: Readable): UploadRequestRegistration {
     const previous = this.activeRequests.get(assetId);
     const held = holdUploadRequest(req);

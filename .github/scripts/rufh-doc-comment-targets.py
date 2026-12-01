@@ -4,7 +4,7 @@
 For every Dart file changed between BASE and HEAD, each doc-comment block is keyed by its
 first line and mapped to the declaration that follows it. If a block that documented `x`
 in BASE documents `y` in HEAD, and `x` still exists in HEAD, the comment was separated
-from the code it describes (a helper once landed between `_getOffset` and its comment).
+from the code it describes.
 
 Usage: rufh-doc-comment-targets.py BASE [HEAD]   (git revisions; HEAD defaults to HEAD)
 """

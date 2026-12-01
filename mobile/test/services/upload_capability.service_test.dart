@@ -115,7 +115,7 @@ void main() {
       expect(sut.cached()?.mode, UploadCapabilityMode.legacy);
     });
 
-    test('204 without upload-limit header is inconclusive, not legacy', () async {
+    test('204 without upload-limit header is inconclusive, so nothing is stored', () async {
       final sut = serviceWith(clientReturning(204));
 
       final capability = await sut.detect();

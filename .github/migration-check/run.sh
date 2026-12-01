@@ -17,8 +17,8 @@
 #   MIGTEST_FORK    the fork's image, without a tag (required)
 #   MIGTEST_TARGET  the tag to check (required)
 #   MIGTEST_STOCK   the standard Immich image
-#   MIGTEST_OLD     tag of a build with the old layout, whose table was in Immich's own schema. Builds with that
-#                   layout were never published. Without it P2 and P3 are skipped, and P5 checks the new layout only.
+#   MIGTEST_OLD     tag of a pre-release build, whose table was in Immich's own schema (the old layout). Those
+#                   builds were never published. Without it P2 and P3 are skipped, and P5 checks the new layout only.
 #
 # Results go to $MIGTEST_OUT (default /tmp/rufh-migtest).
 

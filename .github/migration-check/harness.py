@@ -22,8 +22,8 @@ import zlib
 DB_CONTAINER = "rufh-migtest-db"
 SERVER_CONTAINER = "rufh-migtest-server"
 UPLOAD_VOLUME = "rufh-migtest-upload"
-# Records that a build with the old layout kept in Immich's own migration list. A current build moves them into the
-# fork's own schema; their going away on that upgrade is the move, not a loss.
+# Records that a pre-release build kept in Immich's own migration list (the old layout). A current build moves them
+# into the fork's own schema; their going away on that upgrade is the move, not a loss.
 MOVED_FORK_MIGRATIONS = {
     "1792998482788-AddAssetUploadTable",
     "1793045122648-AddAssetUploadVisibility",
@@ -128,7 +128,7 @@ def make_png(seed, size=256):
 
 
 def make_mp4(seed):
-    # Minimal ISO-BMFF file: ftyp + free + mdat. Not playable, but a valid box layout for the
+    # Minimal ISO-BMFF file: ftyp + mdat. Not playable, but a valid box layout for the
     # server's format probe; thumbnail/transcode jobs will log failures for it, which is noise.
     ftyp = b"isom" + struct.pack(">I", 512) + b"isomiso2mp41"
     payload = bytes(random.Random(seed).getrandbits(8) for _ in range(4096))

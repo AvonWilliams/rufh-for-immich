@@ -108,7 +108,7 @@ describe('/upload', () => {
     }
     uploadMaxAgeSeconds = uploadConfig.maxAgeHours * 3600;
     // The capability token is appended when backup.upload.resumeRecover is on, which is the default, and the peek
-    // token says a HEAD can be read-only.
+    // token says a HEAD can leave the running request alone.
     uploadLimits = `min-size=1, max-age=${uploadMaxAgeSeconds}, max-append-size=${uploadConfig.maxAppendSize}, resume-recover=?1, peek=?1`;
   });
 
@@ -1539,9 +1539,6 @@ describe('/upload', () => {
     });
   });
 
-  // A guest reaches only the uploads its link started, a guest collision with an owner upload carries no address,
-  // and one link cannot hold more than ten unfinished uploads. Each test makes its own user, so the per-user and
-  // per-link caps cannot leak between tests.
   // Callers that must be refused, end to end: an API key without the upload permission, a guest of a link that was
   // deleted, and a completion repeated on an unchanged kept upload.
   describe('adversarial callers', () => {
@@ -1662,6 +1659,9 @@ describe('/upload', () => {
     });
   });
 
+  // A guest reaches only the uploads its link started, a guest collision with an owner upload carries no address,
+  // and one link cannot hold more than ten unfinished uploads. Each test makes its own user, so the per-user and
+  // per-link caps cannot leak between tests.
   describe('shared link scope and caps', () => {
     it('should not let a guest reach an owner upload', async () => {
       const { owner, link } = await createUploadLink(admin.accessToken, 'link-scope-owner@immich.cloud');

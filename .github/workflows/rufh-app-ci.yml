@@ -67,7 +67,7 @@ jobs:
       - name: Perform codegen
         run: mise //mobile:codegen
 
-      # Report-only format check and the analyzer, before the long test step.
+      # A format check that rewrites nothing, and the analyzer, before the long test step.
       # Not upstream's `mise //mobile:format` (it rewrites files) or `mise //mobile:analyze` (it needs DCM, a paid tool).
       - name: Check formatting
         working-directory: ./mobile

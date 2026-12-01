@@ -151,8 +151,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
     // attached. Revalidate on every startup/restore, not only on a cache miss, so a server
     // upgrade (e.g. a new resume-recover token) is picked up without re-login. detect() never
     // throws and keeps the previous decision when the probe fails, so an offline start
-    // neither breaks login nor downgrades a working cache. A login to a changed server
-    // already probed in resolveAndSetEndpoint, so skip the second probe in that case.
+    // neither breaks login nor downgrades a working cache. A login to a changed server was
+    // already probed in resolveAndSetEndpoint, so the second probe is skipped in that case.
     await _capabilityService.detect(skipIfJustRevalidated: true);
 
     // Get the deviceid from the store if it exists, otherwise generate a new one

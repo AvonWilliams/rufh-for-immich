@@ -10,7 +10,7 @@ No dates: each step ships when it has been tested.
 ## Next
 
 - A published iOS build.
-- Resume for live-photo motion videos and for files shared into the app when their temporary copy disappears.
+- Resume for files shared into the app when their temporary copy disappears.
 - Final upload limits per user and per shared link.
 
 ## The end

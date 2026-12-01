@@ -24,7 +24,7 @@ void main() {
       expect(pieceSize(104857600), 85 * 1024 * 1024);
     });
 
-    test('clamps a server cap between the old 5 MiB default and 85 MiB', () {
+    test('follows a server cap below 85 MiB', () {
       expect(pieceSize(10 * 1024 * 1024), 10 * 1024 * 1024);
       expect(pieceSize(20 * 1024 * 1024), 20 * 1024 * 1024);
     });

@@ -17,14 +17,14 @@ copies the tested image; it is not built again.
 | B | The previous release upgrades to this one |
 | R2 | This release rolls back to the previous one by switching the image, when neither adds a migration |
 | P1 | Standard Immich to the fork, back, and to the fork again, by switching the image; an unfinished upload completes |
-| P2 | A build with the old table layout moves to the current one, goes to standard Immich and comes back |
+| P2 | A pre-release build with the old table layout moves to the current one, goes to standard Immich and comes back |
 | P3 | A server killed in the middle of that move loses nothing, and the next start completes it |
 | P4 | Immich's documented backup and restore |
 | P5 | `rufh-doctor` and `rufh-purge` |
 
-B and R2 need an earlier release, so they start with the second one. P2 and P3 need a build with the old layout. Those
-builds were never published, so the project runs P2 and P3 on its own test server before a release, and anyone else's
-run skips them. The release notes say what was run and the results.
+B and R2 need an earlier release, so they start with the second one. P2 and P3 start from a
+pre-release build, whose table was in Immich's own schema. Those builds were never published, so P2 and P3 are run
+separately before a release, and any other run skips them. The release notes say what was run and the results.
 
 ## Running the checks yourself
 

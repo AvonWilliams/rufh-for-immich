@@ -426,7 +426,7 @@ class ForegroundUploadService {
                 logContext: 'livePhotoVideo[${asset.localId}]',
               );
 
-        // A stale capability cache can 405 the first upload; retry it on the
+        // A stale capability cache can 404 or 405 the first upload; retry it on the
         // legacy path so the pair is not broken and the asset is not wasted.
         if (livePhotoResult.isLegacyFallback) {
           livePhotoResult = await _uploadRepository.uploadFile(
@@ -496,7 +496,7 @@ class ForegroundUploadService {
               logContext: 'asset[${asset.localId}]',
             );
 
-      // A stale capability cache can 405 the first upload; retry it on the
+      // A stale capability cache can 404 or 405 the first upload; retry it on the
       // legacy path so the asset is not wasted.
       if (result.isLegacyFallback) {
         result = await _uploadRepository.uploadFile(
@@ -590,7 +590,7 @@ class ForegroundUploadService {
           onProgress: onProgress,
           logContext: 'shareIntent[$deviceAssetId]',
         );
-        // A stale capability cache can 405 the first upload; fall through to
+        // A stale capability cache can 404 or 405 the first upload; fall through to
         // the legacy path below so the asset is not wasted.
         if (!result.isLegacyFallback) {
           return result;

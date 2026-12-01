@@ -156,7 +156,7 @@ void main() {
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
-    // 40 bytes is below the 5 MiB default, so every PATCH must be capped at it.
+    // 40 bytes is below the 85 MiB default, so every PATCH must be capped at it.
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, maxAppendSize: 40);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
 
@@ -4226,7 +4226,7 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, true);
-    expect(truncates, 0); // R1 exits before the ladder
+    expect(truncates, 0); // the source check exits before the ladder
     expect(deletes, 1);
     expect(creates, 1);
     expect(reprDigest, 'sha=:${await _sha1Of(file)}:');

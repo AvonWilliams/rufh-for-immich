@@ -224,7 +224,7 @@ class UploadResult {
     return UploadResult(isSuccess: false, isCancelled: false, isDeferred: true, errorMessage: reason);
   }
 
-  /// The server does not support resumable upload (405); the caller should
+  /// The server does not support resumable upload (404 or 405); the caller should
   /// retry via the legacy multipart path rather than fail the asset.
   factory UploadResult.legacyFallback() {
     return const UploadResult(isSuccess: false, isCancelled: false, isLegacyFallback: true);

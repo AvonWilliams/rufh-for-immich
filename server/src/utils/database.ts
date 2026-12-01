@@ -68,7 +68,7 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         return;
       }
 
-      // An expected duplicate start of an unfinished upload, the same case as the line above.
+      // An expected duplicate start of an unfinished upload, like the duplicate of an asset.
       if (isAssetChecksumConstraint(event.error) || isAssetUploadChecksumConstraint(event.error)) {
         return;
       }

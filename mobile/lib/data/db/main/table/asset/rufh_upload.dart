@@ -2,8 +2,9 @@ import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/util/datetime_clamp_type.dart';
 import 'package:immich_mobile/data/db/util/defaults_mixin.dart';
 
-/// Persists the resumable-upload (RUFH) state of one in-flight upload per
-/// local asset. Keyed on [localAssetId]; a retry upserts the same row.
+/// Persists the resumable-upload (RUFH) state of one in-flight upload. Keyed
+/// on [localAssetId], which a live photo's motion video suffixes so that it and
+/// its still have a row each; a retry upserts the same row.
 class RufhUploadEntity extends Table with DriftDefaultsMixin {
   const RufhUploadEntity();
 
