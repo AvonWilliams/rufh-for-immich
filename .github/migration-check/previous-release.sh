@@ -13,9 +13,9 @@ while read -r tag; do
   commit=$(git rev-parse "$tag^{commit}")
   [ "$commit" != "$(git rev-parse HEAD)" ] || continue
   [ "$(git log -1 --format=%ct "$commit")" -le "$now" ] || continue
-  if [ -n "$IMAGE" ] && ! out=$(docker manifest inspect "$IMAGE:$tag" 2>&1); then
+  if [ -n "$IMAGE" ] && ! out=$(docker buildx imagetools inspect "$IMAGE:$tag" 2>&1); then
     case "$out" in
-      *"manifest unknown"* | *"no such manifest"* | *"name unknown"*) continue ;;
+      *"$IMAGE:$tag: not found"*) continue ;;
       *) echo "could not ask for $IMAGE:$tag: $out" >&2; exit 1 ;;
     esac
   fi

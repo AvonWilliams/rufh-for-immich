@@ -11,6 +11,14 @@ import re
 import subprocess
 import sys
 
+# Migrations that pre-release builds kept in Immich's own list. Going from such a build, they are gone on purpose.
+MOVED = {
+    "1792998482788-AddAssetUploadTable",
+    "1793045122648-AddAssetUploadVisibility",
+    "1794048433474-AddAssetUploadSharedLink",
+    "1794700000000-AddAssetUploadMetadata",
+}
+
 FORK_FOLDER = "server/src/schema/rufh-migrations/"
 
 DESTRUCTIVE = [
@@ -86,7 +94,7 @@ def check_tags(repo, tags):
         }
         report["problems"].extend(problems)
         if previous is not None and order is not None:
-            removed = sorted(set(previous) - set(order))
+            removed = sorted(set(previous) - set(order) - MOVED)
             added = sorted(set(order) - set(previous))
             if removed:
                 report["problems"].append(f"{previous_tag} -> {tag}: migration names removed or renamed: {removed}")
