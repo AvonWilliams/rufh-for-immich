@@ -412,7 +412,7 @@ describe('/upload', () => {
         .set('Upload-Draft-Interop-Version', '8')
         .set('X-Immich-Asset-Data', assetData)
         .set('Repr-Digest', `sha=:${createHash('sha1').update(content).digest('base64')}:`)
-        // A completion request must carry the whole length, and this one carries no body.
+        // No body, so this is an incomplete start of the same file.
         .set('Upload-Complete', '?0')
         .set('Content-Type', 'image/jpeg')
         .set('Upload-Length', '1024')

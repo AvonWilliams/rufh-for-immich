@@ -22,8 +22,9 @@ const createRes = () => {
   return res;
 };
 
-// An unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is only asked whether a
-// finished asset exists (duplicate check at the start, and requests for an upload that is gone).
+// An unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is asked whether a
+// finished asset exists (duplicate check at the start, requests for an upload that is gone) and for the motion video of
+// a live photo.
 const uploadPath = '/data/upload/user-id/ab/cd/asset.jpg';
 const newUpload = () => ({
   path: uploadPath,
@@ -205,7 +206,7 @@ describe(AssetUploadService.name, () => {
       for (const res of responses) {
         expect(res.status).toHaveBeenCalledWith(404);
       }
-      // the owner's running request is never cut: the abort follows a lookup that found nothing
+      // the owner's running request is never cut: a lookup that finds nothing answers before the abort
       expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();

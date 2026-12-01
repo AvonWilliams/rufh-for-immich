@@ -11,7 +11,7 @@ import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS, UploadRetryAfterInterceptor } from 'src/utils/upload-retry.js';
 import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 
-// The names of the upload controller's handlers, so that the interceptor can tell which route a failure came from.
+// The two handler names whose failures the interceptor counts, and another one, which it does not count.
 const handlers = {
   startUpload: () => 'started',
   resumeUpload: () => 'continued',

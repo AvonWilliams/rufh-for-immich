@@ -652,8 +652,8 @@ describe(AssetUploadController.name, () => {
   describe('Retry-After', () => {
     const uploadId = factory.uuid();
     const retryAfter = String(UPLOAD_RETRY_AFTER_SECONDS);
-    // An app of its own, with the two interceptors that app.module.ts puts around every route as well: the error
-    // passes them on its way to the exception filter on a real server.
+    // An app of its own, with the two interceptors of app.module.ts that an error passes: it meets
+    // them on its way to the exception filter on a real server.
     let app: ControllerContext;
 
     beforeAll(async () => {

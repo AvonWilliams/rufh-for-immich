@@ -102,8 +102,9 @@ beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
-// An unfinished upload is a row in `asset_upload` and becomes an asset only when `complete` runs. These tests prove
-// against a real Postgres that nothing shows up in `asset` (or in the quota) before that moment.
+// An unfinished upload is a row in `asset_upload` and becomes an asset only when `complete` runs. Its size is
+// reserved against the quota by `create`. These tests prove against a real Postgres that nothing shows up in `asset`
+// before `complete`.
 describe(AssetUploadRepository.name, () => {
   describe('create', () => {
     it('should store the upload without creating an asset and reserve the quota', async () => {

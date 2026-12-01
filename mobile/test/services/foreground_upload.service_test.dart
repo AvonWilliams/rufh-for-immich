@@ -1019,7 +1019,7 @@ class _BlockingForegroundUploadService extends ForegroundUploadService {
 }
 
 /// Answers the create, then lets the PATCH hang with no body progress so the
-/// worker's stall watchdog fires.
+/// client's stall watchdog fires.
 class _StallHttpClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {

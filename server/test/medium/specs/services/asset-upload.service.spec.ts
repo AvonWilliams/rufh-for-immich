@@ -57,7 +57,8 @@ const quotaExceededProblem = {
 };
 
 // The resumable upload service and the legacy upload service (`POST /assets`, the path every standard app, the web
-// and the CLI use) work on the same real database. Only the disk, the job queue and the events are mocked.
+// and the CLI use) work on the same real database. The disk, the job queue, the events, the
+// websocket, telemetry and random ids are mocked.
 const setup = (database = defaultDatabase) => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database,
