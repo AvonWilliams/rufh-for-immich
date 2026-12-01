@@ -58,7 +58,7 @@ export async function configureExpress(
   app.use(urlencoded({ limit: '10mb' }));
 
   // Count legacy uploads that the client falls back to when it cannot use the resumable protocol. API only: the
-  // maintenance worker has no telemetry and no upload routes. See utils/upload-fallback.ts.
+  // maintenance app provides no telemetry repository and has no upload routes. See utils/upload-fallback.ts.
   if (ssr === ApiService) {
     const telemetry = app.get(TelemetryRepository);
     const fallbackLogger = await app.resolve(LoggingRepository);

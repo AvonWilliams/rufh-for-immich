@@ -5,7 +5,8 @@ import { ImmichHeader } from 'src/enum.js';
 // that a `POST /api/assets` is a fallback, so it marks the request with `x-immich-upload-fallback: <reason>`; this
 // middleware counts the marked requests and passes every request on unchanged. The legacy route and its service are
 // not touched. A standard client never sends the header and is never counted; a standard server ignores the header.
-// The reasons the client sends; anything else is counted as `other`, so the metric names stay bounded.
+// The reasons a client may send (the app sends `not-supported`); anything else is counted as `other`, so the metric
+// names stay bounded.
 const UPLOAD_FALLBACK_REASONS = new Set(['not-supported', 'refused', 'error', 'too-many-unfinished']);
 
 export const countUploadFallbacks =

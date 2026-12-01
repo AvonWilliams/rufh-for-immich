@@ -18,8 +18,8 @@ export enum Header {
 
 // The metadata items travel as a JSON array inside an RFC 9651 sf-string, because a Dictionary member cannot hold
 // objects. The sf-string is ASCII-only, so a client escapes non-ASCII as `\uXXXX`; a raw non-ASCII byte fails the
-// dictionary parse and answers 400 before reaching here. The limits and the item shape are the legacy route's:
-// `AssetMetadataUpsertItemSchema` is the one the `metadata` field validates with.
+// dictionary parse and answers 400 before reaching here. The item shape is the legacy route's
+// (`AssetMetadataUpsertItemSchema`, which its `metadata` field validates with); the limits are this header's own.
 const MAX_METADATA_ITEMS = 50;
 const MAX_METADATA_BYTES = 4096;
 
