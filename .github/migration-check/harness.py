@@ -562,9 +562,10 @@ def cmd_compare(args):
     result["files"] = {
         "removed": sorted(set(b_files) - set(a_files))[:10],
         "removedCount": len(set(b_files) - set(a_files)),
+        "allRemoved": sorted(set(b_files) - set(a_files)),
         "addedFiles": sorted(set(a_files) - set(b_files))[:20],
         "addedCount": len(set(a_files) - set(b_files)),
-        "changed": sorted(k for k in set(b_files) & set(a_files) if b_files[k] != a_files[k])[:10],
+        "changed": sorted(k for k in set(b_files) & set(a_files) if b_files[k] != a_files[k]),
     }
     result["migrations"] = {
         "added": sorted(set(after["migrations"]) - set(before["migrations"])),
@@ -585,8 +586,12 @@ def cmd_compare(args):
                 problems.append(f"{table}: {entry['removed']} row(s) removed or changed")
             if identical and entry["added"]:
                 problems.append(f"{table}: {entry['added']} row(s) added")
-        if result["files"]["removedCount"]:
-            problems.append(f"upload tree: {result['files']['removedCount']} file(s) removed")
+        allowed = set(args.removed_file)
+        removed = [path for path in result["files"]["allRemoved"] if path not in allowed]
+        if removed:
+            problems.append(f"upload tree: {len(removed)} file(s) removed")
+        if result["files"]["changed"]:
+            problems.append(f"upload tree: {len(result['files']['changed'])} file(s) changed")
         unexpected = [name for name in result["migrations"]["removed"] if name not in MOVED_FORK_MIGRATIONS]
         if unexpected:
             problems.append(f"migrations removed: {', '.join(unexpected)}")
@@ -597,7 +602,7 @@ def cmd_compare(args):
             return 3
         dropped = len(result["migrations"]["removed"])
         print(
-            "VERDICT: PASS - no row, file or migration removed"
+            "VERDICT: PASS - no row, file or migration removed or changed"
             + (
                 f" ({dropped} fork migration record(s) moved out of Immich's list, as intended)"
                 if dropped
@@ -647,6 +652,7 @@ def main():
         choices=["identical", "no-loss"],
         help="exit 3 on failure: identical also rejects added rows and migrations, no-loss only rejects loss",
     )
+    cmp_.add_argument("--removed-file", action="append", default=[], help="a file that is expected to be gone")
     cmp_.set_defaults(func=cmd_compare)
 
     args = parser.parse_args()

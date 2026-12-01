@@ -16,6 +16,7 @@ for name, entry in data["tables"].items():
     print(f"| {name} | {entry['countBefore']} | {entry['countAfter']} | {entry['removed']} | {entry['added']} |")
 print()
 print(
-    f"Upload tree: {data['files']['removedCount']} removed, {data['files']['addedCount']} added. "
+    f"Upload tree: {data['files']['removedCount']} removed, {len(data['files']['changed'])} changed, "
+    f"{data['files']['addedCount']} added. "
     f"Migrations: {len(data['migrations']['added'])} added, {len(data['migrations']['removed'])} removed."
 )

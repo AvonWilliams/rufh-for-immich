@@ -7,13 +7,13 @@ on:
   workflow_call:
     inputs:
       image_tag:
-        description: 'Tag of the image to check'
+        description: 'Tag or sha256 digest of the image to check'
         type: string
         required: true
   workflow_dispatch:
     inputs:
       image_tag:
-        description: 'Tag of the image to check'
+        description: 'Tag or sha256 digest of the image to check'
         type: string
         required: true
       stock_image:
@@ -48,7 +48,7 @@ jobs:
       - name: Resolve the previous release
         id: t
         run: |
-          prev=$(git tag --list 'rufh-v*' --sort=-creatordate | grep -vx "$GITHUB_REF_NAME" | head -1 || true)
+          prev=$(.github/migration-check/previous-release.sh)
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
 
       - name: Run the static checks
@@ -130,7 +130,7 @@ jobs:
       - name: Resolve the previous release
         id: t
         run: |
-          prev=$(git tag --list 'rufh-v*' --sort=-creatordate | grep -vx "$GITHUB_REF_NAME" | head -1 || true)
+          prev=$(.github/migration-check/previous-release.sh "ghcr.io/${GITHUB_REPOSITORY,,}-server")
           if [ -z "$prev" ]; then echo "No earlier release to check against; skipped." >> "$GITHUB_STEP_SUMMARY"; fi
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +186,7 @@ jobs:
       - name: Resolve the previous release
         id: t
         run: |
-          prev=$(git tag --list 'rufh-v*' --sort=-creatordate | grep -vx "$GITHUB_REF_NAME" | head -1 || true)
+          prev=$(.github/migration-check/previous-release.sh "ghcr.io/${GITHUB_REPOSITORY,,}-server")
           if [ -z "$prev" ]; then echo "No earlier release to check against; skipped." >> "$GITHUB_STEP_SUMMARY"; fi
           echo "prev=$prev" >> "$GITHUB_OUTPUT"
 
@@ -231,7 +231,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [P1, P2, P3, P4, P5]
+        scenario: [P1, P2, P3, P4, P5, P6]
     permissions:
       contents: read
       packages: read

@@ -64,7 +64,9 @@ docker exec immich_server immich-admin rufh-purge          # shows what it would
 docker exec immich_server immich-admin rufh-purge --yes    # removes it
 ```
 
-It deletes the unfinished uploads, their files and the `rufh` schema, and never touches finished photos or videos.
+It deletes the unfinished uploads, their files and the `rufh` schema, and never touches finished photos or videos. Then
+switch to the standard image straight away: the fork server that is still running no longer finds its table.
+
 `immich-admin rufh-doctor` shows what the fork keeps, at any time.
 
 In the app, uninstall immich-RUFH and install the official Immich app. Your library comes back from the server. Anything
@@ -72,8 +74,8 @@ that was not uploaded yet is still on your phone.
 
 ## How it is tested
 
-An image is published only after the server tests, the app tests and the upgrade and way-back checks have passed on it.
-See [how it is tested](rufh/TESTING.md), including the checks that only apply to pre-release builds.
+An image is published only after the server and app tests have passed on its commit and the upgrade and way-back checks
+have passed on the image itself. See [how it is tested](rufh/TESTING.md), including the checks that only apply to pre-release builds.
 
 ## Known limits
 

@@ -2,7 +2,8 @@
 """Static migration checks for the RUFH fork. Read-only, no database, no network.
 
 Usage: static_checks.py [repo] [tag ...]
-The tags are releases of the fork, compared in the order given. Missing tags are reported, not fatal.
+The tags are releases of the fork, compared in the order given. Exit 1 on any problem: a migration that is renamed, removed,
+out of order or not listed, or a destructive statement in a migration of the fork.
 """
 
 import json
@@ -92,38 +93,21 @@ def check_tags(repo, tags):
     return report
 
 
-def scan_migrations(repo, ref):
-    order = order_at(repo, ref)
-    if order is None:
-        return [f"{ref}: ORDER missing"]
-    findings = []
-    for name in order:
-        path = f"server/src/schema/migrations/{name}.ts"
-        proc = git(repo, "show", f"{ref}:{path}")
-        if proc.returncode != 0:
-            continue
-        body = proc.stdout
+def scan_fork_migrations(repo, ref):
+    """Destructive statements in the up() half of the fork's own migrations."""
+    folder = "server/src/schema/rufh-migrations/"
+    names = [n for n in git(repo, "ls-tree", "--name-only", ref, folder).stdout.split() if n.endswith(".ts")]
+    if not names:
+        return [f"{ref}: no migration in {folder}"]
+    problems = []
+    for name in names:
+        body = git(repo, "show", f"{ref}:{name}").stdout
+        up = body.split("export async function down")[0]
         for pattern, label in DESTRUCTIVE:
-            for match in re.finditer(pattern, body, re.IGNORECASE):
-                line = body.count("\n", 0, match.start()) + 1
-                # The down() half legitimately drops the fork table; report only the up() half.
-                up_end = body.find("export async function down")
-                if up_end != -1 and match.start() > up_end:
-                    continue
-                findings.append(
-                    {
-                        "migration": name,
-                        "line": line,
-                        "operation": label,
-                        "forkOwned": name in (
-                            "1792998482788-AddAssetUploadTable",
-                            "1793045122648-AddAssetUploadVisibility",
-                            "1794048433474-AddAssetUploadSharedLink",
-                            "1794700000000-AddAssetUploadMetadata",
-                        ),
-                    }
-                )
-    return findings
+            for match in re.finditer(pattern, up, re.IGNORECASE):
+                line = up.count("\n", 0, match.start()) + 1
+                problems.append(f"{ref}: {name}:{line}: {label} in up()")
+    return problems
 
 
 def check_ordered_setting(repo, ref):
@@ -134,20 +118,14 @@ def check_ordered_setting(repo, ref):
 
 def main():
     repo = sys.argv[1] if len(sys.argv) > 1 else "."
-    tags = [tag for tag in sys.argv[2:] if tag]
-    head = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
-
-    findings = scan_migrations(repo, "HEAD")
-    report = {
-        "repo": repo,
-        "head": head,
-        "releasedTags": check_tags(repo, tags),
-        "destructiveInUpForkOwned": [f for f in findings if f["forkOwned"]],
-        "destructiveInUpUpstreamCount": len([f for f in findings if not f["forkOwned"]]),
-        "orderedSetting": check_ordered_setting(repo, "HEAD"),
-    }
-    print(json.dumps(report, indent=2))
+    tags = [tag for tag in sys.argv[2:] if tag] or ["HEAD"]
+    releases = check_tags(repo, tags)
+    problems = releases["problems"] + scan_fork_migrations(repo, "HEAD")
+    if check_ordered_setting(repo, "HEAD") == []:
+        problems.append("HEAD: allowUnorderedMigrations is not set anywhere in server/src")
+    print(json.dumps({"repo": repo, "releases": releases, "problems": problems}, indent=2))
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

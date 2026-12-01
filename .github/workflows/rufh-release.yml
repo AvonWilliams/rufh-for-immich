@@ -17,7 +17,7 @@ env:
   REGISTRY: ghcr.io
   # Where the source and the releases are published
   PUBLIC_REPOSITORY: AvonWilliams/immich-chunked-uploads-rufh-aw
-  CANDIDATE: candidate-${{ github.sha }}
+  CANDIDATE: candidate-${{ github.run_id }}
 
 jobs:
   build:
@@ -27,7 +27,6 @@ jobs:
       contents: read
       packages: write
     outputs:
-      candidate: ${{ steps.image.outputs.candidate }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       # Every action is pinned to the commit upstream Immich pins
@@ -50,7 +49,6 @@ jobs:
         id: image
         run: |
           echo "name=$REGISTRY/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_OUTPUT"
-          echo "candidate=$CANDIDATE" >> "$GITHUB_OUTPUT"
           echo "public=$REGISTRY/${PUBLIC_REPOSITORY,,}-server" >> "$GITHUB_OUTPUT"
 
       - name: Build and push the candidate
@@ -99,7 +97,7 @@ jobs:
       packages: read
     uses: ./.github/workflows/rufh-migration.yml
     with:
-      image_tag: ${{ needs.build.outputs.candidate }}
+      image_tag: ${{ needs.build.outputs.digest }}
 
   # Runs only when every check above has passed. It copies the tested image; nothing is built again.
   publish:

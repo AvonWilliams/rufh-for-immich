@@ -1,7 +1,7 @@
 # How it is tested
 
-Nothing is published until every check below has passed on the exact commit and image that are released. Publishing
-copies the tested image; it is not built again.
+Nothing is published until every check below has passed. The server and app tests run on the commit that is released, and
+the upgrade and way-back checks on the image that is released. Publishing copies that image; it is not built again.
 
 ## Checks before a release
 
@@ -9,7 +9,7 @@ copies the tested image; it is not built again.
 - **App:** formatting, the analyzer and the unit tests.
 - **Immich's own migrations:** the check fails if the fork adds or changes one.
 - **Upgrade and way back**, on throwaway servers that are seeded with photos, videos and albums, with every core table and
-  every uploaded file compared before and after each switch:
+  every uploaded file compared before and after:
 
 | Check | What it proves |
 |---|---|
@@ -20,7 +20,8 @@ copies the tested image; it is not built again.
 | P2 | A pre-release build with the old table layout moves to the current one, goes to standard Immich and comes back |
 | P3 | A server killed in the middle of that move loses nothing, and the next start completes it |
 | P4 | Immich's documented backup and restore |
-| P5 | `rufh-doctor` and `rufh-purge` |
+| P5 | `rufh-doctor` and `rufh-purge`; only the unfinished uploads go |
+| P6 | Immich's restore from the web UI, of a fork backup and of a standard backup |
 
 B and R2 need an earlier release, so they start with the second one. P2 and P3 start from a
 pre-release build, whose table was in Immich's own schema. Those builds were never published, so P2 and P3 are run
