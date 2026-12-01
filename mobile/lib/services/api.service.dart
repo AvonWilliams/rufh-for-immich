@@ -92,9 +92,9 @@ class ApiService {
     // Save in local database for next startup
     await Store.put(StoreKey.serverEndpoint, endpoint);
 
-    // Only a real endpoint change can change the upload protocol. Re-probe then, and keep
-    // the cached decision if the probe is inconclusive; an unchanged URL (every warm resume)
-    // costs nothing.
+    // A new endpoint can be a server with another upload protocol, so re-probe, and keep the
+    // cached decision if the probe is inconclusive. An unchanged URL (every warm resume) costs
+    // nothing here; an upgraded server at the same URL is found by the startup probe.
     if (previousEndpoint != endpoint) {
       await UploadCapabilityService().revalidateAfterEndpointChange(previousEndpoint ?? '');
     }

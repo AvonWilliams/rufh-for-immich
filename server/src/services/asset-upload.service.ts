@@ -120,8 +120,8 @@ export class AssetUploadService extends BaseService {
     }
 
     const started = await this.onStart(auth, dto);
-    // The quota refusal is the protocol's problem body, not a Nest exception, so every refusal on these routes can
-    // be recognised by its `type`. The legacy message is kept inside the body.
+    // The quota refusal is a problem body, not a Nest exception, so a client recognises it by its `type`. The legacy
+    // message is kept inside the body.
     if (started === 'quota-exceeded') {
       return this.sendQuotaExceeded(res);
     }
@@ -349,7 +349,7 @@ export class AssetUploadService extends BaseService {
         flush: true,
         highWaterMark: UPLOAD_STREAM_BUFFER,
       });
-      // Count a resume: a PATCH that writes data to an existing upload.
+      // Count a resume: a PATCH that reaches the append path of an existing upload.
       this.telemetryRepository.api.addToCounter('immich.uploads.resumes', 1);
       // Only the idle timeout applies (see startUpload).
       armUploadRequestTimers(req, {
@@ -940,7 +940,7 @@ export class AssetUploadService extends BaseService {
     // The effects after the commit, in the legacy order and each in its own try. The file time is set first, so the
     // metadata job, which stores the file's mtime as `fileModifiedAt`, cannot read the upload time instead of the
     // client's (legacy: asset-media.service sets it before queueing). The job is queued in a `finally`, so a failure
-    // or a crash while setting the time still leaves it queued. Each announcement has its own try: one shared catch
+    // to set the time still leaves it queued. Each announcement has its own try: one shared catch
     // would let a failure in an earlier step drop the later events for good while the client got 200. The asset is
     // committed and cannot be rolled back, so each failure is logged.
     const { livePhotoVideoHidden, ...created } = asset;
@@ -1092,9 +1092,9 @@ export class AssetUploadService extends BaseService {
     // Sync the file at each rollback boundary as the part arrives. `flush: true` only syncs when the stream closes,
     // so a part that is still arriving can lose everything written since the last close on a host crash, and the
     // startup round-down would then keep a tail that never reached the disk. Write callbacks run in order, so once a
-    // sync resolves every byte written up to that point is durable. The interval is the same span the startup pass
-    // discards, so nothing unsynced can survive a restart. A sync still in flight when the host dies leaves its
-    // boundary unproven; the checksum at completion catches that rather than storing bad bytes.
+    // sync resolves every byte written up to that point is durable. The interval is the span the startup pass
+    // discards. A sync still in flight when the host dies can leave more than that unproven; the checksum at
+    // completion catches it rather than storing bad bytes.
     let written = 0;
     let synced = 0;
     let syncing = false;
@@ -1232,8 +1232,8 @@ export class AssetUploadService extends BaseService {
 
   // The caller holds the maximum number of unfinished uploads, or reserved bytes, per user or link. 429 with its own
   // problem type: not 404 or 405, which would switch a client to the legacy upload, not the quota type, which would
-  // stop a client's whole run, and not 503, because utils/upload-retry.ts adds `Retry-After` to every 503 and a
-  // client would wait and retry at once. No `Retry-After`: the client defers this item to its next run, because the
+  // stop a client's whole run, and not 503, because utils/upload-retry.ts adds `Retry-After` to every 503 and a client
+  // would retry after that short wait. No `Retry-After`: the client defers this item to its next run, because the
   // legacy path is only for servers without RUFH; the old reservations that caused the cap age out meanwhile. Sent
   // before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {

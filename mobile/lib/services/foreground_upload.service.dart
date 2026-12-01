@@ -111,7 +111,7 @@ class ForegroundUploadService {
     }
 
     // Resumes go to the front. Candidates that already hold a server reservation
-    // finish first (freeing their slot) before fresh uploads start. Partitioning
+    // are started before fresh uploads, so their slots free early. Partitioning
     // preserves the existing createdAt-desc order within each group.
     final inFlight = await _rufhUploadRepository.getInFlightLocalAssetIds();
     final ordered = [

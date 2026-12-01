@@ -18,8 +18,8 @@ import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:logging/logging.dart';
 
 /// Resumable-upload worker for one file. Runs the create -> append loop ->
-/// HEAD re-sync -> restart-on-460 state machine and produces the same
-/// [UploadResult] as the legacy uploader.
+/// HEAD re-sync -> 460 recovery state machine (roll back the tail, or restart)
+/// and produces the same [UploadResult] as the legacy uploader.
 class RufhUploadWorker {
   RufhUploadWorker({
     required this._uploads,
@@ -635,7 +635,7 @@ class RufhUploadWorker {
               // could not carry the piece, so halve it for the next attempt. So
               // is any other status left unclassified here, such as a proxy's
               // own error page after it dropped the piece (Cloudflare cuts a
-              // request at about two minutes and the client then gets a status).
+              // slow request and the client then gets a status).
               // A 413 at the floor has nothing left to halve.
               if (result.statusCode != 413) {
                 final before = sizer.current;
@@ -681,8 +681,8 @@ class RufhUploadWorker {
               _logger.warning('upload.defer deviceAssetId=$deviceAssetId uploadId=$uploadId reason=append-stalled');
               return UploadResult.deferred(reason: 'Upload stalled; the next run resumes it');
             case RufhStatus.quotaExceeded:
-              // A quota rejection can arrive on any PATCH that crosses the
-              // limit; stop the run the same way a create does.
+              // The quota is reserved by the create, so a PATCH is not refused
+              // for it today; if one is, stop the run as a create does.
               return UploadResult.error(
                 statusCode: 400,
                 errorMessage: 'Quota has been exceeded!',

@@ -13,11 +13,10 @@ import {
 
 export const IMMICH_SERVER_START = 'Immich Server is listening';
 
-// One span, used twice. An append request fsyncs the file at every multiple of this size, so everything below the
-// last multiple it reached is on disk; the startup pass truncates an unfinished file down to that multiple, which
-// discards exactly what a host crash could leave unsynced. The two uses must stay on the same value: a rollback
-// smaller than the sync interval would keep bytes that never reached the disk, and those fail the completion
-// checksum (460).
+// One span, used twice. An append request fsyncs the file at every multiple of this size, so everything below the last
+// synced multiple is on disk; the startup pass truncates an unfinished file down to a multiple, which discards what a
+// host crash can leave unsynced when no sync was running. The two uses must stay on the same value: a rollback smaller
+// than the sync interval would keep bytes that never reached the disk, and those fail the completion checksum (460).
 export const UPLOAD_ROLLBACK_BYTES = 1024 * 1024; // 1 MiB
 
 // Caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes. The per-user caps

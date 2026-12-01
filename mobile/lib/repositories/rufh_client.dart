@@ -9,15 +9,16 @@ import 'package:immich_mobile/infrastructure/repositories/network.repository.dar
 import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:logging/logging.dart';
 
-/// Outcome of a resumable-upload HTTP call. One status per server answer plus
-/// `failure` for anything else or a network error.
+/// Outcome of a resumable-upload HTTP call. One status per answer the client
+/// handles, `stalled` for a PATCH that makes no progress, and `failure` for any
+/// other answer (a 413 too) or a network error.
 enum RufhStatus {
   created, // 201, upload created, offset 0
-  incomplete, // 409, an upload already exists -> resume at offset
+  incomplete, // 409, an unfinished upload exists -> resume at offset
   appended, // 204, PATCH not final
   completed, // 200 {id} / HEAD upload-complete ?1
   offsetMismatch, // 409, PATCH/truncate at wrong offset -> expected offset
-  checksumMismatch, // 460, upload removed -> restart
+  checksumMismatch, // 460, upload removed, or kept with its Upload-Offset for recovery
   notFound, // 404
   alreadyCompleted, // 400 completed-upload
   truncated, // truncate 204, upload shortened to the requested offset
@@ -26,7 +27,7 @@ enum RufhStatus {
   quotaExceeded, // 400 quota-exceeded type, or the legacy quota message
   busy, // 503, Retry-After
   tooManyUploads, // 429, the caller is at the cap of unfinished uploads or reserved bytes
-  legacyFallback, // 405
+  legacyFallback, // 405, or 404 on a create
   stalled, // no body progress on a PATCH for the whole stall window
   failure, // anything else / network error
 }
@@ -83,7 +84,7 @@ class RufhClient {
   // A PATCH has no whole-request timeout. The server has no request ceiling, so
   // a piece that keeps making progress must be allowed to finish however slow
   // the link; a stall is bounded by the transport (60 s read/write) and the
-  // server idle timer (30 s), both of which end the request without a cap on
+  // server idle timer (30 s by default), both of which end the request without a cap on
   // total duration.
 
   /// Ceiling on a single HEAD status query. Long, because a HEAD can
@@ -103,7 +104,7 @@ class RufhClient {
   // nor the server idle timer fire. The only local signal is the request body no
   // longer being pulled; the timer is fed by each 64 KiB body chunk and disarmed
   // once the whole body is out, so a slow response or final re-hash is never
-  // aborted. 45 s sits above the server idle cut (30 s), so on a plain stall the
+  // aborted. 45 s sits above the default server idle cut (30 s), so on a plain stall the
   // server usually answers first, and below the transport write timeout (60 s)
   // and Cloudflare's edge cut (~100 s), so the app gets its own clean `stalled`
   // (keep the upload, resume on the next run) before a raw transport error or a

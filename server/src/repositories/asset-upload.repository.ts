@@ -238,8 +238,8 @@ export class AssetUploadRepository {
 
       // The motion video must already exist for a live photo to link. When the photo completes first (video still
       // uploading), the completion is rejected before it gets here (AssetUploadService.onComplete throws, like
-      // asset.util `onBeforeLink` in the multipart path), so the missing-video case this select guards against is no
-      // longer reachable.
+      // asset.util `onBeforeLink` in the multipart path), so the video is missing here only when it was deleted after
+      // that check; the still is then stored without it.
       // Like asset.util `onBeforeLink`, the owner's video is linked whatever its visibility but hidden only when it is
       // on the timeline; the caller announces that hide with AssetHide after the commit.
       const motionAsset = upload.livePhotoVideoId

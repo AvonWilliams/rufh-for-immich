@@ -18,9 +18,9 @@ import type { JobItem } from 'src/types.js';
 // only on the API worker, which owns the upload routes. Standard clients are unaffected: only `asset_upload` rows are
 // touched, never legacy partials.
 //
-// The boundary is a rollback, not a client part size (the client's parts are 85 MiB), and it is the same span the
-// append path fsyncs at, so what this discards is exactly what a host crash could have left unwritten. The value lives
-// in `src/constants.ts`, next to that guarantee.
+// The boundary is a rollback, not a client part size (the app's parts are at most 85 MiB), and it is the same span the
+// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/constants.ts`). If a sync was still running when the host
+// died, more can be missing; the checksum at completion finds that.
 
 @Injectable()
 export class AssetUploadBootstrapService {
