@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
-# Migration-safety harness. Every container, volume and network it creates is named rufh-migtest*.
-# It never touches another running server: every container, volume and network it creates is named rufh-migtest*.
+# Upgrade, rollback and way-back checks for an image of this fork. Everything runs in throwaway containers: every
+# container, volume and network is named rufh-migtest* and no other running server is touched.
 #
-#   ./run.sh A            stock v3.3.5 -> rufh-v25
-#   ./run.sh B <tag>      one older fork tag -> rufh-v25 (one image in the local store at a time)
-#   ./run.sh C            rufh-v25 -> stock refusal, then dump-restore and the exit script (old layout only: builds
-#                         up to rufh-v29; since the fork moved to its own schema a stock server starts on a fork database, see P1-P4)
-#   ./run.sh R            rufh-v22 -> rufh-v23 -> rufh-v22, following the release notes' rollback text
-#   ./run.sh R2           rufh-v24 -> rufh-v25 -> rufh-v24, image swap only (no migration)
-#   ./run.sh static       code-level checks only
-#   ./run.sh smoke <url>  upload smoke test against an already-running stack
-#   ./run.sh down         remove every rufh-migtest object (label/name scoped only)
-# ./run.sh P1 phase 0: stock -> fork -> stock -> fork, image swaps only
-#   ./run.sh P2           phase 0: old fork layout ($MIGTEST_OLD, default rufh-v29) -> fork -> stock -> fork
-#   ./run.sh P3           phase 0: the server is killed in the middle of the one-time move
-#   ./run.sh P4           phase 0: the documented single-database backup and restore with the fork's schema
-#   ./run.sh P5           phase 0: immich-admin rufh-doctor and rufh-purge on the old and the new layout
-#   MIGTEST_TARGET=tag overrides the upgrade target (default rufh-v25); MIGTEST_STOCK=image overrides stock
+#   ./run.sh A            standard Immich -> the fork
+#   ./run.sh B <tag>      an earlier release of the fork -> the fork
+#   ./run.sh R2 <tag>     an earlier release -> the fork -> the earlier release, by switching the image only
+#   ./run.sh P1           standard Immich -> the fork -> standard Immich -> the fork, by switching the image only
+#   ./run.sh P2           an old-layout build -> the fork -> standard Immich -> the fork
+#   ./run.sh P3           the server is killed in the middle of the one-time move from the old layout
+#   ./run.sh P4           Immich's documented database backup and restore
+#   ./run.sh P5           immich-admin rufh-doctor and rufh-purge
+#   ./run.sh static       checks of the migration files only
+#   ./run.sh smoke <url>  upload smoke test against a stack that is already running
+#   ./run.sh down         remove every rufh-migtest object
+#
+#   MIGTEST_FORK    the fork's image, without a tag (required)
+#   MIGTEST_TARGET  the tag to check (required)
+#   MIGTEST_STOCK   the standard Immich image
+#   MIGTEST_OLD     tag of a build with the old layout, whose table was in Immich's own schema. Builds with that
+#                   layout were never published. Without it P2 and P3 are skipped, and P5 checks the new layout only.
 #
 # Results go to $MIGTEST_OUT (default /tmp/rufh-migtest).
 
@@ -34,13 +36,13 @@ VOL_DB=rufh-migtest-db-data
 VOL_UPLOAD=rufh-migtest-upload
 LABEL=rufh-migtest=1
 STOCK=${MIGTEST_STOCK:-ghcr.io/immich-app/immich-server:release}
-FORK=ghcr.io/avonwilliams/immich-rufh-server
-TARGET=${MIGTEST_TARGET:-rufh-v25}
-OLD=${MIGTEST_OLD:-rufh-v29}
+FORK=${MIGTEST_FORK:-}
+TARGET=${MIGTEST_TARGET:-}
+OLD=${MIGTEST_OLD:-}
 DB_IMAGE=ghcr.io/immich-app/postgres:14-vectorchord0.4.3
 REDIS_IMAGE=valkey/valkey:9
 MIN_FREE_GB=5
-PULL_ATTEMPTS=${MIGTEST_PULL_ATTEMPTS:-60}
+PULL_ATTEMPTS=${MIGTEST_PULL_ATTEMPTS:-10}
 PULL_SLEEP=${MIGTEST_PULL_SLEEP:-30}
 IMAGE_DIR=${MIGTEST_IMAGE_DIR:-$OUT/images}
 PY="python3 $HERE/harness.py --outdir $OUT"
@@ -65,7 +67,7 @@ pull() {
     return 0
   fi
   check_disk 3
-  # On a tag push the image build and this check start together, so the tag can be missing for the first minutes.
+  # A registry can take a moment to serve an image that was just pushed.
   until docker pull "$image"; do
     if [ "$attempt" -ge "$PULL_ATTEMPTS" ]; then
       echo "STOP: could not pull $image after $attempt attempts" >&2
@@ -148,17 +150,6 @@ dump_db() {
   echo "database dumped: $file ($(stat -c%s "$file") bytes)"
 }
 
-dump_all() {
-  local file=$1
-  docker exec "$DB" pg_dumpall -U postgres --clean --if-exists | gzip > "$file"
-  echo "cluster dumped the stack-C way: $file ($(stat -c%s "$file") bytes)"
-}
-
-restore_all() {
-  local file=$1
-  docker exec -i "$DB" psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$file"
-}
-
 # The documented backup command (docs/docs/administration/backup-and-restore.md, "Restore via Command Line").
 dump_one() {
   local file=$1
@@ -174,32 +165,10 @@ restore_one() {
   | docker exec -i "$DB" psql --dbname=immich --username=postgres --single-transaction --set ON_ERROR_STOP=on
 }
 
-# The legacy variant for a whole-cluster dump: the three postgres role statements removed, no single
-# transaction and no ON_ERROR_STOP, connected to the postgres database because the dump creates immich.
-restore_legacy() {
-  local file=$1
-  gunzip --stdout "$file" \
-  | sed -e '/^DROP ROLE IF EXISTS postgres;$/d' \
-        -e '/^CREATE ROLE postgres;$/d' \
-        -e '/^ALTER ROLE postgres WITH /d' \
-        -e "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
-  | docker exec -i "$DB" psql --dbname=postgres --username=postgres
-}
-
-connections() {
-  docker exec "$DB" psql -U postgres -d immich -At -c \
-    "SELECT count(*) FROM pg_stat_activity WHERE datname = 'immich' AND pid <> pg_backend_pid()"
-}
-
 migration_count() {
   local count
   count=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM kysely_migrations')
   printf '%s' "$count"
-}
-
-row_counts() {
-  docker exec "$DB" psql -U postgres -d immich -At -c \
-    "SELECT 'asset', count(*) FROM asset UNION ALL SELECT 'album', count(*) FROM album" | tr '\n' ' '
 }
 
 save_image() {
@@ -322,125 +291,8 @@ scenario_b() {
   log "Scenario B done for $tag"
 }
 
-scenario_c() {
-  log "Scenario C: $TARGET -> $STOCK"
-  check_disk 5
-  fresh_stack
-  pull "$STOCK"
-  start_db; start_redis
-  start_server "$STOCK"
-  seed
-  fp c-stock-pre
-  dump_db "$OUT/c-stock-pre.dump"
-
-  local free
-  free=$(df --output=avail -BG / | tail -1 | tr -dc '0-9')
-  if [ "$free" -lt 3 ]; then echo "STOP: need 3G free to pull the fork image" >&2; exit 3; fi
-  pull "$FORK:$TARGET"
-  docker rm -f "$SERVER" >/dev/null
-  start_server "$FORK:$TARGET"
-  $PY extras --url "$BASE"
-  fp c-fork
-  dump_db "$OUT/c-fork.dump"
-  remove_image "$FORK:$TARGET"
-
-  log "1. stock server on the fork database (expected: refusal)"
-  docker rm -f "$SERVER" >/dev/null
-  start_server "$STOCK" && echo "UNEXPECTED: stock server started on a fork database" || \
-    echo "expected refusal recorded in $OUT/c-stock-on-fork.log"
-  docker logs "$SERVER" > "$OUT/c-stock-on-fork.log" 2>&1 || true
-  docker rm -f "$SERVER" >/dev/null 2>&1 || true
-
-  log "2. stock server on the pre-upgrade dump (data intactness)"
-  reset_db "$OUT/c-stock-pre.dump"
-  start_server "$STOCK"
-  fp c-restore-pre
-  $PY compare --before c-stock-pre --after c-restore-pre --verdict no-loss
-  docker rm -f "$SERVER" >/dev/null
-
-  log "3. stock server after the exit script on the fork database"
-  reset_db "$OUT/c-fork.dump"
-  docker exec -i "$DB" psql -U postgres -d immich -v ON_ERROR_STOP=1 < "$HERE/rufh-exit.sql"
-  start_server "$STOCK"
-  fp c-after-exit
-  # The exit script removes only fork objects, so the right comparison is the fork database just before it ran,
-  # not the stock database from before the upgrade (which the fork's own test uploads have since changed).
-  $PY compare --before c-fork --after c-after-exit --verdict exit
-  echo "--- schema-check after exit:"
-  docker logs "$SERVER" 2>&1 | grep -i "migration\|schema" | tail -20
-  log "Scenario C done: results under $OUT"
-}
-
-scenario_r() {
-  log "Scenario R1: rollback drill rufh-v22 -> rufh-v23 -> rufh-v22, following the release notes' text"
-  local saved=$IMAGE_DIR/rufh-v22.tgz
-  check_disk 5
-  fresh_stack
-  pull "$FORK:rufh-v22"
-  start_db; start_redis
-  start_server "$FORK:rufh-v22" always
-  seed
-  fp r-pre
-
-  log "1. backup, documented command, plus the same state as a legacy whole-cluster dump"
-  dump_one "$OUT/r-pre.sql.gz"
-  dump_all "$OUT/r-pre-all.sql.gz"
-
-  log "2. upgrade to rufh-v23 (one migration), write after the dump"
-  save_image "$FORK:rufh-v22" "$saved"
-  remove_image "$FORK:rufh-v22"
-  pull "$FORK:rufh-v23"
-  docker rm -f "$SERVER" >/dev/null
-  start_server "$FORK:rufh-v23" always
-  $PY postupgrade --url "$BASE"
-  fp r-post
-  $PY compare --before r-pre --after r-post
-
-  log "3. rollback: stop the server, confirm no connections, documented restore, verify"
-  docker rm -f "$SERVER" >/dev/null
-  local conns
-  conns=$(connections)
-  echo "connections to immich other than ours: $conns (must be 0)"
-  [ "$conns" = "0" ] || { echo "STOP: the database still has connections" >&2; exit 4; }
-  restore_one "$OUT/r-pre.sql.gz"
-  local count
-  count=$(migration_count)
-  echo "kysely_migrations after restore: $count (expect 107)"
-  [ "$count" = "107" ] || { echo "STOP: wrong migration count after the restore" >&2; exit 5; }
-  echo "row counts after restore: $(row_counts)(dump: asset 23, album 1)"
-
-  log "4. fingerprint the restored database with the server still stopped, then boot rufh-v22"
-  fp r-rollback
-  $PY compare --before r-pre --after r-rollback --verdict identical
-  remove_image "$FORK:rufh-v23"
-  load_image "$saved"
-  start_server "$FORK:rufh-v22" always
-  docker exec "$SERVER" immich-admin schema-check 2>&1 | grep -iE "migrations|drift|enum" | head -12 || true
-
-  log "5. legacy variant: upgrade again, restore the whole-cluster dump with the three role lines removed"
-  docker rm -f "$SERVER" >/dev/null
-  pull "$FORK:rufh-v23"
-  start_server "$FORK:rufh-v23" always
-  docker rm -f "$SERVER" >/dev/null
-  conns=$(connections)
-  echo "connections to immich other than ours: $conns (must be 0)"
-  [ "$conns" = "0" ] || { echo "STOP: the database still has connections" >&2; exit 4; }
-  restore_legacy "$OUT/r-pre-all.sql.gz"
-  count=$(migration_count)
-  echo "kysely_migrations after the legacy restore: $count (expect 107)"
-  [ "$count" = "107" ] || { echo "STOP: wrong migration count after the legacy restore" >&2; exit 5; }
-  fp r-legacy
-  $PY compare --before r-pre --after r-legacy --verdict identical
-  remove_image "$FORK:rufh-v23"
-  load_image "$saved"
-  start_server "$FORK:rufh-v22" always
-  docker exec "$SERVER" immich-admin schema-check 2>&1 | grep -iE "migrations|drift|enum" | head -12 || true
-
-  log "Scenario R1 done: results under $OUT"
-}
-
 scenario_r2() {
-  local prev=${2:-rufh-v24}
+  local prev=$1
   log "Scenario R2: no-migration rollback, $prev -> $TARGET -> $prev (image swap only)"
   local saved=$IMAGE_DIR/$prev.tgz
   check_disk 6
@@ -486,7 +338,7 @@ scenario_r2() {
   log "Scenario R2 done"
 }
 
-# ---------------------------------------------------------------- phase 0
+# ---------------------------------------------------------------- the way back to standard Immich
 # The fork keeps its table (rufh.asset_upload) and its migration records (rufh.rufh_migrations) in its
 # own schema, so a stock server must start on a fork database by switching the image alone.
 
@@ -523,7 +375,7 @@ swap() {
 }
 
 scenario_p1() {
-  log "Phase 0 P1: $STOCK -> $TARGET -> $STOCK -> $TARGET"
+  log "P1: $STOCK -> $TARGET -> $STOCK -> $TARGET"
   check_disk 5
   fresh_stack
   pull "$STOCK"
@@ -553,7 +405,7 @@ scenario_p1() {
 }
 
 scenario_p2() {
-  log "Phase 0 P2: $FORK:$OLD -> $TARGET -> $STOCK -> $TARGET"
+  log "P2: $FORK:$OLD -> $TARGET -> $STOCK -> $TARGET"
   check_disk 5
   fresh_stack
   pull "$FORK:$OLD"
@@ -569,8 +421,8 @@ scenario_p2() {
   swap "$FORK:$TARGET"
   expect_layout new
   fp p2-new
-  # "exit" tolerates exactly the fork's migration rows going away, which is the point of the move
-  $PY compare --before p2-old --after p2-new --verdict exit
+  # The four fork records leaving Immich's list are the move itself; compare accepts exactly those.
+  $PY compare --before p2-old --after p2-new --verdict no-loss
   log "back to stock by switching the image"
   swap "$STOCK"
   stock_clean
@@ -584,7 +436,7 @@ scenario_p2() {
 }
 
 scenario_p3() {
-  log "Phase 0 P3: $FORK:$OLD layout, $TARGET killed in the middle of the one-time move"
+  log "P3: $FORK:$OLD layout, $TARGET killed in the middle of the one-time move"
   check_disk 4
   fresh_stack
   pull "$FORK:$OLD"
@@ -627,7 +479,7 @@ scenario_p3() {
 }
 
 scenario_p4() {
-  log "Phase 0 P4: documented single-database backup and restore on $TARGET"
+  log "P4: documented single-database backup and restore on $TARGET"
   check_disk 4
   fresh_stack
   pull "$FORK:$TARGET"
@@ -659,32 +511,38 @@ admin_expect() {
 }
 
 scenario_p5() {
-  log "Phase 0 P5: immich-admin rufh-doctor and rufh-purge ($FORK:$OLD layout, then $TARGET)"
+  log "P5: immich-admin rufh-doctor and rufh-purge on $TARGET"
   check_disk 5
   fresh_stack
-  pull "$FORK:$OLD"
   pull "$FORK:$TARGET"
   pull "$STOCK"
   start_db; start_redis
-  start_server "$FORK:$OLD"
-  seed
-  $PY extras --url "$BASE"
-  expect_layout legacy
-  log "the new build's commands on the old layout, before the new build has started on it"
-  docker rm -f "$SERVER" >/dev/null
-  # Same database, the new image's CLI only: no server start, so nothing is moved yet.
-  docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
-    -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
-    --entrypoint immich-admin "$FORK:$TARGET" rufh-doctor 2>&1 | tee "$OUT/p5-doctor-legacy.txt" | sed 's/^/    /'
-  grep -q "Old layout: 4 fork migration record" "$OUT/p5-doctor-legacy.txt" \
-    || { echo "ADMIN FAIL: rufh-doctor did not report the old layout" >&2; exit 3; }
-  docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
-    -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
-    --entrypoint immich-admin "$FORK:$TARGET" rufh-purge --yes 2>&1 | tee "$OUT/p5-purge-legacy.txt" | sed 's/^/    /'
-  grep -q "old layout" "$OUT/p5-purge-legacy.txt" || { echo "ADMIN FAIL: rufh-purge did not refuse the old layout" >&2; exit 3; }
-  expect_layout legacy
-  log "the new build starts and moves the layout"
-  start_server "$FORK:$TARGET"
+  if [ -n "$OLD" ]; then
+    pull "$FORK:$OLD"
+    start_server "$FORK:$OLD"
+    seed
+    $PY extras --url "$BASE"
+    expect_layout legacy
+    log "the commands on the old layout, before the move"
+    docker rm -f "$SERVER" >/dev/null
+    # Same database, the new image's CLI only: no server start, so nothing is moved yet.
+    docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
+      -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
+      --entrypoint immich-admin "$FORK:$TARGET" rufh-doctor 2>&1 | tee "$OUT/p5-doctor-legacy.txt" | sed 's/^/    /'
+    grep -q "Old layout: 4 fork migration record" "$OUT/p5-doctor-legacy.txt" \
+      || { echo "ADMIN FAIL: rufh-doctor did not report the old layout" >&2; exit 3; }
+    docker run --rm --network "$NET" -e DB_HOSTNAME="$DB" -e DB_USERNAME=postgres -e DB_PASSWORD=migtest \
+      -e DB_DATABASE_NAME=immich -e REDIS_HOSTNAME="$REDIS" -v "$VOL_UPLOAD":/data -e IMMICH_MEDIA_LOCATION=/data \
+      --entrypoint immich-admin "$FORK:$TARGET" rufh-purge --yes 2>&1 | tee "$OUT/p5-purge-legacy.txt" | sed 's/^/    /'
+    grep -q "old layout" "$OUT/p5-purge-legacy.txt" || { echo "ADMIN FAIL: rufh-purge did not refuse the old layout" >&2; exit 3; }
+    expect_layout legacy
+    log "the new build starts and moves the layout"
+    start_server "$FORK:$TARGET"
+  else
+    start_server "$FORK:$TARGET"
+    seed
+    $PY extras --url "$BASE"
+  fi
   expect_layout new
   # Each unfinished upload left by extras is reported, with its file on disk.
   admin_expect "Unfinished uploads: [1-9][0-9]* \\(.*\\), [1-9][0-9]* with a file on disk" rufh-doctor
@@ -708,19 +566,29 @@ scenario_p5() {
   log "P5 done: results under $OUT"
 }
 
+need_images() {
+  [ -n "$FORK" ] && [ -n "$TARGET" ] || { echo "set MIGTEST_FORK and MIGTEST_TARGET" >&2; exit 2; }
+}
+
+case "${1:-}" in
+  A|B|R2|P1|P2|P3|P4|P5) need_images ;;
+esac
+case "${1:-}" in
+  B|R2) [ -n "${2:-}" ] || { echo "usage: $0 $1 <tag>" >&2; exit 2; } ;;
+  P2|P3) [ -n "$OLD" ] || { echo "$1 SKIPPED: no MIGTEST_OLD image"; exit 0; } ;;
+esac
+
 case "${1:-}" in
   A) scenario_a ;;
-  R) scenario_r ;;
-  R2) scenario_r2 ;;
-  B) [ -n "${2:-}" ] || { echo "usage: $0 B <tag>" >&2; exit 2; }; scenario_b "$2" ;;
-  C) scenario_c ;;
+  B) scenario_b "$2" ;;
+  R2) scenario_r2 "$2" ;;
   P1) scenario_p1 ;;
   P2) scenario_p2 ;;
   P3) scenario_p3 ;;
   P4) scenario_p4 ;;
   P5) scenario_p5 ;;
-  static) python3 "$HERE/static_checks.py" "${2:-$HERE/../../immich-rufh}" ;;
+  static) shift; python3 "$HERE/static_checks.py" "${1:-$HERE/../..}" "${@:2}" ;;
   smoke) $PY smoke --url "${2:-$BASE}" ;;
   down) teardown; echo "rufh-migtest objects removed" ;;
-  *) echo "usage: $0 {A|B <tag>|C|R|static|smoke [url]|down}" >&2; exit 2 ;;
+  *) echo "usage: $0 {A|B <tag>|R2 <tag>|P1|P2|P3|P4|P5|static|smoke [url]|down}" >&2; exit 2 ;;
 esac

@@ -1,20 +1,19 @@
 name: RUFH App CI
 
-# Upstream's test.yml only runs on main, release/* and pull requests, and its token step needs org secrets, so it
-# Never runs on this fork's working branch. This is upstream's mobile-unit-tests job with the default
-# GITHUB_TOKEN, on every push to app/main and by hand.
-# The branches were renamed when the repos were consolidated (feat/mobile-resumable-upload -> app/main).
+# Upstream's test.yml needs secrets of the immich-app organisation, so it cannot run in this repository. This is
+# upstream's mobile-unit-tests job with the default GITHUB_TOKEN.
 on:
   push:
-    # Also the rollout phases and the public staging branch (owner rules 13 and 14)
-    branches: ['app/main', 'rollout/**', 'public/staging']
+    branches: ['feat/server-chunked-uploads-rufh-aw']
+  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: rufh-app-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -84,7 +83,7 @@ jobs:
       - name: Save Rust Cache
         id: cache-rust-save
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/app/main'
+        if: github.ref_name == github.event.repository.default_branch
         with:
           path: |
             ~/.rustup/toolchains

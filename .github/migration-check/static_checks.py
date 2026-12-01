@@ -2,7 +2,7 @@
 """Static migration checks for the RUFH fork. Read-only, no database, no network.
 
 Usage: static_checks.py [repo] [tag ...]
-Default tags: rufh-v15 rufh-v17 rufh-v22 rufh-v23 (released images). Missing tags are reported, not fatal.
+The tags are releases of the fork, compared in the order given. Missing tags are reported, not fatal.
 """
 
 import json
@@ -134,7 +134,7 @@ def check_ordered_setting(repo, ref):
 
 def main():
     repo = sys.argv[1] if len(sys.argv) > 1 else "."
-    tags = sys.argv[2:] or ["rufh-v15", "rufh-v17", "rufh-v22", "rufh-v23"]
+    tags = [tag for tag in sys.argv[2:] if tag]
     head = git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
 
     findings = scan_migrations(repo, "HEAD")

@@ -1,21 +1,19 @@
 name: RUFH CI
 
-# Upstream's test.yml only runs on main, release/* and pull requests, and its token step needs org secrets, so it
-# Never runs on this fork's working branch. This runs the same server checks through upstream's own mise
-# tasks on every push to server/main and to candidate branches such as a rebase in progress (server/rebase/**), so a
-# branch is checked before server/main is moved to it, and by hand.
-# The branches were renamed when the repos were consolidated (rebase/main -> server/main).
-# Also every rollout phase branch (rollout/**, owner rule 14), so each phase is checked before review.
+# Upstream's test.yml needs secrets of the immich-app organisation, so it cannot run in this repository. This runs the
+# same server checks through upstream's own mise tasks.
 on:
   push:
-    branches: ['server/main', 'server/rebase/**', 'rollout/**', 'public/staging']
+    branches: ['feat/server-chunked-uploads-rufh-aw']
+  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: rufh-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,10 +27,10 @@ jobs:
           persist-credentials: false
 
       # Every action of the fork's own workflows must be pinned to a full commit SHA, as upstream
-      # Pins its own
+      # pins its own.
       - name: Check that the fork workflows pin their actions
         run: |
-          unpinned=$(grep -nE '^\s*(-\s*)?uses:\s' .github/workflows/rufh-*.yml .github/workflows/docker-rufh.yml | grep -vE 'uses:\s+[^@]+@[0-9a-f]{40}(\s|$)' || true)
+          unpinned=$(grep -nE '^\s*(-\s*)?uses:\s' .github/workflows/rufh-*.yml | grep -vE 'uses:\s+(\./|[^@]+@[0-9a-f]{40}(\s|$))' || true)
           if [ -n "$unpinned" ]; then
             echo "Actions not pinned to a commit SHA:"
             echo "$unpinned"
@@ -40,7 +38,7 @@ jobs:
           fi
 
       # The fork must never add to Immich's own migration track, or a stock server would refuse to
-      # Start on a fork database again. Fork migrations belong in server/src/schema/rufh-migrations.
+      # start on a fork database again. Fork migrations belong in server/src/schema/rufh-migrations.
       # .github/rufh-upstream-base names the upstream release the branch is rebased on; a rebase updates it.
       - name: Check that Immich's migrations folder is upstream's
         run: |
@@ -61,7 +59,7 @@ jobs:
       - name: Run ci-unit
         run: mise run //server:ci-unit
         # Type-aware eslint peaks at 3.46 GB RSS, which does not fit in the
-        # 2 GB default heap of the runner that was allocated for run 41175960103.
+        # 2 GB default heap of the hosted runner.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
@@ -113,8 +111,8 @@ jobs:
           mise run //server:install
           mise run //server:build
 
-      # The committed OpenAPI spec and TypeScript SDK must be what the built server generates; a
-      # Route or DTO change without a regenerated spec and SDK fails here. Same commands as the handoff.
+      # The committed OpenAPI spec and TypeScript SDK must be what the built server generates, so a
+      # route or DTO change without a regenerated spec and SDK fails here.
       - name: Check that the OpenAPI spec and the SDK are regenerated
         run: |
           (cd server && node ./dist/bin/sync-open-api.js)
@@ -165,7 +163,7 @@ jobs:
       # The runner's prebuilt sharp has no JPEG-XL decoder, so the thumbnail
       # job for that fixture never emits. The spec skips only the derivative
       # checks for it when RUFH_E2E_SKIP_JXL_DERIVATIVES is set, after the
-      # upload itself has completed (rufh-notes/e2e-asset-upload-2026-10-31.md).
+      # upload itself has completed.
       - name: Run asset-upload e2e
         working-directory: ./e2e
         env:

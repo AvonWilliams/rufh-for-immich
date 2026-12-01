@@ -22,8 +22,8 @@ import zlib
 DB_CONTAINER = "rufh-migtest-db"
 SERVER_CONTAINER = "rufh-migtest-server"
 UPLOAD_VOLUME = "rufh-migtest-upload"
-# Since the fork moved to its own schema, a fork build moves these four records out of Immich's migration list (into its own
-# Schema, ). Their going away on an upgrade from an older build is the move, not a loss.
+# Records that a build with the old layout kept in Immich's own migration list. A current build moves them into the
+# fork's own schema; their going away on that upgrade is the move, not a loss.
 MOVED_FORK_MIGRATIONS = {
     "1792998482788-AddAssetUploadTable",
     "1793045122648-AddAssetUploadVisibility",
@@ -336,19 +336,6 @@ def cmd_extras(args):
     print(json.dumps({"unfinished": unfinished_location, "mismatch_status": status}))
 
 
-def cmd_postupgrade(args):
-    """The two uploads the rollback drill asks for: one legacy, one RUFH, after the upgrade."""
-    base = args.url.rstrip("/")
-    state = json.load(open(os.path.join(args.outdir, "state.json")))
-    token = login(base, state["adminEmail"], state["adminPassword"])
-    out = {}
-    status, asset = legacy_upload(base, token, make_png(700, size=130), "post-legacy.png", "post-legacy")
-    out["legacy"] = {"status": status, "assetId": asset["id"]}
-    status, rh, body = rufh_upload(base, token, make_png(701, size=131), "post-rufh.png", "post-rufh")
-    out["rufh"] = {"status": status, "assetId": body["id"]}
-    print(json.dumps(out, indent=2))
-
-
 def cmd_resume(args):
     """Finish the upload `extras` left unfinished on the older build, after the upgrade."""
     base = args.url.rstrip("/")
@@ -384,7 +371,7 @@ def cmd_smoke(args):
     token = login(base, state["adminEmail"], state["adminPassword"])
     out = {}
 
-    nonce = uuid.uuid4().hex[:8]  # the same stack may be smoke-tested twice (v25, then after a rollback)
+    nonce = uuid.uuid4().hex[:8]  # the same stack may be smoke-tested twice (before and after a rollback)
     # Vary the pixels too: identical bytes to an earlier smoke run are deduplicated and answered as a completed upload.
     seed = 600 + int(nonce[:4], 16) % 1000
     payload = make_png(seed, size=120)
@@ -601,7 +588,7 @@ def cmd_compare(args):
         if result["files"]["removedCount"]:
             problems.append(f"upload tree: {result['files']['removedCount']} file(s) removed")
         unexpected = [name for name in result["migrations"]["removed"] if name not in MOVED_FORK_MIGRATIONS]
-        if unexpected and args.verdict != "exit":
+        if unexpected:
             problems.append(f"migrations removed: {', '.join(unexpected)}")
         if identical and result["migrations"]["added"]:
             problems.append(f"migrations added: {', '.join(result['migrations']['added'])}")
@@ -612,8 +599,7 @@ def cmd_compare(args):
         print(
             "VERDICT: PASS - no row, file or migration removed"
             + (
-                f" ({dropped} fork migration record(s) moved out of Immich's list or dropped by the exit script,"
-                " as intended)"
+                f" ({dropped} fork migration record(s) moved out of Immich's list, as intended)"
                 if dropped
                 else ""
             )
@@ -641,10 +627,6 @@ def main():
     extras.add_argument("--url", required=True)
     extras.set_defaults(func=cmd_extras)
 
-    post = sub.add_parser("postupgrade")
-    post.add_argument("--url", required=True)
-    post.set_defaults(func=cmd_postupgrade)
-
     resume = sub.add_parser("resume")
     resume.add_argument("--url", required=True)
     resume.set_defaults(func=cmd_resume)
@@ -662,11 +644,8 @@ def main():
     cmp_.add_argument("--after", required=True)
     cmp_.add_argument(
         "--verdict",
-        choices=["identical", "no-loss", "exit"],
-        help=(
-            "exit 3 on failure: identical also rejects added rows and migrations, no-loss only rejects loss, "
-            "exit tolerates the fork migrations the exit script drops on purpose"
-        ),
+        choices=["identical", "no-loss"],
+        help="exit 3 on failure: identical also rejects added rows and migrations, no-loss only rejects loss",
     )
     cmp_.set_defaults(func=cmd_compare)
 

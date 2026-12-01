@@ -1,0 +1,37 @@
+# How it is tested
+
+Nothing is published until every check below has passed on the exact commit and image that are released. Publishing
+copies the tested image; it is not built again.
+
+## Checks before a release
+
+- **Server:** formatting, lint, types, unit tests, tests against a real database, and an end-to-end upload test.
+- **App:** formatting, the analyzer and the unit tests.
+- **Immich's own migrations:** the check fails if the fork adds or changes one.
+- **Upgrade and way back**, on throwaway servers that are seeded with photos, videos and albums, with every core table and
+  every uploaded file compared before and after each switch:
+
+| Check | What it proves |
+|---|---|
+| A | Standard Immich upgrades to the fork |
+| B | The previous release upgrades to this one |
+| R2 | This release rolls back to the previous one by switching the image, when neither adds a migration |
+| P1 | Standard Immich to the fork, back, and to the fork again, by switching the image; an unfinished upload completes |
+| P2 | A build with the old table layout moves to the current one, goes to standard Immich and comes back |
+| P3 | A server killed in the middle of that move loses nothing, and the next start completes it |
+| P4 | Immich's documented backup and restore |
+| P5 | `rufh-doctor` and `rufh-purge` |
+
+B and R2 need an earlier release, so they start with the second one. P2 and P3 need a build with the old layout. Those
+builds were never published, so the project runs P2 and P3 on its own test server before a release, and anyone else's
+run skips them. The release notes say what was run and the results.
+
+## Running the checks yourself
+
+You need Docker, Python 3 and about 10 GB of disk:
+
+```sh
+export MIGTEST_FORK=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server MIGTEST_TARGET=<release tag>
+export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
+.github/migration-check/run.sh P1
+```
