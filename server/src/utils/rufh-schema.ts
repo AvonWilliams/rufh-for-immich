@@ -4,19 +4,16 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
-// RUFH-FIX [step 177]: the fork keeps its database objects and its migration bookkeeping in its own schema `rufh`,
-// out of Immich's `kysely_migrations` and `ORDER` (issue #193). Then:
+// The fork keeps its database objects and its migration bookkeeping in its own schema `rufh`, out of Immich's
+// `kysely_migrations` and `ORDER`:
 // - a stock server starts on a fork database unchanged (it refuses to start when `kysely_migrations` lists a
 //   migration it does not ship), so going back to stock is just switching the image;
 // - the fork's migrations never interleave with upstream's, whose order is enforced outside dev;
 // - no upstream table can ever collide with the fork's.
-// Alternatives not taken: an "uninstall" command run before switching (not automatic; forget it and stock will not
-// start), and renaming the fork's migrations on every rebase (fixes the order only).
-// RUFH-FORK-ONLY: a fork distribution concern, not part of the upstream contribution.
 
 export const RUFH_SCHEMA = 'rufh';
 
-// The four migrations every fork build up to rufh-v29 added to Immich's own track.
+// The four migrations earlier fork builds added to Immich's own track.
 export const LEGACY_RUFH_MIGRATIONS = [
   '1792998482788-AddAssetUploadTable',
   '1793045122648-AddAssetUploadVisibility',

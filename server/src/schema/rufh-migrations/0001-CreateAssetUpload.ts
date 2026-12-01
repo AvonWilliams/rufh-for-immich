@@ -1,11 +1,9 @@
 import { Kysely, sql } from 'kysely';
 
-// RUFH-FIX [step 177]: the fork's first migration on its own track (`rufh.rufh_migrations`, issue #193). It creates
-// the fork's only table in its final shape inside the fork's schema `rufh`, so nothing of the fork is listed in
-// Immich's `kysely_migrations` and a stock server starts on a fork database unchanged. Every statement is
-// idempotent: on a database that ran an older fork build, the table was already moved here from `public` (see
-// `moveLegacyRufhLayout`) and is kept with its rows.
-// RUFH-FORK-ONLY: a fork distribution concern, not part of the upstream contribution.
+// The fork's first migration on its own track (`rufh.rufh_migrations`). It creates the fork's only table in its final
+// shape inside the fork's schema `rufh`, so nothing of the fork is listed in Immich's `kysely_migrations` and a stock
+// server starts on a fork database unchanged. Every statement is idempotent: on a database written by an older
+// layout, the table has already been moved here from `public` (see `moveLegacyRufhLayout`) and is kept with its rows.
 export async function up(db: Kysely<any>): Promise<void> {
   await sql`CREATE TABLE IF NOT EXISTS "rufh"."asset_upload" (
   "id" uuid NOT NULL DEFAULT uuid_generate_v4(),

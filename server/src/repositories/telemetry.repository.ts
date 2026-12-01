@@ -20,9 +20,9 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 type MetricGroupOptions = { enabled: boolean };
-// RUFH-FIX [step 158]: `MetricOptions` describes the instrument and carries no attributes, so a counter may take its
-// attributes here for one recording (issue #119). They are split off before the instrument is looked up and passed to
-// `add`, where OpenTelemetry attaches them to the measurement.
+// `MetricOptions` describes the instrument and carries no attributes, so a counter may take its attributes here for
+// one recording. They are split off before the instrument is looked up and passed to `add`, where OpenTelemetry
+// attaches them to the measurement.
 type CounterOptions = MetricOptions & { attributes?: Attributes };
 
 export class MetricGroupRepository {

@@ -390,8 +390,8 @@ class Drift extends $Drift {
               from36To37: (m, v37) async {
                 // Drop the local_asset_entity foreign key on local_asset_id:
                 // share-intent uploads key the row on a path hash with no
-                // local_asset_entity row (issue #130). SQLite cannot drop a FK
-                // via ALTER TABLE, so recreate the table.
+                // local_asset_entity row. SQLite cannot drop a FK via ALTER
+                // TABLE, so recreate the table.
                 await m.drop(v37.rufhUploadEntity);
                 await m.createTable(v37.rufhUploadEntity);
               },

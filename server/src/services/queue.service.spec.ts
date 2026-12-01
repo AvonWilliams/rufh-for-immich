@@ -48,12 +48,11 @@ describe(QueueService.name, () => {
         { name: JobName.UserSyncUsage },
         { name: JobName.AssetGenerateThumbnailsQueueAll, data: { force: false } },
         { name: JobName.FacialRecognitionQueueAll, data: { force: false, nightly: true } },
-        // RUFH-FIX [step 7]: the stale partial upload cleanup was missing from the nightly jobs
+        // The stale partial upload cleanup runs as a nightly job.
         { name: JobName.PartialAssetCleanupQueueAll },
       ]);
     });
 
-    // RUFH-FIX [step 7]
     it('should not queue the stale partial upload cleanup when it is disabled', async () => {
       mocks.systemMetadata.get.mockResolvedValue({ nightlyTasks: { removeStaleUploads: false } });
 

@@ -63,8 +63,8 @@ const apiUploadIncomplete = {
   required: false,
 };
 
-// RUFH-FIX [#62]: response headers of the upload routes, declared so the OpenAPI spec and the generated SDKs describe
-// the full protocol. The generated SDK would otherwise know nothing of Location, Upload-Offset or Retry-After.
+// Response headers of the upload routes, declared so the OpenAPI spec and the generated SDKs describe the full
+// protocol. The SDK would otherwise know nothing of Location, Upload-Offset or Retry-After.
 const apiLocation = { description: 'URL of the upload resource', schema: { type: 'string' } };
 const apiUploadOffsetResponse = { description: 'Current byte offset of the upload', schema: { type: 'string' } };
 const apiUploadLimitResponse = {
@@ -79,15 +79,15 @@ const apiUploadCompleteResponse = {
 };
 const apiRetryAfter = { description: 'Seconds until the request should be retried', schema: { type: 'string' } };
 
-// RUFH-BUILD [S2]: the request timer (an idle timeout that bounds the silence between two chunks) moved into the
-// service, where the receiving phase and the config live (issue #65; utils/upload-timer.ts). The former hard-coded
-// 30 s socket timeout here is removed; there is no request ceiling, so a request that keeps sending data is never cut.
+// The request timer (an idle timeout that bounds the silence between two chunks) lives in the service, next to the
+// receiving phase and the config (utils/upload-timer.ts). There is no request ceiling, so a request that keeps
+// sending data is never cut.
 
 @ApiTags('Upload')
 @Controller('upload')
-// RUFH-FIX [step 31]: the two 503 answers of the upload lock ("Upload is busy", "Too many uploads are running") carry
-// a `Retry-After` header on every route of this controller (issue #6). A Nest exception cannot carry a header, so an
-// interceptor sets it: utils/upload-retry.ts, with the value and the alternatives not taken. Provisional.
+// The two 503 answers of the upload lock ("Upload is busy", "Too many uploads are running") carry a `Retry-After`
+// header on every route of this controller. A Nest exception cannot carry a header, so an interceptor sets it:
+// utils/upload-retry.ts. The value is provisional.
 @UploadRetryAfter()
 export class AssetUploadController {
   constructor(private service: AssetUploadService) {}
@@ -138,7 +138,6 @@ export class AssetUploadController {
       'Upload-Complete': apiUploadCompleteResponse,
     },
   })
-  // RUFH-FIX [step 120]: the two refusals of steps 116 and 119 (issue #112)
   @ApiConflictResponse({
     description:
       'An unfinished upload already exists for this file. Through a shared link that did not start that upload, the answer has no Location and no Upload-Offset.',
@@ -153,7 +152,6 @@ export class AssetUploadController {
       'The user or the shared link already holds the maximum number of unfinished uploads or reserved bytes; the problem body has the type too-many-unfinished-uploads. Nothing was written.',
   })
   @ApiResponse({ status: 460, description: 'The file on the server does not match the provided checksum.' })
-  // RUFH-FIX [step 133]: the second 413 of the start (issue #105)
   @ApiResponse({
     status: 413,
     description:
@@ -180,8 +178,8 @@ export class AssetUploadController {
   @ApiHeader(apiContentLength)
   @ApiHeader(apiUploadLength)
   @ApiHeader(apiUploadIncomplete)
-  // RUFH-FIX [step 109]: declare the opt-in recovery header so the generated spec and SDKs expose it (issue #103).
-  // It is only honoured on the completing PATCH; absent means the pre-recovery behaviour.
+  // Declare the opt-in recovery header so the generated spec and SDKs expose it. It is only honoured on the
+  // completing PATCH; when absent, the default behaviour applies.
   @ApiHeader({
     name: ImmichHeader.UploadResume,
     description:
@@ -219,9 +217,8 @@ export class AssetUploadController {
     return this.service.resumeUpload(auth, req, res, id, validateSyncOrReject(ResumeUploadDto, req.headers));
   }
 
-  // RUFH-FIX [step 106]: the recovery action after a kept 460. Bodyless, so the idle request timer is not armed
-  // (DELETE/HEAD precedent, #43); both offsets are required headers (issue #104).
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
+  // The recovery action after a checksum mismatch (460) that kept the upload. Bodyless, so the idle request timer is
+  // not armed, as with DELETE and HEAD; both offsets are required headers.
   @Post(':id/truncate')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader({
@@ -266,15 +263,14 @@ export class AssetUploadController {
     headers: { 'Retry-After': apiRetryAfter },
   })
   cancelUpload(@Auth() auth: AuthDto, @Res() res: Response, @Param() { id }: UUIDParamDto) {
-    // RUFH-FIX [#43]: DELETE has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto
-    // the keep-alive socket; it is not armed here (issue #43).
+    // DELETE has no request body, so the idle timeout has nothing to guard and would only leak onto the keep-alive
+    // socket; it is not armed here.
     return this.service.cancelUpload(auth, id, res);
   }
 
   @Head(':id')
   @Authenticated({ sharedLink: true, permission: Permission.AssetUpload })
   @ApiHeader(apiInteropVersion)
-  // RUFH-FIX [step 143]: the opt-in read-only form of this route (issue #102)
   @ApiHeader({
     name: ImmichHeader.Peek,
     description:
@@ -298,8 +294,8 @@ export class AssetUploadController {
     headers: { 'Retry-After': apiRetryAfter },
   })
   getUploadStatus(@Auth() auth: AuthDto, @Req() req: Request, @Res() res: Response, @Param() { id }: UUIDParamDto) {
-    // RUFH-FIX [#43]: HEAD has no request body, so the 30 s idle timeout has nothing to guard and only leaked onto the
-    // keep-alive socket; it is not armed here (issue #43).
+    // HEAD has no request body, so the idle timeout has nothing to guard and would only leak onto the keep-alive
+    // socket; it is not armed here.
     return this.service.getUploadStatus(auth, res, id, validateSyncOrReject(GetUploadStatusDto, req.headers));
   }
 
@@ -325,9 +321,9 @@ export class AssetUploadController {
     return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
   }
 
-  // RUFH-FIX [#63]: a browser sends a CORS preflight OPTIONS for an upload id before PATCH or DELETE (both are
-  // non-simple methods). The collection OPTIONS above does not match that path, so without this the preflight falls
-  // through to a 404 when CORS is not enabled. The answer is the same public capability line as the collection.
+  // A browser sends a CORS preflight OPTIONS for an upload id before PATCH or DELETE (both are non-simple methods).
+  // The collection OPTIONS above does not match that path, so without this the preflight falls through to a 404 when
+  // CORS is not enabled. The answer is the same public capability line as the collection.
   @Options(':id')
   @Authenticated({ public: true })
   @HttpCode(HttpStatus.NO_CONTENT)
@@ -351,8 +347,8 @@ export class AssetUploadController {
     return this.service.getUploadOptions(res, req.headers[Header.InteropVersion] as string | undefined);
   }
 
-  // RUFH-FIX [step 106]: POST with custom headers is a non-simple request, so a browser preflights it. The public
-  // answer mirrors the upload item OPTIONS; a Dart client never sends a preflight (issue #104).
+  // POST with custom headers is a non-simple request, so a browser preflights it. The public answer mirrors the
+  // upload item OPTIONS; a Dart client never sends a preflight.
   @Options(':id/truncate')
   @Authenticated({ public: true })
   @HttpCode(HttpStatus.NO_CONTENT)

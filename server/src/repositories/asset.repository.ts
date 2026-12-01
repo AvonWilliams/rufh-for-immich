@@ -447,8 +447,8 @@ export class AssetRepository {
     return this.db.insertInto('asset').values(asset).returningAll().executeTakeFirstOrThrow();
   }
 
-  // RUFH-FIX [step 18]: the only upload query left here. The upload service uses it to answer a request for an
-  // upload that has no `asset_upload` record any more because it already became an asset.
+  // The upload service uses this to answer a request for an upload whose `asset_upload` record is gone because it
+  // already became an asset.
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   getCompletionMetadata(assetId: string, ownerId: string) {
     return this.db

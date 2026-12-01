@@ -34,7 +34,7 @@ import { LEGACY_RUFH_MIGRATIONS, moveLegacyRufhLayout, runRufhMigrations } from 
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
 
-// RUFH-FIX [step 14]: see acquireUuidLock
+// The longest a request waits for an upload lock; see `acquireUuidLock`.
 const UUID_LOCK_TIMEOUT = '10s';
 const POSTGRES_LOCK_NOT_AVAILABLE = '55P03';
 
@@ -115,9 +115,9 @@ export class DatabaseRepository {
     return rows[0].server_version;
   }
 
-  // RUFH-FIX [#24]: the database clock, for timestamps that must agree across API processes. The upload service
-  // stamps the start time of a request and the abort time of its successor from this one clock, so a difference
-  // between the clocks of two hosts cannot make an abort compare wrong.
+  // The database clock, for timestamps that must agree across API processes. The upload service stamps the start time
+  // of a request and the abort time of its successor from this one clock, so a difference between the clocks of two
+  // hosts cannot make an abort compare wrong.
   @GenerateSql()
   async now(): Promise<Date> {
     const { rows } = await sql<{ now: Date }>`SELECT now() AS "now"`.execute(this.db);
@@ -403,7 +403,7 @@ export class DatabaseRepository {
   async runMigrations(): Promise<number> {
     this.logger.log('Running migrations');
 
-    // RUFH-FIX [step 177]: before Immich's migrator, which would stop on the fork's old records (issue #193)
+    // Before Immich's migrator, which would stop on the fork's old records.
     await moveLegacyRufhLayout(this.db, this.logger);
 
     const migrator = this.createMigrator();
@@ -434,7 +434,7 @@ export class DatabaseRepository {
       throw error;
     }
 
-    // RUFH-FIX [step 177]: the fork's own track, after Immich's, whose tables it references (issue #193)
+    // The fork's own track, after Immich's, whose tables it references.
     const forkCount = await runRufhMigrations(this.db, this.logger);
 
     this.logger.log('Finished running migrations');
@@ -497,11 +497,9 @@ export class DatabaseRepository {
     return res as R;
   }
 
-  // RUFH-FIX [step 29]: at most UPLOAD_LOCK_LIMIT callers of this process hold or wait for an upload lock; one more
-  // gets 503 at once. Each caller keeps a pooled connection and needs a second one for its queries, so 10 of them
-  // stalled the whole pool for every client (issue #9). The count, the number and the alternatives not taken ((b)
-  // queries on the reserved connection, (c) a pool for the locks, (d) no database session for the lock, a bounded
-  // queue instead of the 503): utils/upload-limit.ts. Provisional, mertalev decides the final design.
+  // At most UPLOAD_LOCK_LIMIT callers of this process hold or wait for an upload lock; one more gets 503 at once. Each
+  // caller keeps a pooled connection and needs a second one for its queries, so a few of them would stall the whole
+  // pool for every client. The limit: utils/upload-limit.ts. The value is provisional.
   withUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
     return this.limitUploadLocks(() => this.withUnlimitedUuidLock(uuid, callback));
   }
@@ -509,7 +507,7 @@ export class DatabaseRepository {
   private async withUnlimitedUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
     let res;
     await this.db.connection().execute(async (connection) => {
-      // RUFH-FIX [step 14]: acquire outside the try block, a lock we did not get must not be released
+      // Acquire outside the try block: a lock that was not taken must not be released.
       await this.acquireUuidLock(uuid, connection);
       try {
         res = await callback();
@@ -537,27 +535,20 @@ export class DatabaseRepository {
     await sql`SELECT pg_advisory_lock(${lock})`.execute(connection);
   }
 
-  // RUFH-FIX [step 14]: bound the wait for the per-upload lock. Every waiter holds a pooled database connection, so
-  // requests retrying behind one stuck or slow upload could use up the whole pool and take the server down. After the
-  // timeout the request answers 503 and the client retries.
-  // TODO: provisional, mertalev needs to decide the final implementation (timeout value, status code, or a
-  // different mechanism such as pg_try_advisory_lock). 10s can also be hit legitimately while another request hashes
-  // a very large file under the lock.
+  // Bounds the wait for the per-upload lock. Every waiter holds a pooled database connection, so requests retrying
+  // behind one stuck or slow upload could use up the whole pool and take the server down. After the timeout the
+  // request answers 503 and the client retries. The timeout value is provisional; 10s can also be hit legitimately
+  // while another request hashes a very large file under the lock.
   private async acquireUuidLock(uuid: string, connection: Kysely<DB>): Promise<void> {
     await sql`SELECT set_config('lock_timeout', ${UUID_LOCK_TIMEOUT}, false)`.execute(connection);
     try {
       await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
     } catch (error) {
       if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
-        // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83).
-        // RUFH-FIX [step 32]: the one log line of this timeout; the query log skips its dump: utils/upload-lock.ts
+        // The one log line of this timeout; the query log skips its dump: utils/upload-lock.ts.
         this.logger.warn(`Upload ${uuid} is busy: gave up waiting for its lock after ${UUID_LOCK_TIMEOUT}`);
-        // RUFH-FIX [step 30]: Postgres can grant the lock at the moment it cancels the wait; the connection then went
-        // back to the pool with the lock and the upload answered 503 until a restart (issue #49). Give it back here,
-        // on the same connection, if this session holds it. Provisional, mertalev decides the final implementation.
-        // The statement, why it is this one, and the alternatives not taken ((1) pg_try_advisory_lock in a bounded
-        // retry loop, (3) destroy the connection, (4) a safety net in the cleanup job or at start-up) are in
-        // utils/upload-lock.ts
+        // Postgres can grant the lock at the moment it cancels the wait, leaving the connection to go back to the pool
+        // holding it. Give it back here, on the same connection, if this session holds it; utils/upload-lock.ts.
         await releaseUploadLockIfHeld(uuid, connection);
         throw new ServiceUnavailableException('Upload is busy, try again later');
       }
@@ -583,8 +574,8 @@ export class DatabaseRepository {
     await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
   }
 
-  // RUFH-FIX [step 181]: what the fork has left in this database, for `immich-admin rufh-doctor` and `rufh-purge`
-  // (issue #193). Works on any layout: the old one (records in Immich's track, table in public), the new one, or none.
+  // What the fork has left in this database, for `immich-admin rufh-doctor` and `rufh-purge`. Works on any layout:
+  // the old one (records in Immich's track, table in public), the new one, or none.
   async getRufhState() {
     const { rows } = await sql<{
       legacyRecords: number;
@@ -619,7 +610,7 @@ export class DatabaseRepository {
         .orderBy('createdAt')
         .execute();
     } else if (state.legacyTable && state.legacyRecords > 0) {
-      // the old layout keeps them in public until this build starts once and moves the table
+      // The old layout keeps them in public until this build starts once and moves the table
       const { rows: legacy } = await sql<Upload>`
         SELECT "id", "ownerId", "path", "size", "createdAt" FROM "public"."asset_upload" ORDER BY "createdAt"`.execute(
         this.db,
@@ -630,8 +621,8 @@ export class DatabaseRepository {
     return { ...state, migrations, uploads };
   }
 
-  // RUFH-FIX [step 181]: removes the fork's schema and with it every unfinished upload and the fork's migration
-  // records; nothing in Immich's own schema is touched (issue #193)
+  // Removes the fork's schema, and with it every unfinished upload and the fork's migration records; nothing in
+  // Immich's own schema is touched.
   async dropRufhSchema() {
     await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(this.db);
   }

@@ -129,7 +129,7 @@ void main() {
       );
     });
 
-    test('keeps the server message of a plain 400 as detail (issue #151)', () async {
+    test('keeps the server message of a plain 400 as detail', () async {
       final result = await RufhClient(
         httpClient: clientReturning(
           400,
@@ -143,7 +143,7 @@ void main() {
       expect(result.detail, 'Something went wrong');
     });
 
-    test('detects quota by problem type first, then by message (issue #160)', () async {
+    test('detects quota by problem type first, then by message', () async {
       // New servers answer a problem body whose type names quota; the message
       // may be absent or worded differently.
       final byType = await RufhClient(
@@ -179,7 +179,7 @@ void main() {
       expect(neither.status, RufhStatus.failure);
     });
 
-    test('keeps the authoritative Upload-Offset of a 460 (recovery workstream 5)', () async {
+    test('keeps the authoritative Upload-Offset of a 460', () async {
       final result = await RufhClient(
         httpClient: clientReturning(460, headers: {'upload-offset': '4096', 'upload-complete': '?0'}),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
@@ -219,7 +219,7 @@ void main() {
       );
     });
 
-    test('floors an explicit Retry-After to at least one second (issue #158)', () async {
+    test('floors an explicit Retry-After to at least one second', () async {
       final zero = await RufhClient(
         httpClient: clientReturning(503, headers: {'retry-after': '0'}),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
@@ -234,7 +234,7 @@ void main() {
     });
 
     test('maps a stock server 404 to legacyFallback', () async {
-      // A server without the upload route answers 404 (issue #146).
+      // A server without the upload route answers 404.
       final result = await RufhClient(
         httpClient: clientReturning(404, body: '{"message":"Cannot POST /api/upload","statusCode":404}'),
       ).create(totalBytes: 100, base64Sha1: 'AAAA', assetData: _assetData);
@@ -307,7 +307,7 @@ void main() {
       expect(await RufhClient(httpClient: clientReturning(500)).findExistingAsset('AAAA'), isNull);
     });
 
-    test('a stalled create aborts at createTimeout as failure (issue #155)', () async {
+    test('a stalled create aborts at createTimeout as failure', () async {
       Future<void>? capturedTrigger;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
@@ -378,7 +378,7 @@ void main() {
       expect(result.offset, 100);
     });
 
-    test('exposes upload-length when the server sends it (issue #173)', () async {
+    test('exposes upload-length when the server sends it', () async {
       final client = clientReturning(
         204,
         headers: {'upload-offset': '40', 'upload-length': '100', 'upload-complete': '?0'},
@@ -410,14 +410,14 @@ void main() {
       );
     });
 
-    test('maps 405 to legacyFallback like create and append (issue #154)', () async {
+    test('maps 405 to legacyFallback like create and append', () async {
       final result = await RufhClient(httpClient: clientReturning(405)).getOffset(uploadId: 'uuid-1');
 
       expect(result.status, RufhStatus.legacyFallback);
       expect(result.statusCode, 405);
     });
 
-    test('a stalled HEAD aborts at headTimeout as failure (A6)', () async {
+    test('a stalled HEAD aborts at headTimeout as failure', () async {
       // Never answers, so `send` stays pending until headTimeout fires. Maps to
       // `failure`, which the worker retries rather than failing the upload.
       final client = MockClient((request) async {
@@ -567,7 +567,7 @@ void main() {
       await expectLater(RufhClient(httpClient: client).cancel(uploadId: 'uuid-1'), completes);
     });
 
-    test('a stalled cancel gives up at headTimeout without throwing (issue #155)', () async {
+    test('a stalled cancel gives up at headTimeout without throwing', () async {
       Future<void>? capturedTrigger;
       final client = MockClient.streaming((request, bodyStream) async {
         capturedTrigger = (request as http.Abortable).abortTrigger;
@@ -715,7 +715,7 @@ void main() {
       );
     });
 
-    test('keeps the authoritative Upload-Offset of an append 460 (recovery workstream 5)', () async {
+    test('keeps the authoritative Upload-Offset of an append 460', () async {
       final result = await RufhClient(
         httpClient: clientReturning(460, headers: {'upload-offset': '8192', 'upload-complete': '?0'}),
       ).append(uploadId: 'u', offset: 0, file: file, start: 0, end: 9, isLast: true, resumeRecover: true);
@@ -776,7 +776,7 @@ void main() {
       expect(captured.headers.containsKey('x-immich-upload-resume'), isFalse);
     });
 
-    test('maps a transport error to failure, so the worker resyncs (#163)', () async {
+    test('maps a transport error to failure, so the worker resyncs', () async {
       // The whole-request cap is gone, so a stalled piece is ended by the
       // transport (60 s read/write) rather than by an app timer. Any transport
       // error must still map to `failure`, never to a cancel.
@@ -791,17 +791,16 @@ void main() {
       expect(result.detail, contains('Connection closed'));
     });
 
-    // RUFH-FIX [step 138]: the default window is 45 s, set by the owner on
-    // 2026-11-12: above the server idle cut (30 s), below the transport write
-    // timeout (60 s) and the Cloudflare edge cut (~100 s) (issue #164).
+    // The default window is 45 s: above the server idle cut (30 s), below the
+    // transport write timeout (60 s) and the Cloudflare edge cut (~100 s).
     test('the default no-body-progress window is 45 seconds', () {
       expect(RufhClient().appendStallTimeout, const Duration(seconds: 45));
     });
 
-    // #164: a middlebox that accepts bytes while the server stops committing
-    // them leaves the transport timeouts silent. The only local signal is the
-    // body stream no longer being pulled, so the append aborts after 45 s of
-    // no body progress and maps to `stalled`, which the worker defers.
+    // A middlebox that accepts bytes while the server stops committing them
+    // leaves the transport timeouts silent. The only local signal is the body
+    // stream no longer being pulled, so the append aborts after 45 s of no body
+    // progress and maps to `stalled`, which the worker defers.
     test('a PATCH with no body progress stalls and maps to stalled', () async {
       final sut = RufhClient(httpClient: _AbortHonoringClient(), appendStallTimeout: const Duration(milliseconds: 30));
 
@@ -862,7 +861,7 @@ void main() {
       expect(identical(capturedTrigger, trigger), isTrue);
     });
 
-    test('forwards a caller cancel through the composed trigger (#163)', () async {
+    test('forwards a caller cancel through the composed trigger', () async {
       // No whole-request cap: the caller's trigger is composed with the stall
       // watchdog, so completing the caller's trigger still ends the PATCH.
       final trigger = Completer<void>();
@@ -883,9 +882,6 @@ void main() {
       await expectLater(pending, throwsA(isA<http.RequestAbortedException>()));
     });
 
-    // Review of #164: dispose() cancelled the timer but left the watchdog
-    // armed, so a body chunk pulled after the append returned re-armed a
-    // timer nobody would ever cancel.
     test('a late body chunk after the append returns does not re-arm the stall timer', () {
       fakeAsync((async) {
         final chunks = StreamController<List<int>>();
@@ -906,8 +902,8 @@ void main() {
         expect(result?.status, RufhStatus.appended);
         expect(async.pendingTimers, isEmpty);
 
-        // The request stream is still open in _PullOneChunkClient. With the
-        // old dispose this chunk re-armed the 120 s window.
+        // The request stream is still open in _PullOneChunkClient, so this
+        // chunk arrives after the append has returned.
         chunks.add([3, 4]);
         async.flushMicrotasks();
         expect(async.pendingTimers, isEmpty);

@@ -29,17 +29,17 @@ import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-m
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
-// RUFH-FIX [step 141]: per-write buffer for resumable-upload streams, where a part can arrive in large pieces. It is
-// not a default for other writers (issue #83).
+// Per-write buffer for resumable-upload streams, where a part can arrive in large pieces. Applied on this path only;
+// other writers keep the Node default.
 const UPLOAD_STREAM_BUFFER = 1024 * 1024;
 type CompletionData = {
   id: string;
   path: string;
   fileModifiedAt: Date;
   ownerId: string;
-  // RUFH-FIX [step 117]: only the id and the album are used; a job has those from the stored link, not a request
+  // Only the id and the album are used; a job has those from the stored link, not from a request.
   sharedLink?: Pick<AuthSharedLink, 'id' | 'albumId'>;
-  // RUFH-BUILD [S10]: the declared length, so the partial-bytes gauge can be released on completion (issue #67).
+  // The declared length, so the partial-bytes gauge can be released on completion.
   size: number;
 };
 
@@ -51,7 +51,7 @@ export class AssetUploadService extends BaseService {
   // times out. As normal client behavior will not have concurrent requests,
   // we can assume the previous request has already failed on the client end.
   private activeRequests = new Map<string, HeldUploadRequest>();
-  // RUFH-FIX [step 124]: the kept checksum mismatches of each upload, per process (issue #108)
+  // Kept checksum mismatches of each upload, per process.
   private mismatches = new UploadMismatches();
 
   @OnEvent({ name: 'UploadAbort', workers: [ImmichWorker.Api], server: true })
@@ -60,20 +60,19 @@ export class AssetUploadService extends BaseService {
     if (!entry) {
       return false;
     }
-    // RUFH-FIX [step 28]: the body of this request has ended and it is completing (flush, final checksum, creation
-    // of the asset): nothing may abort it now, the caller waits for the lock (issue #40). The phase, the reason and
-    // the alternatives: utils/upload-abort.ts
+    // The body of this request has ended and it is completing (flush, final checksum, creation of the asset):
+    // nothing may abort it now; the caller waits for the lock. The phases are defined in utils/upload-abort.ts.
     if (isUploadCompleting(entry)) {
       return true;
     }
-    // RUFH-FIX [#80]: a request that has not recorded its start time is still in its ownership check; an event from
-    // another API process cannot be ordered against it, so it is left alone (it fails its check or waits for the lock).
-    // Inside one process a request is ordered by arrival, not by this time (see abortExistingRequest).
+    // A request that has not recorded its start time is still in its ownership check; an event from another API
+    // process cannot be ordered against it, so it is left alone: it fails its check or waits for the lock. Inside
+    // one process a request is ordered by arrival, not by this time (see abortExistingRequest).
     if (!entry.startTime) {
       return true;
     }
-    // RUFH-FIX [step 27]: from another API process the time arrives as a string, and `string > Date` is always
-    // false, so that request was never aborted (issue #24). The rule and the alternatives: utils/upload-abort.ts
+    // An abort time from another API process arrives as a string, and `string > Date` is always false, so such a
+    // request would never be aborted. The rule is in utils/upload-abort.ts.
     if (isUploadAbortNewer(abortTime, entry.startTime)) {
       this.abortHeldRequest(assetId, entry);
     }
@@ -81,58 +80,58 @@ export class AssetUploadService extends BaseService {
   }
 
   async startUpload(auth: AuthDto, req: Readable, res: Response, dto: StartUploadDto): Promise<void> {
-    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
-    // RUFH-LOG: info-level lifecycle log (was verbose) so an upload is followable
-    // app -> server by grepping the device-asset-id from the asset-data below.
+    // Logged at info level, so an upload can be followed from app to server by
+    // grepping the device-asset-id from the asset data below.
     this.logger.log(`Starting upload userId=${auth.user.id} ${JSON.stringify(dto)}`);
     const { uploadComplete, assetData, uploadLength, contentLength, version } = dto;
     const isComplete = uploadComplete !== false;
     const isResumable = version && uploadComplete !== undefined;
     const { backup } = await this.getConfig({ withCache: true });
 
-    // RUFH-FIX [step 11]: validate the declared length BEFORE onStart. onStart creates the upload record, so rejecting
-    // afterwards left an unfinished record behind that a retry then collided with as a "duplicate".
+    // Validate the declared length before onStart: onStart creates the upload record, so rejecting afterwards leaves
+    // an unfinished record behind that a retry then collides with as a "duplicate".
     if (isComplete && uploadLength !== contentLength) {
       return this.sendInconsistentLength(res);
     }
 
-    // RUFH-FIX [step 10]: an incomplete upload may send less than the declared length, never more
+    // An incomplete upload may send less than the declared length, never more.
     if (!isComplete && contentLength > uploadLength) {
       return this.sendInconsistentLength(res);
     }
 
-    // RUFH-FIX [#87]: a creation request carries the first part, so the cap on one part applies here too; otherwise a
-    // client could put the whole file in the start request and never meet the advertised limit. Checked before the
-    // upload record exists, so a rejected start leaves nothing behind.
+    // A creation request may carry the first part, so the per-part cap applies here too; otherwise a client could put
+    // the whole file in the start request and never meet the advertised limit. Checked before the upload record
+    // exists, so a rejected start leaves nothing behind.
     const maxAppendSize = backup.upload.maxAppendSize;
     if (contentLength > maxAppendSize) {
       res.once('finish', () => req.destroy());
       return this.sendAppendTooLarge(res);
     }
 
-    // RUFH-FIX [step 133]: the declared length is reserved against the owner's usage before any byte arrives, so it
-    // must be one the server could ever take. Above the largest upload it is refused before anything is reserved,
-    // with its own problem type: not 404 or 405 (the app would switch to the legacy upload) and not the quota type
-    // (the app would stop its whole run) (issue #105).
+    // The declared length is reserved against the owner's usage before any byte arrives, so it must be one the
+    // server could ever take. Above the largest upload it is refused before anything is reserved, with its own
+    // problem type: not 404 or 405, which would switch a client to the legacy upload, and not the quota type, which
+    // would stop a client's whole run.
     if (uploadLength > UPLOAD_MAX_SIZE) {
       res.once('finish', () => req.destroy());
       return this.sendMaxSizeExceeded(res);
     }
 
     const started = await this.onStart(auth, dto);
-    // RUFH-FIX [#91]: the quota refusal is the protocol's problem body, not a Nest exception, so every refusal on
-    // these routes can be recognised by its `type`. The legacy message is kept inside the body.
+    // The quota refusal is the protocol's problem body, not a Nest exception, so every refusal on these routes can
+    // be recognised by its `type`. The legacy message is kept inside the body.
     if (started === 'quota-exceeded') {
       return this.sendQuotaExceeded(res);
     }
-    // RUFH-FIX [step 116]: the file is already being uploaded by the owner or through another link; a guest is told
-    // so, without the address or the offset of that upload (issues #14, #112)
+    // The file is already being uploaded by the owner or through another link; a guest is told so, without the
+    // address or the offset of that upload.
     if (started === 'hidden-conflict') {
       return this.sendHiddenConflict(res);
     }
-    // RUFH-FIX [step 119]: the caller already holds the maximum number of unfinished uploads, or bytes, per user or
-    // per link; nothing was written and nothing was charged (issue #112)
+    // The caller already holds the maximum number of unfinished uploads, or reserved bytes, per user or per link;
+    // nothing was written and nothing was charged.
     if (started === 'too-many-unfinished-uploads') {
       return this.sendTooManyUploads(res);
     }
@@ -150,9 +149,9 @@ export class AssetUploadService extends BaseService {
           version,
           this.getUploadLimits(backup, started.updatedAt, await this.databaseRepository.now()),
         );
-        // RUFH-FIX [#42]: a second resumable start answers 409 with the address and the current offset, so a client
-        // that lost the first answer (the 104 does not pass the tunnel, CP-5) can find and resume its own unfinished
-        // upload. The offset is the size of the file that already arrived.
+        // A second resumable start answers 409 with the address and the current offset, so a client that lost the
+        // first answer (for example because the interim 104 did not pass a proxy such as Cloudflare) can find and
+        // resume its own unfinished upload. The offset is the size of the file that has already arrived.
         return this.sendIncompleteUpload(res, location, await this.getCurrentOffset(path));
       }
     }
@@ -161,25 +160,23 @@ export class AssetUploadService extends BaseService {
       this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
     }
 
-    // RUFH-FIX [#80]: the id of a new upload exists only after onStart, so this request cannot be put on the list
-    // before its first query; from this point it takes the place of an older request and aborts it (see
-    // registerRequest/confirmRequest).
+    // The id of a new upload exists only after onStart, so this request cannot be put on the list before its first
+    // query; from here it takes the place of an older request and aborts it (see registerRequest/confirmRequest).
     const registration = this.registerRequest(id, req);
     this.confirmRequest(id, registration, await this.databaseRepository.now());
     await this.databaseRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
-        // RUFH-FIX [step 17]: the upload is unfinished as long as its record exists
+        // The upload is unfinished as long as its record exists.
         const existingUpload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
         if (!existingUpload) {
           return this.sendAlreadyCompleted(res);
         }
-        // RUFH-FIX [step 25]: this request replaces the file of an unfinished upload of the same checksum, and the
-        // completion below takes the size of the asset and the quota charge from the length stored when THAT upload
-        // was started, which was never compared with this request (issue #20). A client could start with a wrong
-        // `Upload-Length` and then send the file in one request: checked against the quota with the real length,
-        // charged with the stored one. Answered like the other length conflicts, before the file is overwritten;
-        // the unfinished upload is kept. Alternative not taken: store the length of this request in the record.
+        // This request replaces the file of an unfinished upload with the same checksum, and the completion below
+        // takes the asset size and the quota charge from the length stored when that upload was started, which was
+        // never compared with this request. A client could start with a wrong `Upload-Length` and then send the file
+        // in one request: checked against the quota with the real length, charged with the stored one. Answered like
+        // the other length conflicts, before the file is overwritten; the unfinished upload is kept.
         if (existingUpload.size !== uploadLength) {
           return this.sendInconsistentLength(res);
         }
@@ -187,20 +184,17 @@ export class AssetUploadService extends BaseService {
       await this.storageRepository.mkdir(dirname(path));
 
       let checksumBuffer: Buffer | undefined;
-      // RUFH-FIX [step 24]: flush every part to disk (fsync) before its file is closed, not only the last one
-      // (issue #12). `flush` was `isComplete` here and `uploadComplete` in resumeUpload, so the server confirmed an
-      // offset for bytes that could still be only in the memory of the operating system; after a power loss or a
-      // crash of the host the file could then disagree with the offset the client was told. Node runs the fsync
+      // Flush every part to disk (fsync) before its file is closed, not only the last one: otherwise the server
+      // confirms an offset for bytes that may still be only in the memory of the operating system, and after a
+      // power loss or a host crash the file can disagree with the offset the client was told. Node runs the fsync
       // before it closes the file, also when the request was cut off (the bytes that arrived are kept), so it is
       // done before `pipe`'s wait settles: before the lock is released and before the answer is sent. Cost: one
-      // fsync per request that writes data. Alternatives not taken: flush only parts above a size or at most every
-      // N seconds (a tuning value, and a weaker promise); a setting to turn it off; leave it to the final checksum.
-      // RUFH-FIX [step 141]: the 1 MiB stream buffer stays on this path only; other callers use the Node default (#83)
+      // fsync per request that writes data.
       const writeStream = isDuplicate
         ? this.storageRepository.createWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER })
         : this.storageRepository.createOrAppendWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER });
-      // RUFH-FIX step 85: only the idle timeout applies. A request that keeps making progress is never cut, however
-      // long it takes; the timer frees the upload lock when a client stalls, it does not bound a working part (#95).
+      // Only the idle timeout applies: a request that keeps making progress is never cut, however long it takes.
+      // The timer frees the upload lock when a client stalls; it does not bound the time a working part may take.
       armUploadRequestTimers(req, {
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
@@ -214,14 +208,14 @@ export class AssetUploadService extends BaseService {
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
       } finally {
-        // RUFH-FIX [step 158]: a creation POST writes the body too (single-request complete upload, conventional
-        // upload, and the creation-with-first-part flow), so its bytes are counted like a PATCH's (issue #119)
+        // A creation POST writes the body too (single-request complete upload, conventional upload, and the
+        // creation-with-first-part flow), so its bytes are counted like a PATCH's.
         const bytesReceived = (writeStream as Writable & { bytesWritten?: number }).bytesWritten ?? 0;
         this.telemetryRepository.api.addToCounter('immich.uploads.bytes_received', bytesReceived);
       }
-      // RUFH-FIX [step 124]: a start that replaces the file of an existing upload changes it (issue #108)
+      // A start that replaces the file of an existing upload changes it.
       this.mismatches.changed(id);
-      // RUFH-FIX [#87]: see resumeUpload: a body that grew past the cap while it arrived
+      // See resumeUpload: the body grew past the cap while it arrived.
       if (guard.tooLarge) {
         res.once('finish', () => req.destroy());
         return this.sendAppendTooLarge(res);
@@ -230,14 +224,14 @@ export class AssetUploadService extends BaseService {
         this.setCompleteHeader(res, version, uploadComplete);
       }
       if (!isComplete) {
-        // RUFH-FIX [#86]: the offset is the size of the file this request just wrote, not a fixed 0. A creation
-        // request may carry the first part of the file; answered "0", the client would send those bytes again.
+        // The offset is the size of the file this request just wrote, not a fixed 0. A creation request may carry
+        // the first part of the file; answered 0, the client would send those bytes again.
         const offset = await this.getCurrentOffset(path);
         res
           .status(201)
           .set('Location', location)
           .setHeader('Upload-Limit', this.getUploadLimits(backup))
-          // RUFH-FIX [#42]: a new incomplete upload answers its offset, like a resumed part does.
+          // A new incomplete upload answers its offset, like a resumed part does.
           .setHeader('Upload-Offset', offset.toString())
           .send();
         return;
@@ -257,25 +251,26 @@ export class AssetUploadService extends BaseService {
       if (!(await this.onComplete(completionData))) {
         return this.sendAlreadyCompleted(res);
       }
-      // RUFH-FIX [step 81]: the id is also a response header, for clients that cannot read a response body (issue
-      // #92). The JSON body and the status stay as they are.
+      // The id is also a response header, for clients that cannot read a response body. The JSON body and the
+      // status stay as they are.
       res.status(200).setHeader('X-Immich-Asset-Id', id).send({ id });
     });
   }
 
   async resumeUpload(auth: AuthDto, req: Readable, res: Response, id: string, dto: ResumeUploadDto): Promise<void> {
-    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
-    // RUFH-FIX [#80]: on the list before the first database query, so a request that arrives a millisecond later sees
-    // this one instead of overtaking it (issue #80). Registering aborts nothing: that waits for the ownership check
-    // below (issue #13), see confirmRequest.
+    // On the list before the first database query, so a request that arrives a millisecond later sees this one
+    // instead of overtaking it. Registering aborts nothing: the abort waits for the ownership check below, see
+    // confirmRequest.
     const registration = this.registerRequest(id, req);
     this.logger.log(`Resuming upload userId=${auth.user.id} ${JSON.stringify(dto)}`, id);
     const { backup } = await this.getConfig({ withCache: true });
     const { uploadComplete, uploadLength, uploadOffset, contentLength, version } = dto;
-    // RUFH-FIX [#87]: the size of one part is capped at the value advertised as `max-append-size`. Announced by a
-    // header and nothing else, the cap was cosmetic: a client that ignored it had its part appended and acknowledged.
-    // Answered before any work, and before the ownership check, so an oversized part costs one comparison.
+    // The size of one part is capped at the value advertised as `max-append-size`. Announced by a header and
+    // nothing else, the cap would be cosmetic: a client that ignored it would have its part appended and
+    // acknowledged. Answered before any work and before the ownership check, so an oversized part costs one
+    // comparison.
     const maxAppendSize = backup.upload.maxAppendSize;
     if (contentLength > maxAppendSize) {
       this.unregisterRequest(id, registration);
@@ -283,12 +278,11 @@ export class AssetUploadService extends BaseService {
       return this.sendAppendTooLarge(res);
     }
     this.setCompleteHeader(res, version, false);
-    // RUFH-FIX [step 22]: see cancelUpload. confirmRequest aborts the running request for this id, and only a caller
-    // who has the upload gets that far (issue #13).
-    // RUFH-FIX [step 115]: a shared-link guest finds only the uploads its link started (issues #14, #112); the check
-    // runs before the abort below, so a guest cannot cut the owner's running request either.
+    // See cancelUpload. confirmRequest aborts the running request for this id, and only a caller who has the upload
+    // gets that far. A shared-link guest finds only the uploads its link started; the check runs before the abort
+    // below, so a guest cannot cut the owner's running request either.
     if (!(await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id))) {
-      // RUFH-FIX [#80]: whoever came along in the meantime keeps the place (see unregisterRequest)
+      // Whoever arrived in the meantime keeps its place (see unregisterRequest).
       this.unregisterRequest(id, registration);
       return this.sendNoUpload(auth, id, res);
     }
@@ -310,12 +304,11 @@ export class AssetUploadService extends BaseService {
       }
 
       const newLength = uploadOffset + contentLength;
-      // RUFH-FIX [step 10]: also bound the write by the length stored when the upload was started. Before, this only
-      // applied when the client repeated Upload-Length on the PATCH, so a client could send more than it declared
-      // (and was charged quota for).
+      // Also bound the write by the length stored when the upload was started, not only by an `Upload-Length`
+      // repeated on the PATCH, so a client cannot send more than it declared (and is charged quota for).
       const declaredLength = size ?? uploadLength;
       if (declaredLength !== undefined && newLength > declaredLength) {
-        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        // A 400 refusal with no reason of its own counts as `other`.
         this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
           attributes: { reason: 'other' },
         });
@@ -323,17 +316,13 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
-      // RUFH-FIX [step 25]: an upload completes only when the file then has the declared length (issue #20). Only
-      // "more than declared" was rejected (step 10); a last part that ended before the declared length was written
-      // and only the checksum was compared. The client declares the checksum too, so with the checksum of the short
-      // content the upload completed, and the asset size and the quota charge came from the declared length; with
-      // another checksum (the "complete" flag on a part that is not the last) the whole upload was deleted (460).
-      // Checked before anything is written: the offset is the size of the file (above) and a body shorter than its
-      // Content-Length fails in `pipe`, so `newLength` is the size the file would have. The upload and its file are
-      // kept, the client can send the right part or cancel; the cleanup job has the same rule (removeStaleUpload).
-      // Alternatives not taken: accept the shorter file and correct the size and the quota at completion (a declared
-      // length that means nothing); compare the file size after the write (the wrong bytes are appended by then);
-      // remove the upload as for a checksum mismatch (see #11).
+      // An upload completes only when the file then has the declared length. Rejecting only "more than declared" is
+      // not enough: a last part that ends before the declared length would be written and only its checksum
+      // compared, and with a matching checksum of the short content the upload would complete with the asset size
+      // and the quota charge taken from the declared length. Checked before anything is written: the offset is the
+      // size of the file (above) and a body shorter than its Content-Length fails in `pipe`, so `newLength` is the
+      // size the file would have. The upload and its file are kept, and the client can send the right part or
+      // cancel; the cleanup job has the same rule (removeStaleUpload).
       if (uploadComplete && declaredLength !== undefined && newLength !== declaredLength) {
         return this.sendInconsistentLength(res);
       }
@@ -343,11 +332,10 @@ export class AssetUploadService extends BaseService {
         return;
       }
 
-      // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-      // RUFH-FIX [step 124]: an empty completing PATCH on a kept upload whose file has not changed since its last
-      // checksum mismatch gets the same kept 460 without reading the file again, and without counting as activity, so
-      // a header-only request can no longer buy a full read of the file inside the upload lock (issue #108). Every
-      // write, truncate and replacement of the file makes the next completion hash again (see `mismatches.changed`).
+      // An empty completing PATCH on a kept upload whose file has not changed since its last checksum mismatch gets
+      // the same kept 460 without reading the file again, and without counting as activity, so a header-only request
+      // cannot make the server read the whole file inside the upload lock. Every write, truncate and replacement of
+      // the file makes the next completion hash again (see `mismatches.changed`).
       const keepMismatch = dto.resumeRecover === true && backup.upload.resumeRecover;
       if (contentLength === 0 && keepMismatch && this.mismatches.isKnown(id, expectedOffset)) {
         return await this.sendChecksumMismatch(res, id, path, auth.user.id, {
@@ -356,15 +344,14 @@ export class AssetUploadService extends BaseService {
         });
       }
 
-      // RUFH-FIX [step 24]: flush every part to disk, not only the last one (see startUpload)
-      // RUFH-FIX [step 141]: the 1 MiB stream buffer stays on this path only (issue #83)
+      // Flush every part to disk, not only the last one (see startUpload).
       const writeStream = this.storageRepository.createOrAppendWriteStream(path, {
         flush: true,
         highWaterMark: UPLOAD_STREAM_BUFFER,
       });
-      // RUFH-BUILD [S10]: count a resume — a PATCH that writes data to an existing upload (issue #67).
+      // Count a resume: a PATCH that writes data to an existing upload.
       this.telemetryRepository.api.addToCounter('immich.uploads.resumes', 1);
-      // RUFH-FIX step 85: only the idle timeout applies (see startUpload, issue #95).
+      // Only the idle timeout applies (see startUpload).
       armUploadRequestTimers(req, {
         idleMs: backup.upload.requestIdleTimeoutMs,
         onExpire: (reason) => this.onRequestCutoff(reason),
@@ -373,24 +360,24 @@ export class AssetUploadService extends BaseService {
       try {
         await new Promise((resolve, reject) => writeStream.on('close', resolve).on('error', reject));
       } finally {
-        // RUFH-FIX [step 158]: count the bytes that actually reached the disk, including the ones of a request that
-        // was cut off (issue #119). The storage repository returns an `fs.WriteStream`, which has `bytesWritten`;
-        // `Writable` does not, so the count is read through the narrower type.
+        // Count the bytes that actually reached the disk, including those of a request that was cut off. The
+        // storage repository returns an `fs.WriteStream`, which has `bytesWritten`; `Writable` does not, so the
+        // count is read through the narrower type.
         const bytesReceived = (writeStream as Writable & { bytesWritten?: number }).bytesWritten ?? 0;
         this.telemetryRepository.api.addToCounter('immich.uploads.bytes_received', bytesReceived);
-        // RUFH-FIX [step 124]: bytes may have arrived, so a known mismatch no longer describes the file (issue #108)
+        // Bytes may have arrived, so a known mismatch no longer describes the file.
         this.mismatches.changed(id);
-        // RUFH-FIX [step 21]: record the activity, once per request and also when the request was cut off, because
-        // the bytes that did arrive stay on disk. The cleanup of stale uploads goes by this time (see
-        // AssetUploadRepository.streamStale for the alternative). A status request (HEAD) does not count.
-        // RUFH-FIX step 66: the time is bookkeeping only; a failure is logged and the answer follows the data (issue #46).
+        // Record the activity once per request, also when the request was cut off, because the bytes that did
+        // arrive stay on disk; the cleanup of stale uploads goes by this time (see
+        // AssetUploadRepository.streamStale). A status request (HEAD) does not count. The time is bookkeeping only:
+        // a failure is logged and the answer follows the data.
         await this.assetUploadRepository.touch(id, auth.user.id).catch((error: Error) => {
           this.logger.warn(`Could not record activity of upload ${id}: ${error.message}`);
         });
       }
-      // RUFH-FIX [#87]: a body that outgrew `max-append-size` while it arrived, which an absent or false
-      // `Content-Length` lets past the check above. The bytes before the crossing stay on disk, so the client must
-      // DELETE and start again; the answer is the same 413 as for an announced oversized part.
+      // A body that outgrew `max-append-size` while it arrived, which an absent or false `Content-Length` lets past
+      // the check above. The bytes before the crossing stay on disk, so the client must DELETE and start again; the
+      // answer is the same 413 as for an announced oversized part.
       if (guard.tooLarge) {
         res.once('finish', () => req.destroy());
         return this.sendAppendTooLarge(res);
@@ -409,13 +396,12 @@ export class AssetUploadService extends BaseService {
 
       const checksum = await this.cryptoRepository.hashFile(path);
       if (providedChecksum.compare(checksum) !== 0) {
-        // RUFH-FIX [step 100]: keep the file and the row only when the completing PATCH opted in AND the config
-        // allows it (issue #103). Either false keeps the legacy delete. startUpload (single-request complete POST)
-        // never keeps, because this path is the only one with a resumable tail.
-        // RUFH-FIX [step 124]: a kept mismatch is remembered at the size of the file, so a repeated completion of the
-        // unchanged file is answered without hashing it again (issue #108)
-        // RUFH-FIX [step 125]: and counted. Past UPLOAD_MAX_KEPT_MISMATCHES the upload is removed as without recovery,
-        // which bounds the cycle "truncate, append, complete" that changes the file each time (issue #108).
+        // The file and the row are kept only when the completing PATCH opted in and the config allows it; either
+        // false keeps the legacy delete. startUpload (single-request complete POST) never keeps, because this path is
+        // the only one with a resumable tail. A kept mismatch is remembered at the size of the file, so a repeated
+        // completion of the unchanged file is answered without hashing it again, and it is counted: past
+        // UPLOAD_MAX_KEPT_MISMATCHES the upload is removed as without recovery, which bounds the cycle "truncate,
+        // append, complete" that changes the file each time.
         const keep =
           keepMismatch && this.mismatches.record(id, newLength) <= UPLOAD_MAX_KEPT_MISMATCHES
             ? { backup, lastActivityAt: completionData.updatedAt }
@@ -428,23 +414,21 @@ export class AssetUploadService extends BaseService {
       ) {
         return this.sendAlreadyCompleted(res);
       }
-      // RUFH-FIX [step 81]: the id is also a response header, for clients that cannot read a response body (issue
-      // #92). The JSON body and the status stay as they are.
+      // The id is also a response header, for clients that cannot read a response body. The JSON body and the
+      // status stay as they are.
       res.status(200).setHeader('X-Immich-Asset-Id', id).send({ id });
     });
   }
 
   async cancelUpload(auth: AuthDto, assetId: string, res: Response): Promise<void> {
-    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
-    // RUFH-FIX [step 22]: check that the caller has this upload BEFORE the running request for the id is aborted.
-    // The abort ran first, so anyone who knew the id of another user's upload could cut that user's request again
-    // and again (the caller got 404, the owner's request was already destroyed). A caller without the upload gets
-    // the answer it got before, now without the abort and without waiting for the lock. The check inside the lock
-    // stays: the upload can end between the two. The abort itself cannot move into the lock, it is what makes the
-    // old request give the lock up. Alternative not taken: keep the owner with the active request and send the
-    // caller's user id in the `UploadAbort` event (no extra query, but it changes the event payload).
-    // RUFH-FIX [step 115]: scoped to the guest's link, so the abort below never reaches an owner upload (#14, #112)
+    // Check that the caller has this upload before the running request for the id is aborted. Otherwise anyone who
+    // knows the id of another user's upload could cut that user's request again and again while the caller got a
+    // 404. A caller without the upload gets the usual answer, without the abort and without waiting for the lock.
+    // The check inside the lock stays: the upload can end between the two. The abort itself cannot move inside the
+    // lock, because it is what makes the old request give the lock up.
+    // The check is scoped to the guest's link, so the abort below never reaches an owner upload.
     if (!(await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id))) {
       return this.sendNoUpload(auth, assetId, res);
     }
@@ -459,27 +443,26 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-  // RUFH-FIX [step 105]: shorten a kept partial upload to a byte boundary, so an opted-in client can discard a damaged
-  // tail and re-append it (issue #104). The caller states the offset it believes the upload is at; a stale value is
-  // answered with the authoritative offset instead of cutting bytes the caller did not see.
+  // Shorten a kept partial upload to a byte boundary, so an opted-in client can discard a damaged tail and re-append
+  // it. The caller states the offset it believes the upload is at; a stale value is answered with the authoritative
+  // offset instead of cutting bytes the caller did not see.
   async truncateUpload(auth: AuthDto, res: Response, id: string, dto: TruncateUploadDto): Promise<void> {
-    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
-    // RUFH-FIX [step 105]: every answer from this route is uncacheable (plan §3.3), set before any early return.
+    // Every answer from this route is uncacheable, set before any early return.
     res.setHeader('Cache-Control', 'no-store');
     this.logger.verboseFn(() => `Truncating upload ${id} to ${dto.target}`);
     const { backup } = await this.getConfig({ withCache: true });
-    // RUFH-FIX [step 150]: a caller without the upload is answered before the upload lock is taken, so it neither
-    // queues behind another request's lock nor delays a real one (issue #123). The read inside the lock stays and is
-    // the one the rest of this route uses: the row can complete, be cancelled or be removed between the two reads.
+    // A caller without the upload is answered before the upload lock is taken, so it neither queues behind another
+    // request's lock nor delays a real one. The read inside the lock stays and is the one the rest of this route
+    // uses: the row can complete, be cancelled or be removed between the two reads.
     const visible = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
     if (!visible) {
       return this.sendNoUpload(auth, id, res);
     }
 
     return this.databaseRepository.withUuidLock(id, async () => {
-      // RUFH-FIX [step 115]: scoped to the guest's link (issues #14, #112)
+      // Scoped to the guest's link.
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
         return this.sendNoUpload(auth, id, res);
@@ -488,8 +471,7 @@ export class AssetUploadService extends BaseService {
       const { path } = upload;
       const { target, expected } = dto;
       const current = await this.getCurrentOffset(path);
-      // RUFH-FIX [step 105]: a distinct problem type, so a recovering client can tell an out-of-range target from
-      // `completed-upload` (issue #104).
+      // A distinct problem type, so a recovering client can tell an out-of-range target from `completed-upload`.
       if (target < 0 || target > current) {
         return this.sendTargetOutOfRange(res, target, current);
       }
@@ -503,8 +485,8 @@ export class AssetUploadService extends BaseService {
           .send();
       };
 
-      // RUFH-FIX [step 105]: a retry whose target already equals the current offset still syncs, so a retry after a
-      // lost or failed fsync is durable before the 204. No `touch`: nothing changed.
+      // A retry whose target already equals the current offset still syncs, so a retry after a lost or failed fsync
+      // is durable before the 204. No `touch`: nothing changed.
       if (target === current) {
         try {
           await this.storageRepository.syncFileHandle(path);
@@ -522,14 +504,14 @@ export class AssetUploadService extends BaseService {
 
       try {
         await this.storageRepository.truncateAndSync(path, target);
-        // RUFH-FIX [step 124]: the tail was cut, so a known mismatch no longer describes the file (issue #108)
+        // The tail was cut, so a known mismatch no longer describes the file.
         this.mismatches.changed(id);
       } catch (error: any) {
         this.logger.error(`Failed to truncate upload ${id}: ${error.message}`);
         res.status(500).send();
         return;
       }
-      // RUFH-FIX [step 21]: a truncate is activity, so the cleanup window moves with it (issue #104).
+      // A truncate is activity, so the cleanup window moves with it.
       await this.assetUploadRepository.touch(id, auth.user.id);
       return sendTruncated();
     });
@@ -541,12 +523,12 @@ export class AssetUploadService extends BaseService {
     id: string,
     { version, peek }: GetUploadStatusDto,
   ): Promise<void> {
-    // RUFH-FIX [step 8]: shared links need `allowUpload`, same check as the multipart upload in asset-media.service.ts
+    // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
     this.logger.verboseFn(() => `Getting upload status for ${id} with version ${version}`);
     const { backup } = await this.getConfig({ withCache: true });
-    // RUFH-FIX [step 22]: see cancelUpload. HEAD also answers for a completed upload, so the asset counts here.
-    // RUFH-FIX [step 115]: a guest sees its link's uploads and the completed assets its link can reach (#14, #112)
+    // See cancelUpload. HEAD also answers for a completed upload, so the asset counts here. A guest sees its link's
+    // uploads and the completed assets its link can reach.
     const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
     const found = upload ?? (await this.getCompletedUpload(auth, id));
     if (!found) {
@@ -554,20 +536,18 @@ export class AssetUploadService extends BaseService {
       return;
     }
     const now = await this.databaseRepository.now();
-    // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-    // RUFH-FIX [step 143]: with `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD
-    // still aborts, as it did (issue #102)
+    // With `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD still aborts.
     if (peek) {
-      // RUFH-FIX [step 146]: a peek answers without the upload lock. A PATCH holds that lock while its piece arrives,
-      // so waiting for it would answer late or 503 and never observe the running upload. `Upload-Offset` here is the
-      // bytes on disk at this moment, a progress reading, not a committed offset: a client takes the offset it
-      // resumes from from a plain HEAD or from the PATCH answer.
+      // A peek answers without the upload lock: a PATCH holds that lock while its piece arrives, so waiting for it
+      // would answer late or 503 and never observe the running upload. `Upload-Offset` here is the bytes on disk at
+      // this moment, a progress reading, not a committed offset; the offset a client resumes from comes from a plain
+      // HEAD or from the PATCH answer.
       return this.sendUploadStatus(res, found, upload?.updatedAt, !upload, version, now, backup);
     }
     this.abortExistingRequest(id, now);
     return this.databaseRepository.withUuidLock(id, async () => {
-      // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload`. When there is none, an asset with
-      // this id means the upload completed (the asset keeps the id of the upload).
+      // An unfinished upload is a record in `asset_upload`. When there is none, an asset with this id means the
+      // upload completed (the asset keeps the id of the upload).
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       const asset = upload ?? (await this.getCompletedUpload(auth, id));
       if (!asset) {
@@ -579,7 +559,7 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [step 146]: the status answer shared by a plain HEAD (under the upload lock) and a peek (without it)
+  // The status answer shared by a plain HEAD (under the upload lock) and a peek (without it).
   private async sendUploadStatus(
     res: Response,
     asset: { path: string; size: number | null },
@@ -601,9 +581,8 @@ export class AssetUploadService extends BaseService {
 
   async getUploadOptions(res: Response, interopVersion?: string): Promise<void> {
     const { backup } = await this.getConfig({ withCache: true });
-    // RUFH-FIX [step 82]: the iOS probe accepts only a 200 and treats 204 as "unclear", while our own app probe
-    // sends a bare OPTIONS and requires 204 (issue #93). The status follows the presence of the interop header;
-    // the headers and the empty body are the same either way.
+    // The iOS probe accepts only a 200 and treats 204 as "unclear", while a bare OPTIONS probe requires 204. The
+    // status follows the presence of the interop header; the headers and the empty body are the same either way.
     res
       .status(interopVersion === undefined ? 204 : 200)
       .setHeader('Accept-Patch', 'application/partial-upload')
@@ -614,9 +593,9 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanupQueueAll, queue: QueueName.BackgroundTask })
   async removeStaleUploads(): Promise<void> {
     const config = await this.getConfig({ withCache: false });
-    // RUFH-FIX [step 21]: maxAgeHours counts from the last data that arrived, not from the start of the upload.
-    // RUFH-FIX [#53]: the cutoff is computed in the database with `now()`, the same clock that stamps `updatedAt`, so
-    // a clock difference between the API host and the database host cannot mark a live upload as stale.
+    // maxAgeHours counts from the last data that arrived, not from the start of the upload.
+    // The cutoff is computed in the database with `now()`, the same clock that stamps `updatedAt`, so a clock
+    // difference between the API host and the database host cannot mark a live upload as stale.
     let jobs: JobItem[] = [];
     const uploads = this.assetUploadRepository.streamStale(config.backup.upload.maxAgeHours);
     for await (const upload of uploads) {
@@ -634,10 +613,10 @@ export class AssetUploadService extends BaseService {
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
   removeStaleUpload({ id, ownerId }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
     return this.databaseRepository.withUuidLock(id, async () => {
-      // RUFH-FIX [step 33, #53]: the staleness is checked in the database inside the lock, with the same clock that
-      // stamps `updatedAt`. A PATCH records its activity under the same lock (touch), so when the job holds the lock
-      // the time it reads is final; a resume between the listing and the job run returns no row and is skipped
-      // (issue #45). Doing the comparison in the database also removes the API-host-vs-database clock skew (issue #53).
+      // Staleness is checked in the database inside the lock, with the same clock that stamps `updatedAt`. A PATCH
+      // records its activity under the same lock (touch), so when the job holds the lock the time it reads is final;
+      // a resume between the listing and the job run returns no row and is skipped. Doing the comparison in the
+      // database also avoids clock skew between the API host and the database host.
       const { backup } = await this.getConfig({ withCache: false });
       const upload = await this.assetUploadRepository.getForCleanupJob(id, ownerId, backup.upload.maxAgeHours);
       if (!upload) {
@@ -647,13 +626,13 @@ export class AssetUploadService extends BaseService {
       let isWhole: boolean;
       try {
         const stat = await this.storageRepository.stat(path);
-        // RUFH-FIX [step 12]: compare the bytes. `===` on two Buffers compares object identity, which is never true for
-        // the freshly computed hash, so finished uploads were always cancelled instead of completed.
+        // Compare the bytes: `===` on two Buffers compares object identity, which is never true for a freshly
+        // computed hash, so finished uploads would be cancelled instead of completed.
         isWhole = size === stat.size && checksum.equals(await this.cryptoRepository.hashFile(path));
       } catch (error: any) {
-        // RUFH-FIX [#60]: a missing file (ENOENT) means the upload is broken and can be removed. Any other failure to
-        // read or hash the file is transient (permission, disk, a file being written) and must not delete the whole
-        // file; skip it and let the next nightly run retry.
+        // A missing file (ENOENT) means the upload is broken and can be removed. Any other failure to read or hash
+        // the file is transient (permission, disk, a file being written) and must not delete the whole file; skip it
+        // and let the next nightly run retry.
         if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
           await this.onCancel(id, path, ownerId);
           return JobStatus.Success;
@@ -662,12 +641,11 @@ export class AssetUploadService extends BaseService {
         return JobStatus.Skipped;
       }
       if (isWhole) {
-        // RUFH-FIX [step 17]: outside the try, so that an error after the asset was created fails the job and does
-        // not end in onCancel, which would delete the file of a finished asset. When an asset with the checksum
-        // exists, onComplete has removed the upload already.
-        // RUFH-FIX [#88]: a rejected completion (the live photo's motion video is missing, foreign or not a video)
-        // cannot be repaired by retrying the same job, so the upload is cancelled and its reservation released. Other
-        // errors still fail the job, as above.
+        // Outside the try, so that an error after the asset was created fails the job and does not end in onCancel,
+        // which would delete the file of a finished asset. When an asset with the checksum exists, onComplete has
+        // removed the upload already. A rejected completion (the live photo's motion video is missing, foreign or not
+        // a video) cannot be repaired by retrying the same job, so the upload is cancelled and its reservation
+        // released; other errors still fail the job.
         try {
           await this.completeFromJob({ id, path, fileModifiedAt, ownerId, size });
         } catch (error) {
@@ -683,11 +661,11 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [step 117]: a job has no request and no link in hand, so it reads the link the upload was started through.
-  // A guest upload completes only when that link is still usable, and then with the link, so the asset lands in the
-  // link's album or on the link as it would have on the request path; otherwise it is cancelled and its reservation
-  // released, so a revoked, expired or upload-disabled link can no longer put a file into the owner's library (issues
-  // #107, #112). An owner upload (no link, not started by one) completes as before.
+  // A job has no request and no link in hand, so it reads the link the upload was started through. A guest upload
+  // completes only when that link is still usable, and then with the link, so the asset lands in the link's album or
+  // on the link as it would have on the request path; otherwise it is cancelled and its reservation released, so a
+  // revoked, expired or upload-disabled link cannot put a file into the owner's library. An owner upload (no link,
+  // not started by one) completes as before.
   private async completeFromJob(data: Omit<CompletionData, 'sharedLink'>): Promise<void> {
     const link = await this.assetUploadRepository.getLink(data.id, data.ownerId);
     if (!link?.startedByLink) {
@@ -702,10 +680,10 @@ export class AssetUploadService extends BaseService {
     await this.onComplete({ ...data, sharedLink: { id: link.sharedLinkId, albumId: link.albumId } });
   }
 
-  // RUFH-BUILD [S7]: finishes a whole file left over by a crash during the final re-hash (issue #66). The startup
-  // round-down (AssetUploadBootstrapService) queues this only for a file whose size already equals its stored
-  // Upload-Length. It reuses the whole-file check and completion path of removeStaleUpload above, but without the
-  // staleness filter: the file is known whole and must complete now, not after maxAgeHours.
+  // Finishes a whole file left over by a crash during the final re-hash. The startup round-down
+  // (AssetUploadBootstrapService) queues this only for a file whose size already equals its stored `Upload-Length`.
+  // It reuses the whole-file check and completion path of removeStaleUpload above, but without the staleness
+  // filter: the file is known whole and must complete now, not after maxAgeHours.
   @OnJob({ name: JobName.PartialAssetFinalise, queue: QueueName.BackgroundTask })
   finaliseUpload({ id, ownerId }: JobOf<JobName.PartialAssetFinalise>): Promise<JobStatus> {
     return this.databaseRepository.withUuidLock(id, async () => {
@@ -729,7 +707,7 @@ export class AssetUploadService extends BaseService {
       if (!isWhole) {
         return JobStatus.Skipped;
       }
-      // RUFH-FIX [#88]: same rule as removeStaleUpload
+      // Same rule as removeStaleUpload.
       try {
         await this.completeFromJob({ id, path, fileModifiedAt, ownerId, size });
       } catch (error) {
@@ -758,40 +736,36 @@ export class AssetUploadService extends BaseService {
     const type = mimeTypes.assetType(path);
 
     if (type === AssetType.Other) {
-      // RUFH-FIX [step 158]: count the refusal before it becomes the 400 (issue #119)
+      // Count the refusal before it becomes the 400.
       this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
         attributes: { reason: 'unsupported-type' },
       });
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
-    // RUFH-FIX [step 128]: the legacy live-photo access branch (asset-media.service `uploadAsset`), run here because
-    // the start is the only moment the caller's auth is present: the completion may run in a job, long after the
-    // request (issue #106). Before, only the existence, the owner and the type of the video were checked, at
-    // completion, so a guest could link an owner video outside its link, or a Locked one, and then play it through the
-    // link as the motion part of its still. Checked before anything is written. An elevated session is not checked
-    // again at completion, so a session that expires during a long upload does not fail it.
+    // The legacy live-photo access branch (asset-media.service `uploadAsset`), run here because the start is the only
+    // moment the caller's auth is present: the completion may run in a job, long after the request. Checking only
+    // the existence, the owner and the type of the video at completion would let a guest link an owner video outside
+    // its link, or a Locked one, and then play it through the link as the motion part of its still. Checked before
+    // anything is written. An elevated session is not checked again at completion, so a session that expires during
+    // a long upload does not fail it.
     if (assetData.livePhotoVideoId) {
       await this.requireLivePhotoAccess(auth, assetData.livePhotoVideoId);
     }
 
-    // RUFH-FIX [step 17]: the two tables are not linked by a constraint, so ask first whether the file is already an
-    // asset. `path` is not used in that case. An asset that appears later is caught when the upload completes.
+    // The two tables are not linked by a constraint, so ask first whether the file is already an asset. `path` is
+    // not used in that case. An asset that appears later is caught when the upload completes.
     const existingAssetId = await this.assetRepository.getUploadAssetIdByChecksum(auth.user.id, checksum);
     if (existingAssetId) {
       return { id: existingAssetId, path, isDuplicate: true, isComplete: true };
     }
 
-    // RUFH-FIX [step 17]: an unfinished upload is a record in `asset_upload` and becomes an asset only when it is
-    // complete (see onComplete), so standard apps, web and CLI never meet it (issue #1). The record is created before
-    // the file, so the integrity check never finds a file that no record names.
-    // Alternatives not taken: keep it in `asset` with status `partial` and filter every query, event and job (the
-    // original PR; build-plan document, S5); let a standard upload replace the partial, or complete it in place; hide
-    // partials from the duplicate checks and answer 409; leave partials out of the unique checksum index; count a
-    // partial as a duplicate only while it was recently active; only shorten the cleanup window.
-    // RUFH-FIX [#61]: bounded retry of the create. The checksum constraint fires when another unfinished upload has the
-    // checksum; if that row is gone by the time we look it up (completed or removed between the failed create and this
-    // lookup, a TOCTOU), retry the create instead of answering a spurious 500.
+    // An unfinished upload is a record in `asset_upload` and becomes an asset only when it is complete (see
+    // onComplete), so standard apps, web and CLI never meet it. The record is created before the file, so the
+    // integrity check never finds a file that no record names.
+    // The create is retried a bounded number of times: the checksum constraint fires when another unfinished upload
+    // has the checksum; if that row is gone by the time we look it up (completed or removed between the failed
+    // create and this lookup, a TOCTOU), retry the create instead of answering a spurious 500.
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const result = await this.assetUploadRepository.create({
@@ -806,30 +780,30 @@ export class AssetUploadService extends BaseService {
           isFavorite: assetData.isFavorite,
           livePhotoVideoId: assetData.livePhotoVideoId,
           iCloudId: assetData.iCloudId,
-          // RUFH-FIX [step 144]: held on the record until the asset exists (issue #69)
+          // Held on the record until the asset exists.
           metadata: assetData.metadata,
           visibility: assetData.visibility,
-          // RUFH-FIX [step 114]: the shared link that starts the upload, if any (issue #112, fix (a))
+          // The shared link that started the upload, if any.
           sharedLinkId: auth.sharedLink?.id ?? null,
           startedByLink: !!auth.sharedLink,
         });
-        // RUFH-BUILD [quota-reserve-at-start]: create reserves the declared size atomically against the quota (issue
-        // #25). Over quota means no row was written and nothing was charged; answered 400, not as an internal error.
+        // Create reserves the declared size atomically against the quota. Over quota means no row was written and
+        // nothing was charged; answered 400, not as an internal error.
         if (result === 'quota-exceeded') {
           return 'quota-exceeded';
         }
-        // RUFH-FIX [step 119]: the caller is at a cap on unfinished uploads or reserved bytes (issue #112)
+        // The caller is at a cap on unfinished uploads or reserved bytes.
         if (result === 'too-many-unfinished-uploads') {
           return 'too-many-unfinished-uploads';
         }
-        // RUFH-BUILD [S10]: the upload now holds its declared bytes (issue #67).
+        // The upload now holds its declared bytes.
         this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
-        // RUFH-FIX [step 158]: a new reservation exists now, so count the start (issue #119). The duplicate paths above
-        // return before this line and are not counted.
+        // A new reservation exists now, so count the start. The duplicate paths above return before this line and
+        // are not counted.
         this.telemetryRepository.api.addToCounter('immich.uploads.started', 1);
-        // RUFH-FIX [step 158]: the number of open reservations is not exported as a gauge: the API and microservices
-        // workers hold their own registry, so a start lands in one and a job-driven completion or cleanup in the other,
-        // and a per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM asset_upload` instead.
+        // The number of open reservations is not exported as a gauge: the API and microservices workers hold their
+        // own registry, so a start lands in one and a job-driven completion or cleanup in the other, and a
+        // per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM asset_upload` instead.
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
         if (error instanceof BadRequestException) {
@@ -840,14 +814,13 @@ export class AssetUploadService extends BaseService {
           throw new InternalServerErrorException('Error creating asset');
         }
 
-        // RUFH-FIX [step 115]: a guest is pointed only at an upload its own link started (issues #14, #112). When the
-        // colliding upload is the owner's or another link's, nothing is found here; the answer for that case is the
-        // next step's.
+        // A guest is pointed only at an upload its own link started. When the colliding upload is the owner's or
+        // another link's, nothing is found here; that case is answered below.
         const duplicate = await this.assetUploadRepository.getByChecksum(auth.user.id, checksum, auth.sharedLink?.id);
         if (duplicate) {
-          // RUFH-FIX [step 9]: return the existing upload's path, not the freshly generated one. The record keeps its
-          // original path, so writing the bytes to a new path would leave it pointing at the truncated partial file.
-          // RUFH-FIX [#16]: the last activity of the existing upload, so its answer advertises what is left of it
+          // Return the existing upload's path, not the freshly generated one: the record keeps its original path, so
+          // writing the bytes to a new path would leave it pointing at the truncated partial file. Also return its
+          // last activity, so the answer advertises what is left of it.
           return {
             id: duplicate.id,
             path: duplicate.path,
@@ -856,56 +829,55 @@ export class AssetUploadService extends BaseService {
             updatedAt: duplicate.updatedAt,
           };
         }
-        // RUFH-FIX [step 116]: a guest collided with an upload it cannot see: the owner's, or another link's (issues
-        // #14, #112). Its address is not the guest's to learn, so the start is refused without one (see startUpload).
-        // Only when the owner-wide lookup finds nothing either is this the race of #61, and the create is retried.
+        // A guest collided with an upload it cannot see: the owner's, or another link's. Its address is not the
+        // guest's to learn, so the start is refused without one (see startUpload). Only when the owner-wide lookup
+        // finds nothing either is this a race, and the create is retried.
         if (auth.sharedLink && (await this.assetUploadRepository.getByChecksum(auth.user.id, checksum))) {
           return 'hidden-conflict';
         }
       }
     }
 
-    // RUFH-FIX step 67: the query log skips this constraint (issue #50), so this unexpected end is logged here
+    // The query log skips this constraint, so this unexpected end is logged here
     this.logger.error('Error creating upload record: duplicate upload not found after 3 attempts');
     throw new InternalServerErrorException('Error locating duplicate for checksum constraint');
   }
 
-  // RUFH-FIX [step 17]: returns false when the upload could not become an asset because an asset with the same
-  // checksum exists; the upload is removed then and the caller answers "already completed".
+  // Returns false when the upload could not become an asset because an asset with the same checksum exists; the
+  // upload is removed then and the caller answers "already completed".
   async onComplete({ id, path, fileModifiedAt, ownerId, sharedLink, size }: CompletionData): Promise<boolean> {
     this.logger.log(`Completing upload for asset userId=${ownerId} size=${size}`, id);
-    // RUFH-FIX [#88]: the multipart path rejects a live photo whose motion video is missing, belongs to someone else
-    // or is not a video (asset.util `onBeforeLink`); the resumable path dropped the pairing silently and answered 200,
-    // so the user kept a still image and the client never knew. Answered 400 and the upload is kept, so the client can
+    // The multipart path rejects a live photo whose motion video is missing, belongs to someone else or is not a
+    // video (asset.util `onBeforeLink`); the resumable path must not drop the pairing silently and answer 200, or the
+    // user keeps a still image and the client never knows. Answered 400 and the upload is kept, so the client can
     // send the video and retry, or DELETE to cancel. A client that cannot fix it leaves the row until the nightly
-    // cleanup, which now cancels it (see removeStaleUpload/finaliseUpload).
+    // cleanup, which cancels it (see removeStaleUpload/finaliseUpload).
     const upload = await this.assetUploadRepository.get(id, ownerId);
     if (upload?.livePhotoVideoId) {
       const motion = await this.assetRepository.getById(upload.livePhotoVideoId);
       if (!motion) {
-        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        // A 400 refusal with no reason of its own counts as `other`.
         this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
           attributes: { reason: 'other' },
         });
         throw new BadRequestException('Live photo video not found');
       }
       if (motion.ownerId !== ownerId) {
-        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        // A 400 refusal with no reason of its own counts as `other`.
         this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
           attributes: { reason: 'other' },
         });
         throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
       }
       if (motion.type !== AssetType.Video) {
-        // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+        // A 400 refusal with no reason of its own counts as `other`.
         this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
           attributes: { reason: 'other' },
         });
         throw new BadRequestException('Live photo video must be a video');
       }
-      // RUFH-FIX [step 128]: a guest upload is checked against its link again: the link must still reach the video
-      // and the video must not be Locked. This covers the jobs, which complete with the stored link, and an upload
-      // started before the start check existed (issue #106).
+      // A guest upload is checked against its link again: the link must still reach the video and the video must
+      // not be Locked. This covers the jobs, which complete with the stored link.
       if (sharedLink) {
         await this.requireLinkLivePhotoAccess(sharedLink.id, ownerId, upload.livePhotoVideoId);
       }
@@ -916,7 +888,7 @@ export class AssetUploadService extends BaseService {
       try {
         return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink);
       } catch (error: any) {
-        // RUFH-FIX [step 17]: caught here so that withRetry does not repeat a failure that cannot go away
+        // Caught here so that withRetry does not repeat a failure that cannot go away.
         if (!isAssetChecksumConstraint(error)) {
           throw error;
         }
@@ -924,15 +896,13 @@ export class AssetUploadService extends BaseService {
       }
     });
     if (isDuplicate) {
-      // RUFH-FIX [step 17]: a finished asset with the same checksum appeared while this upload was running (for
-      // example a legacy upload of the same file). The upload is removed and the client is told "already completed".
-      // Not possible in the original PR and the build-plan document, where the legacy upload is told "duplicate"
-      // instead (issue #1).
-      // RUFH-FIX step 59: the rolled-back completion did not link anything, so link the existing asset like the
-      // multipart duplicate does (issue #74). Only here, where the checksum was verified against the received bytes:
-      // the duplicate answer at start relies on the checksum the client declares, so linking there would let a
-      // shared-link guest add any asset whose checksum it knows. The checksum is read before the cancel removes the
-      // upload; the link runs after it, so a failing link cannot leave the upload behind.
+      // A finished asset with the same checksum appeared while this upload was running (for example a legacy upload
+      // of the same file). The upload is removed and the client is told "already completed". The rolled-back
+      // completion did not link anything, so link the existing asset like the multipart duplicate does. Only here,
+      // where the checksum was verified against the received bytes: the duplicate answer at start relies on the
+      // checksum the client declares, so linking there would let a shared-link guest add any asset whose checksum it
+      // knows. The checksum is read before the cancel removes the upload; the link runs after it, so a failing link
+      // cannot leave the upload behind.
       const upload = sharedLink ? await this.assetUploadRepository.get(id, ownerId) : undefined;
       const existingId = upload && (await this.assetRepository.getUploadAssetIdByChecksum(ownerId, upload.checksum));
       await this.onCancel(id, path, ownerId);
@@ -942,25 +912,24 @@ export class AssetUploadService extends BaseService {
       return false;
     }
     if (!asset) {
-      // RUFH-FIX [#58]: the row was gone by the time `complete` ran (a second completion, or cleanup under the lock),
-      // so no asset was created here. Return false so the caller answers already-completed instead of a false 200 that
-      // claims an asset id with nothing behind it.
+      // The row was gone by the time `complete` ran (a second completion, or cleanup under the lock), so no asset
+      // was created here. Return false so the caller answers already-completed instead of a false 200 that claims an
+      // asset id with nothing behind it.
       this.logger.error(`Failed to mark asset ${id} as complete: not found or already completed`);
       return false;
     }
 
-    // RUFH-BUILD [S10]: release the declared bytes now that the row is gone (issue #67). Placed after the false
-    // returns above so a duplicate or already-completed path does not double-decrement.
+    // Release the declared bytes now that the row is gone. Placed after the false returns above so a duplicate or
+    // already-completed path does not double-decrement.
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
-    // RUFH-FIX [step 158]: the upload became an asset, so count the completion (issue #119). The false returns above
-    // do not count.
+    // The upload became an asset, so count the completion. The false returns above do not count.
     this.telemetryRepository.api.addToCounter('immich.uploads.completed', 1);
-    // RUFH-FIX [step 124]: the upload became an asset (issue #108)
+    // The upload became an asset; its kept mismatch, if any, is forgotten.
     this.mismatches.forget(id);
 
-    // RUFH-FIX [step 144]: the client's metadata items are written now, with the same upsert the legacy upload uses
-    // (issue #69). Until completion the asset is not a finished asset, so its metadata must not be published to sync
-    // early. Placed where the legacy route writes them, right after the asset row and before the file time.
+    // The client's metadata items are written now, with the same upsert the legacy upload uses. Until completion the
+    // asset is not a finished asset, so its metadata must not be published to sync early. Placed where the legacy
+    // route writes them, right after the asset row and before the file time.
     if (upload?.metadata?.length) {
       const metadata = upload.metadata;
       await this.runEffect('AssetMetadata', id, async () => {
@@ -968,12 +937,12 @@ export class AssetUploadService extends BaseService {
       });
     }
 
-    // RUFH-FIX [step 132]: the effects after the commit, in the legacy order and each in its own try (issue #109).
-    // The file time is set first, so the metadata job, which stores the file's mtime as `fileModifiedAt`, cannot read
-    // the upload time instead of the client's (legacy: asset-media.service sets it before queueing). The job is queued
-    // in a `finally`, so a failure or a crash while setting the time still leaves it queued (#59). Each announcement
-    // has its own try: before, one shared catch made a failure in an earlier step drop the later events for good,
-    // while the client got 200. The asset is committed and cannot be rolled back (#96), so each failure is logged.
+    // The effects after the commit, in the legacy order and each in its own try. The file time is set first, so the
+    // metadata job, which stores the file's mtime as `fileModifiedAt`, cannot read the upload time instead of the
+    // client's (legacy: asset-media.service sets it before queueing). The job is queued in a `finally`, so a failure
+    // or a crash while setting the time still leaves it queued. Each announcement has its own try: one shared catch
+    // would let a failure in an earlier step drop the later events for good while the client got 200. The asset is
+    // committed and cannot be rolled back, so each failure is logged.
     const { livePhotoVideoHidden, ...created } = asset;
     try {
       await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
@@ -984,20 +953,20 @@ export class AssetUploadService extends BaseService {
       try {
         await withRetry(() => this.jobRepository.queue(jobData));
       } catch (error: any) {
-        // RUFH-FIX [#96]: the asset is already committed, so a queue failure must not answer 500 and make the client
-        // re-upload a stored asset. Log and carry on: the upload succeeded, only the metadata job is lost.
+        // The asset is already committed, so a queue failure must not answer 500 and make the client re-upload a
+        // stored asset. Log and carry on: the upload succeeded, only the metadata job is lost.
         this.logger.error(`Failed to queue metadata job for ${id}: ${error.message ?? error}`);
       }
     }
 
-    // RUFH-FIX [#89]: a completion through an album shared link inserts the album row inside the transaction, but
-    // nobody was told: only the duplicate path emitted `AlbumUpdate`, so album members' open sessions kept showing
-    // the old album until a reload. Same payload and look-up as addToSharedLink.
+    // A completion through an album shared link inserts the album row inside the transaction, but nobody is told
+    // without this: only the duplicate path emits `AlbumUpdate`, so album members' open sessions would keep showing
+    // the old album until a reload. Same payload and lookup as addToSharedLink.
     if (sharedLink?.albumId) {
       await this.runEffect('AlbumUpdate', id, () => this.notifyAlbumUpdate(sharedLink.albumId!));
     }
     await this.runEffect('AssetCreate', id, () => this.eventRepository.emit('AssetCreate', { asset: created }));
-    // RUFH-FIX step 60: announce the hide of the live photo video like asset.util `onBeforeLink` (issue #75)
+    // Announce the hide of the live photo video like asset.util `onBeforeLink`.
     if (livePhotoVideoHidden && created.livePhotoVideoId) {
       const assetId = created.livePhotoVideoId;
       await this.runEffect('AssetHide', id, () => this.eventRepository.emit('AssetHide', { assetId, userId: ownerId }));
@@ -1005,7 +974,7 @@ export class AssetUploadService extends BaseService {
     return true;
   }
 
-  // RUFH-FIX [step 132]: one effect after the commit; a failure is logged and does not stop the next one (issue #109)
+  // One effect after the commit; a failure is logged and does not stop the next one.
   private async runEffect(name: string, id: string, effect: () => Promise<unknown>): Promise<void> {
     try {
       await effect();
@@ -1014,53 +983,52 @@ export class AssetUploadService extends BaseService {
     }
   }
 
-  // RUFH-FIX [step 17]: the file goes first, then the record, so a file is never left without a record. The quota
-  // reserved at the start is released by `remove`.
+  // The file goes first, then the record, so a file is never left without a record. The quota reserved at the start
+  // is released by `remove`.
   async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
     this.logger.log(`Cancelling upload for asset userId=${ownerId}`, assetId);
-    // RUFH-BUILD [S10]: release the declared bytes from the partial-bytes gauge before the row is removed (issue #67).
-    // The row still exists here — every caller holds the upload lock — so its size is read once and subtracted.
+    // Release the declared bytes from the partial-bytes gauge before the row is removed. The row still exists here
+    // — every caller holds the upload lock — so its size is read once and subtracted.
     const upload = await this.assetUploadRepository.get(assetId, ownerId);
     if (upload) {
       this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -upload.size);
     }
     await withRetry(() => this.storageRepository.unlink(path));
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
-    // RUFH-FIX [step 124]: the upload is gone (issue #108)
+    // The upload is gone.
     this.mismatches.forget(assetId);
   }
 
-  // RUFH-BUILD [S10]: count and log a request cut off by the S2 idle timer (issue #67). RUFH-FIX step 85: this is the
-  // only cutoff reason (issue #95).
+  // Count and log a request cut off by the idle timer; this is the only cutoff reason.
   private onRequestCutoff(reason: 'idle'): void {
     this.telemetryRepository.api.addToCounter(`immich.uploads.cutoffs.${reason}`, 1);
     this.logger.warn(`Upload request cut off: ${reason} timeout`);
   }
 
-  // RUFH-FIX [#80]: the request goes on the list before the first database query of its handler (issue #80). Without
-  // that, a HEAD that arrives 1 ms after a PATCH whose ownership check is still running finds nothing to abort and
-  // answers the offset from before that PATCH; and a PATCH that registers late aborts a newer request, because the
-  // list is looked up again when the check has passed. Registering aborts nothing, so the ownership check still comes
-  // first (issue #13); the request that was on the list is aborted by confirmRequest.
+  // The request goes on the list before the first database query of its handler. Without that, a HEAD that arrives
+  // 1 ms after a PATCH whose ownership check is still running finds nothing to abort and answers the offset from
+  // before that PATCH; and a PATCH that registers late aborts a newer request, because the list is looked up again
+  // when the check has passed. Registering aborts nothing, so the ownership check still comes first; the request
+  // that was on the list is aborted by confirmRequest.
   private registerRequest(assetId: string, req: Readable): UploadRequestRegistration {
     const previous = this.activeRequests.get(assetId);
     const held = holdUploadRequest(req);
-    // RUFH-FIX step 68: 'close' is emitted only once (see pipe), so a request that is already closed is not put on the
-    // list: its listener would never take it off again (issue #47). The request it displaced is still aborted.
+    // 'close' is emitted only once (see pipe), so a request that is already closed is not put on the list: its
+    // listener would never take it off again. The request it displaced is still aborted.
     if (!req.closed) {
       this.activeRequests.set(assetId, held);
-      // RUFH-FIX [step 151]: the same restore runs whether the request is taken off the list on its way out of the
-      // handler or by its own socket closing first; a caller that never passed the ownership check must not take the
-      // request it displaced with it (issue #123).
+      // The same restore runs whether the request is taken off the list on its way out of the handler or by its own
+      // socket closing first; a caller that never passed the ownership check must not take the request it displaced
+      // with it.
       req.on('close', () => this.releaseRequest(assetId, held, previous));
     }
     return { held, previous };
   }
 
-  // RUFH-FIX [#80]: the request that was on the list when this one arrived is aborted here, after the ownership check,
-  // and never what is on the list now: a request that arrived later has taken the place and must not be cut by this
-  // older one. RUFH-FIX [#24]: startTime and abortTime both come from the database clock, so the abort comparison of
-  // two API processes never depends on the wall clock of either host.
+  // The request that was on the list when this one arrived is aborted here, after the ownership check, and never
+  // what is on the list now: a request that arrived later has taken its place and must not be cut by this older one.
+  // `startTime` and `abortTime` both come from the database clock, so the abort comparison between two API
+  // processes never depends on the wall clock of either host.
   private confirmRequest(assetId: string, { held, previous }: UploadRequestRegistration, startTime: Date) {
     held.startTime = startTime;
     if (previous) {
@@ -1071,17 +1039,16 @@ export class AssetUploadService extends BaseService {
     this.websocketRepository.serverSend('UploadAbort', { assetId, abortTime: startTime });
   }
 
-  // RUFH-FIX [#80]: a caller without the upload leaves the list as it found it, so the request it displaced stays
-  // abortable. Itself it aborted nothing (the ownership check comes first, issue #13).
-  // RUFH-FIX [step 151]: shared with the close listener, which can run while the ownership check is still going
-  // (issue #123).
+  // A caller without the upload leaves the list as it found it, so the request it displaced stays abortable. Itself
+  // it aborted nothing (the ownership check comes first). Shared with the close listener, which can run while the
+  // ownership check is still going.
   private unregisterRequest(assetId: string, { held, previous }: UploadRequestRegistration) {
     this.releaseRequest(assetId, held, previous);
   }
 
-  // RUFH-FIX [step 151]: take a request this caller put on the list off it, and put back the request that request
-  // displaced when that one is still open. Only the entry this caller registered is touched: a newer request that has
-  // taken its place is left alone (issue #123).
+  // Take a request this caller put on the list off it, and put back the request that request displaced when that
+  // one is still open. Only the entry this caller registered is touched: a newer request that has taken its place
+  // is left alone.
   private releaseRequest(assetId: string, held: HeldUploadRequest, previous?: HeldUploadRequest) {
     if (this.activeRequests.get(assetId) !== held) {
       return;
@@ -1093,7 +1060,7 @@ export class AssetUploadService extends BaseService {
     this.activeRequests.delete(assetId);
   }
 
-  // RUFH-FIX [#80]: a request that is still receiving data is cut off; one that is completing is left alone (#40).
+  // A request that is still receiving data is cut off; one that is completing is left alone.
   private abortHeldRequest(assetId: string, entry: HeldUploadRequest) {
     if (isUploadCompleting(entry)) {
       return;
@@ -1104,9 +1071,9 @@ export class AssetUploadService extends BaseService {
     }
   }
 
-  // RUFH-FIX [#80]: a HEAD or DELETE puts nothing on the list, so it aborts whatever is there. That request arrived
-  // before this one (the list is in arrival order), so it is aborted even while its start time is still missing; no
-  // event is sent when something was aborted here.
+  // A HEAD or DELETE puts nothing on the list, so it aborts whatever is there. That request arrived before this one
+  // (the list is in arrival order), so it is aborted even while its start time is still missing; no event is sent
+  // when something was aborted here.
   private abortExistingRequest(assetId: string, abortTime: Date) {
     const entry = this.activeRequests.get(assetId);
     if (entry) {
@@ -1116,18 +1083,18 @@ export class AssetUploadService extends BaseService {
     this.websocketRepository.serverSend('UploadAbort', { assetId, abortTime });
   }
 
-  // RUFH-FIX [#87]: `maxBytes` is the part cap the server advertises as `max-append-size`. The guard is returned so
-  // the caller can answer 413 once the stream has closed; the request is paused rather than destroyed, so the answer
-  // can still be written (a destroyed request also ends the response).
+  // `maxBytes` is the part cap the server advertises as `max-append-size`. The guard is returned so the caller can
+  // answer 413 once the stream has closed; the request is paused rather than destroyed, so the answer can still be
+  // written (a destroyed request also ends the response).
   private pipe(req: Readable, writeStream: Writable, size: number, maxBytes?: number) {
     const guard = { tooLarge: false };
     let receivedLength = 0;
-    // RUFH-FIX step 84: sync the file at each rollback boundary as the part arrives (issue #94). `flush: true` only
-    // syncs when the stream closes, so a part that is still arriving can lose everything written since the last close
-    // on a host crash, and the startup round-down would then keep a tail that never reached the disk. Write callbacks
-    // run in order, so once a sync resolves every byte written up to that point is durable. The interval is the same
-    // span the startup pass discards, so nothing unsynced can survive a restart. A sync still in flight when the host
-    // dies leaves its boundary unproven; the checksum at completion catches that rather than storing bad bytes.
+    // Sync the file at each rollback boundary as the part arrives. `flush: true` only syncs when the stream closes,
+    // so a part that is still arriving can lose everything written since the last close on a host crash, and the
+    // startup round-down would then keep a tail that never reached the disk. Write callbacks run in order, so once a
+    // sync resolves every byte written up to that point is durable. The interval is the same span the startup pass
+    // discards, so nothing unsynced can survive a restart. A sync still in flight when the host dies leaves its
+    // boundary unproven; the checksum at completion catches that rather than storing bad bytes.
     let written = 0;
     let synced = 0;
     let syncing = false;
@@ -1172,14 +1139,12 @@ export class AssetUploadService extends BaseService {
 
     const onClose = () => {
       if (!guard.tooLarge && receivedLength < size) {
-        // RUFH-FIX [step 23]: report the short request only when the write stream has closed. The error was emitted
-        // here at once, before `end()`: the caller's wait rejected and the upload lock was released while the stream
-        // still held data (about 1 MiB, its buffer) and had the file open, so the next request for the upload could
-        // read a file size that was too small (issue #8). The listener goes in front of the caller's, so the wait
-        // still rejects with this error instead of resolving on 'close'. The bytes that arrived are kept. A write stream that has already
-        // closed (after a write error) never runs the listener: the caller's wait was settled by that error.
-        // Alternatives not taken: `writeStream.destroy(error)` and wait for 'close' (frees the lock sooner but drops
-        // data the server already received); replace this function with `pipeline` from `node:stream/promises`.
+        // Report the short request only when the write stream has closed. Emitting the error here at once, before
+        // `end()`, would reject the caller's wait and release the upload lock while the stream still held data (about
+        // 1 MiB, its buffer) and had the file open, so the next request for the upload could read a file size that is
+        // too small. The listener goes in front of the caller's, so the wait still rejects with this error instead of
+        // resolving on 'close'. The bytes that arrived are kept. A write stream that has already closed (after a
+        // write error) never runs the listener: the caller's wait was settled by that error.
         writeStream.prependOnceListener('close', () =>
           writeStream.emit('error', new Error('Request closed before all data received')),
         );
@@ -1189,10 +1154,10 @@ export class AssetUploadService extends BaseService {
       }
     };
 
-    // RUFH-FIX [step 13]: the request can close while it waits for the upload lock (client gave up, or a newer
-    // request for the same asset aborted it). 'close' is only emitted once, so a listener added after that never
-    // runs: the write stream never ended and the lock was held forever. Run the handler ourselves in that case,
-    // in a microtask so the caller has attached its listeners to the write stream first.
+    // The request can close while it waits for the upload lock (client gave up, or a newer request for the same
+    // asset aborted it). 'close' is only emitted once, so a listener added after that never runs: the write stream
+    // would never end and the lock would be held forever. Run the handler ourselves in that case, in a microtask so
+    // the caller has attached its listeners to the write stream first.
     if (req.closed) {
       queueMicrotask(onClose);
       return guard;
@@ -1215,7 +1180,7 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendInconsistentLength(res: Response): void {
-    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    // A 400 refusal with no reason of its own counts as `other`.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'other' },
     });
@@ -1225,9 +1190,9 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [step 133]: the declared length is above the largest upload the server takes (issue #105)
+  // The declared length is above the largest upload the server takes.
   private sendMaxSizeExceeded(res: Response): void {
-    // RUFH-FIX [step 158]: count the refusal under one reason for both 413 answers (issue #119)
+    // Count the refusal under one reason for both 413 answers.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'too-large' },
     });
@@ -1238,9 +1203,9 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [#87]: the part is larger than the `max-append-size` this server advertises in `Upload-Limit`.
+  // The part is larger than the `max-append-size` this server advertises in `Upload-Limit`.
   private sendAppendTooLarge(res: Response): void {
-    // RUFH-FIX [step 158]: the same `too-large` reason as a declared length above the max size (issue #119)
+    // The same `too-large` reason as a declared length above the max size.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'too-large' },
     });
@@ -1250,11 +1215,11 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [#91]: the quota refusal was a Nest exception (`{message, error, statusCode}`) while every other refusal
-  // on these routes is a problem body. The type is what a client should follow; `message` repeats the old string so a
-  // client that compares it, as ours does today, keeps working.
+  // The quota refusal is a protocol problem body, not a Nest exception (`{message, error, statusCode}`), like every
+  // other refusal on these routes. The type is what a client should follow; `message` repeats the legacy string so a
+  // client that compares it keeps working.
   private sendQuotaExceeded(res: Response): void {
-    // RUFH-FIX [step 158]: count the refusal (issue #119)
+    // Count the refusal.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'quota' },
     });
@@ -1265,15 +1230,14 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [step 119]: the caller holds the maximum number of unfinished uploads, or reserved bytes, per user or
-  // link (issue #112). 429 with its own problem type: not 404 or 405 (the app switches the whole server to legacy on
-  // those), not the quota type (the app stops the whole run), not 503 (utils/upload-retry.ts adds `Retry-After` to every
-  // 503, and the app would wait and retry at once). No `Retry-After`: RUFH-FIX [step 170] the client defers this item
-  // to its next run, because the legacy path is only for servers without RUFH; it does not cancel the old reservations
-  // that caused the cap, so the wait lasts until they age out (issue #121).
-  // Sent before any body is read, like the quota refusal.
+  // The caller holds the maximum number of unfinished uploads, or reserved bytes, per user or link. 429 with its own
+  // problem type: not 404 or 405, which would switch a client to the legacy upload, not the quota type, which would
+  // stop a client's whole run, and not 503, because utils/upload-retry.ts adds `Retry-After` to every 503 and a
+  // client would wait and retry at once. No `Retry-After`: the client defers this item to its next run, because the
+  // legacy path is only for servers without RUFH; the old reservations that caused the cap age out meanwhile. Sent
+  // before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {
-    // RUFH-FIX [step 158]: count the refusal (issue #119)
+    // Count the refusal.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'too-many-unfinished' },
     });
@@ -1283,9 +1247,8 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX step 59: same as AssetMediaService.addToSharedLink (kept private there; copied so that no upstream file
-  // changes). A link with an album gets the asset in the album and an AlbumUpdate event, a link without one gets it
-  // directly.
+  // Same as AssetMediaService.addToSharedLink (kept private there; copied so that no upstream file changes). A link
+  // with an album gets the asset in the album and an AlbumUpdate event; a link without one gets it directly.
   private async addToSharedLink(sharedLink: Pick<AuthSharedLink, 'id' | 'albumId'>, assetId: string) {
     if (!sharedLink.albumId) {
       await this.sharedLinkRepository.addAssets(sharedLink.id, [assetId]);
@@ -1301,7 +1264,7 @@ export class AssetUploadService extends BaseService {
     await this.notifyAlbumUpdate(album.id);
   }
 
-  // RUFH-FIX [#89]: shared by the duplicate path above and by a normal completion into an album shared link
+  // Shared by the duplicate path above and by a normal completion into an album shared link.
   private async notifyAlbumUpdate(albumId: string) {
     const album = await this.albumRepository.getById(albumId);
     if (!album) {
@@ -1317,9 +1280,9 @@ export class AssetUploadService extends BaseService {
   }
 
   private sendAlreadyCompleted(res: Response): void {
-    // RUFH-FIX [step 162]: an already-completed answer is not a failure like the others. Its own reason keeps it
-    // visible in the failed counter but filterable: a retried completion or a HEAD/DELETE of a finished upload no
-    // longer reads as an error in the aggregate (issue #127).
+    // An already-completed answer is not a failure like the others. Its own reason keeps it visible in the failed
+    // counter but filterable: a retried completion or a HEAD/DELETE of a finished upload does not read as an error in
+    // the aggregate.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'already-completed' },
     });
@@ -1329,12 +1292,9 @@ export class AssetUploadService extends BaseService {
     });
   }
 
-  // RUFH-FIX [#42]: a second resumable start for the same file points the client at the existing unfinished upload:
-  // its address (Location) and how far it got (Upload-Offset). 409 Conflict, because the state of the resource (an
-  // upload already exists) conflicts with starting a new one.
-  // RUFH-FIX [step 128]: who may link a video as the motion part of a live photo, as in the legacy upload: through a
-  // shared link, a video the link reaches and the link owner owns, never a Locked one; otherwise `asset.update` on the
-  // video, which allows a Locked video only to an elevated session (issue #106)
+  // Who may link a video as the motion part of a live photo, as in the legacy upload: through a shared link, a video
+  // the link reaches and the link owner owns, never a Locked one; otherwise `asset.update` on the video, which allows
+  // a Locked video only to an elevated session.
   private async requireLivePhotoAccess(auth: AuthDto, livePhotoVideoId: string): Promise<void> {
     if (!auth.sharedLink) {
       await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [livePhotoVideoId] });
@@ -1352,18 +1312,16 @@ export class AssetUploadService extends BaseService {
     if (throughLink.intersection(owned).has(livePhotoVideoId)) {
       return;
     }
-    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    // A 400 refusal with no reason of its own counts as `other`.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'other' },
     });
     throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
   }
 
-  // RUFH-FIX [step 116]: the same conflict as sendIncompleteUpload, for a shared-link guest whose link did not start
-  // the colliding upload: 409 with the same problem type, but no `Location` and no `Upload-Offset` (issues #14, #112).
-  // Before, the scoped lookup of step 115 found nothing three times and the start failed with 500. Alternatives not
-  // taken: 404 or 405 (the app switches to the legacy upload on those); the quota type (the app stops the whole run);
-  // let the guest adopt the owner's upload (that is what step 115 closed).
+  // The same conflict as sendIncompleteUpload, for a shared-link guest whose link did not start the colliding
+  // upload: 409 with the same problem type, but no `Location` and no `Upload-Offset`. Without it, the scoped lookup
+  // finds nothing three times and the start fails with 500.
   private sendHiddenConflict(res: Response): void {
     res.status(409).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#incomplete-upload',
@@ -1371,6 +1329,9 @@ export class AssetUploadService extends BaseService {
     });
   }
 
+  // A second resumable start for the same file points the client at the existing unfinished upload: its address
+  // (Location) and how far it got (Upload-Offset). 409 Conflict, because the state of the resource (an upload
+  // already exists) conflicts with starting a new one.
   private sendIncompleteUpload(res: Response, location: string, offset: number): void {
     res
       .status(409)
@@ -1383,8 +1344,8 @@ export class AssetUploadService extends BaseService {
       });
   }
 
-  // RUFH-FIX [step 17]: there is no unfinished upload with this id. If an asset has the id, the upload completed
-  // (the asset keeps the id of the upload); otherwise it never existed or was removed.
+  // There is no unfinished upload with this id. If an asset has the id, the upload completed (the asset keeps the id
+  // of the upload); otherwise it never existed or was removed.
   private async sendNoUpload(auth: AuthDto, id: string, res: Response): Promise<void> {
     const asset = await this.getCompletedUpload(auth, id);
     if (asset) {
@@ -1393,10 +1354,10 @@ export class AssetUploadService extends BaseService {
     res.status(404).send('Asset not found');
   }
 
-  // RUFH-FIX [step 115]: the asset an upload became. For a shared-link guest only when the link can reach that asset
-  // (the album's or the link's own assets, the same rule as every other shared-link read); before, a guest HEAD on any
-  // owner asset id answered its size, Locked and trashed ones included (issue #112, finding S-N5). A guest's own
-  // finished upload is in the link's album or on the link, so it still answers.
+  // The asset an upload became. For a shared-link guest, only when the link can reach that asset (the album's or the
+  // link's own assets, the same rule as every other shared-link read); otherwise a guest HEAD on any owner asset id
+  // would answer its size, Locked and trashed ones included. A guest's own finished upload is in the link's album or
+  // on the link, so it still answers.
   private async getCompletedUpload(auth: AuthDto, id: string) {
     const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
     if (!asset || !auth.sharedLink) {
@@ -1406,10 +1367,10 @@ export class AssetUploadService extends BaseService {
     return reachable.has(id) ? asset : undefined;
   }
 
-  // RUFH-FIX [step 105]: the requested truncate target is outside the file (negative or past its end). A distinct
-  // problem type tells a recovering client this is neither `completed-upload` nor an inconsistent length (issue #104).
+  // The requested truncate target is outside the file (negative or past its end). A distinct problem type tells a
+  // recovering client this is neither `completed-upload` nor an inconsistent length.
   private sendTargetOutOfRange(res: Response, target: number, current: number): void {
-    // RUFH-FIX [step 158]: a 400 refusal with no reason of its own counts as `other` (issue #119)
+    // A 400 refusal with no reason of its own counts as `other`.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'other' },
     });
@@ -1437,18 +1398,15 @@ export class AssetUploadService extends BaseService {
     ownerId: string,
     keep?: { backup: SystemConfig['backup']; lastActivityAt?: Date },
   ) {
-    // RUFH-BUILD [S10]: count every 460 checksum mismatch, whether the upload is removed (legacy) or kept for
-    // recovery (issue #67, #103).
+    // Count every 460 checksum mismatch, whether the upload is removed or kept for recovery.
     this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
-    // RUFH-FIX [step 158]: and as a failed upload outcome, with both the kept and the removed mismatch counted
-    // (issue #119)
+    // And as a failed upload outcome, with both the kept and the removed mismatch counted.
     this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
       attributes: { reason: 'checksum-mismatch' },
     });
     if (keep) {
-      // RUFH-FIX [step 100]: the caller opted in, so the file and the row stay and the answer carries the
-      // authoritative offset (the size of the file on disk) for a bounded tail rollback (issue #103). There is no
-      // onCancel here; that is what would delete them.
+      // The caller opted in, so the file and the row stay and the answer carries the authoritative offset (the size
+      // of the file on disk) for a bounded tail rollback. There is no onCancel here; that is what would delete them.
       const offset = await this.getCurrentOffset(path);
       const now = await this.databaseRepository.now();
       this.logger.warn(`Keeping upload asset ${assetId} after a checksum mismatch`);
@@ -1487,19 +1445,19 @@ export class AssetUploadService extends BaseService {
   }
 
   private getUploadLimits({ upload }: SystemConfig['backup'], lastActivityAt?: Date, now = new Date()) {
-    // RUFH-BUILD [S1]: max-append-size tells a resumable client the largest PATCH the server accepts (issue #64).
-    // RUFH-FIX [#16]: for an upload that already exists, max-age is the time it has LEFT, counted from its last
-    // activity (the column the cleanup job reads), not the configured lifetime. Before, a client resuming a
-    // day-old upload was told the full window and could plan past the moment the cleanup removes it.
+    // max-append-size tells a resumable client the largest PATCH the server accepts. For an upload that already
+    // exists, max-age is the time it has left, counted from its last activity (the column the cleanup job reads),
+    // not the configured lifetime: otherwise a client resuming a day-old upload would be told the full window and
+    // could schedule work past the moment the cleanup removes it.
     const maxAge = lastActivityAt
       ? Math.max(0, upload.maxAgeHours * 3600 - Math.floor((now.getTime() - lastActivityAt.getTime()) / 1000))
       : upload.maxAgeHours * 3600;
-    // RUFH-FIX [step 99]: the capability token tells a client that checksum-mismatch recovery is available
-    // (issue #103). Every other token stays byte-identical, so a client that does not know this one ignores it.
+    // The capability token tells a client that checksum-mismatch recovery is available. Every other token stays
+    // byte-identical, so a client that does not know this one ignores it.
     const recover = upload.resumeRecover ? ', resume-recover=?1' : '';
-    // RUFH-FIX [step 143]: tells a client that HEAD can read the status without aborting the request in flight
-    // (issue #102). RUFH-FIX [step 146]: the peek also does not wait for the upload lock. Always on: the fork builds
-    // the route either way, and a client that does not know the token ignores it.
+    // A further token tells a client that HEAD can read the status without aborting the request in flight; the peek
+    // also does not wait for the upload lock. Always on: the route is built either way, and a client that does not
+    // know the token ignores it.
     return `min-size=1, max-age=${maxAge}, max-append-size=${upload.maxAppendSize}${recover}, peek=?1`;
   }
 }

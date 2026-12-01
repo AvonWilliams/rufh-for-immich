@@ -8,7 +8,7 @@ describe('isUploadAbortNewer', () => {
   const earlier = new Date('2026-10-08T11:59:59.999Z');
   const later = new Date('2026-10-08T12:00:00.001Z');
 
-  // what the Redis adapter of socket.io does to an event on its way to another API process
+  // What the socket.io Redis adapter does to an event on its way to another API process.
   const overTheWire = (abortTime: Date): string => JSON.parse(JSON.stringify({ abortTime })).abortTime;
 
   describe('an event from this process (Date)', () => {
@@ -49,7 +49,7 @@ describe('isUploadAbortNewer', () => {
   });
 });
 
-// RUFH-FIX [step 28]: a held request is "receiving" until its body has ended, then "completing" (issue #40)
+// A held request stays `receiving` until its body has ended, then becomes `completing`.
 describe('holdUploadRequest', () => {
   const startTime = new Date('2026-10-08T12:00:00.000Z');
 

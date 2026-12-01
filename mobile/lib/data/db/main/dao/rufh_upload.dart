@@ -16,8 +16,8 @@ class RufhUploadRepository extends DatabaseAccessor<Drift> with $RufhUploadRepos
       (_db.select(_db.rufhUploadEntity)..where((row) => row.localAssetId.equals(localAssetId))).getSingleOrNull();
 
   /// Local asset ids holding a stored in-flight reservation (a resumable
-  /// upload). Used by the A9 queue rule to order resumes ahead of fresh
-  /// uploads so the server slot frees before new files start.
+  /// upload). The upload queue starts resumes ahead of fresh uploads, so the
+  /// server slot frees before new files start.
   Future<Set<String>> getInFlightLocalAssetIds() async {
     final rows = await _db.select(_db.rufhUploadEntity).get();
     return rows.map((row) => row.localAssetId).toSet();

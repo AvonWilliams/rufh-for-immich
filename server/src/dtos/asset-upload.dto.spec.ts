@@ -1,9 +1,9 @@
 import { serializeDictionary } from 'structured-headers';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 
-// RUFH-FIX [step 98]: the checksum-recovery opt-in is a structured boolean on the completing PATCH only (issue #103)
+// The checksum-recovery opt-in is a structured boolean on the completing PATCH only.
 const RESUME_HEADER = 'x-immich-upload-resume';
-// RUFH-FIX [step 143]: the read-only status opt-in on HEAD (issue #102)
+// The read-only status opt-in on HEAD.
 const PEEK_HEADER = 'x-rufh-peek';
 
 const resumeHeaders = () => ({
@@ -57,7 +57,7 @@ describe('ResumeUploadSchema resume-recover header', () => {
   });
 });
 
-// RUFH-FIX [step 143]: a client can ask HEAD for a status that does not abort the request in flight (issue #102)
+// A client can ask HEAD for a status that does not abort the request in flight.
 const statusHeaders = () => ({ 'upload-draft-interop-version': '8' });
 
 describe('GetUploadStatusSchema peek header', () => {
@@ -91,7 +91,7 @@ describe('StartUploadSchema', () => {
   });
 });
 
-// RUFH-FIX [step 144]: the iOS `mobile-app` sidecar travels as a JSON array in an sf-string member (issue #69)
+// The iOS `mobile-app` sidecar travels as a JSON array in an sf-string member.
 const MOBILE_APP_ITEM = {
   key: 'mobile-app',
   value: { iCloudId: 'icloud-1', adjustmentTime: '2025-01-02T00:00:00.000Z' },
@@ -107,7 +107,7 @@ const startHeadersWith = (members: Record<string, string>) => ({
     ...members,
   }),
 });
-// the same dictionary with a raw non-ASCII byte in the member, which `serializeDictionary` would refuse to produce
+// The same dictionary with a raw non-ASCII byte in the member, which `serializeDictionary` would refuse to produce.
 const rawNonAsciiHeader =
   'device-asset-id="rufh", device-id="test", filename="test-image.jpg", ' +
   'file-created-at="2025-01-02T00:00:00Z", file-modified-at="2025-01-01T00:00:00Z", ' +
@@ -174,7 +174,7 @@ describe('StartUploadSchema asset data metadata', () => {
   });
 });
 
-// RUFH-FIX [step 104]: the truncate route requires both offsets; a missing or non-integer value is a 400 (issue #104)
+// The truncate route requires both offsets; a missing or non-integer value is a 400.
 const truncateHeaders = () => ({ 'upload-offset': '1024', 'x-immich-upload-expected-offset': '2048' });
 
 describe('TruncateUploadSchema', () => {

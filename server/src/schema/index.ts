@@ -240,7 +240,7 @@ export interface DB {
   asset_job_status: AssetJobStatusTable;
   asset_ocr: AssetOcrTable;
   asset_ocr_audit: AssetOcrAuditTable;
-  // RUFH-FIX [step 177]: the fork's table, in its own schema and not registered above (issue #193)
+  // The fork's table: it lives in its own "rufh" schema and is not registered in the entity list above.
   'rufh.asset_upload': AssetUploadTable;
   asset_audio: AssetAudioTable;
   asset_video: AssetVideoTable;

@@ -16,15 +16,14 @@ class UploadCapability {
 
   /// Whether the server advertised `resume-recover=?1`, so an append PATCH may
   /// ask it to keep a checksum-mismatched upload for recovery. `false` for
-  /// legacy servers, old RUFH servers and malformed tokens.
+  /// legacy servers, RUFH servers that do not advertise it, and malformed tokens.
   final bool resumeRecover;
 
   factory UploadCapability.fromJson(Map<String, dynamic> json) {
     return UploadCapability(
       mode: UploadCapabilityMode.values.byName(json['mode'] as String),
       maxAppendSize: json['maxAppendSize'] as int?,
-      // RUFH-FIX [step 112]: a value stored before this field existed has no
-      // key, which must deserialize to false.
+      // A value stored before this field existed has no key, so treat it as false.
       resumeRecover: json['resumeRecover'] as bool? ?? false,
     );
   }

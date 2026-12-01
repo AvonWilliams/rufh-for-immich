@@ -171,22 +171,22 @@ const AdminConfigSchemaWithVisibility = z
             keepLastAmount: z.int().min(1).describe('Keep last amount'),
           })
           .meta({ id: 'AdminConfigDatabaseBackupDto' }),
-        // RUFH-REBASE [step 5]: optional with a default (same values as the defaults object further down) so the new field is not
-        // a required request property. Required additions to PUT /system-config and /admin/config are flagged as
-        // breaking by check-openapi (oasdiff) and by mobile test openapi_patches_coverage.dart.
+        // Optional with a default (the same values as the defaults object further down) so the new field is not a
+        // required request property: a required addition to PUT /system-config and /admin/config is a breaking change,
+        // flagged by check-openapi (oasdiff) and by the mobile test openapi_patches_coverage.dart.
         upload: z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
-            // RUFH-BUILD [S1]: the largest single PATCH the server accepts, advertised as max-append-size. 100 MiB keeps
-            // us under Cloudflare's 100 MiB cap; our own client still chooses 85 MiB pieces via min(85 MiB, max-append-size).
+            // The largest single PATCH the server accepts, advertised as max-append-size. 100 MiB stays within
+            // Cloudflare's 100 MiB request cap; the client still chooses 85 MiB pieces via min(85 MiB,
+            // max-append-size).
             maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
-            // RUFH-BUILD [S2]: request timer, on by default (issue #65). The idle timeout bounds the silence between
-            // two chunks and stops once the body has arrived. RUFH-FIX step 85: a request that keeps sending data is
-            // never cut, however long it takes (issue #95). RUFH routes only.
+            // Request timer, on by default. The idle timeout bounds the silence between two chunks and stops once the
+            // body has arrived, so a request that keeps sending data is never cut however long it takes. Resumable
+            // upload routes only.
             requestIdleTimeoutMs: z.int().min(1).describe('Max time between body chunks in ms'),
-            // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-            // RUFH-FIX [step 97]: opt-in recovery on a checksum mismatch at completion (issue #103). Optional with a
-            // default so a stored config row written before the field existed still loads.
+            // Opt-in recovery on a checksum mismatch at completion. Optional with a default so a stored config row
+            // written before the field existed still loads.
             resumeRecover: configBool
               .optional()
               .default(true)
@@ -430,7 +430,7 @@ const AdminConfigSchemaWithVisibility = z
         clusterNewFaces: configBool.describe('Cluster new faces'),
         generateMemories: configBool.describe('Generate memories'),
         syncQuotaUsage: configBool.describe('Sync quota usage'),
-        // RUFH-REBASE [step 5]: optional with a default, see `backup.upload` above.
+        // Optional with a default; see `backup.upload` above.
         removeStaleUploads: configBool.describe('Remove stale uploads').optional().default(true),
       })
       .meta({ id: 'AdminConfigNightlyTasksDto' }),
@@ -626,7 +626,7 @@ export const defaults = Object.freeze<SystemConfig>({
       maxAgeHours: 72,
       maxAppendSize: 104_857_600,
       requestIdleTimeoutMs: 30_000,
-      // RUFH-FIX [step 97]: checksum-mismatch recovery is on unless an administrator turns it off (issue #103)
+      // Checksum-mismatch recovery is on unless an administrator turns it off.
       resumeRecover: true,
     },
   },

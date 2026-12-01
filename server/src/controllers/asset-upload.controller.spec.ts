@@ -41,7 +41,7 @@ describe(AssetUploadController.name, () => {
   beforeAll(async () => {
     ctx = await controllerSetup(AssetUploadController, [
       { provide: AssetUploadService, useValue: service },
-      // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
+      // The upload interceptor counts the lock refusals.
       { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
     ]);
     return () => ctx.close();
@@ -273,7 +273,7 @@ describe(AssetUploadController.name, () => {
       expect(dto.assetData.filename).toBe('photo_été.jpg');
     });
 
-    // RUFH-FIX step 64: like the legacy upload, the asset data may carry a visibility (issue #78)
+    // Like the legacy upload, the asset data may carry a visibility.
     it('should pass the visibility from the asset data', async () => {
       await request(ctx.getHttpServer())
         .post('/upload')
@@ -647,19 +647,19 @@ describe(AssetUploadController.name, () => {
     });
   });
 
-  // RUFH-FIX [step 31]: the two 503 answers of the upload lock tell the client when to ask again (issue #6). The
-  // service is mocked and fails the way the lock fails; the answer is written by the real exception filter.
+  // The two 503 answers of the upload lock tell the client when to ask again. The service is mocked and fails the way
+  // the lock fails; the answer is written by the real exception filter.
   describe('Retry-After', () => {
     const uploadId = factory.uuid();
     const retryAfter = String(UPLOAD_RETRY_AFTER_SECONDS);
-    // an app of its own, with the two interceptors that app.module.ts puts around every route as well: the error
-    // passes them on its way to the exception filter on a real server
+    // An app of its own, with the two interceptors that app.module.ts puts around every route as well: the error
+    // passes them on its way to the exception filter on a real server.
     let app: ControllerContext;
 
     beforeAll(async () => {
       app = await controllerSetup(AssetUploadController, [
         { provide: AssetUploadService, useValue: service },
-        // RUFH-FIX [step 158]: the upload interceptor counts the lock refusals (issue #119)
+        // The upload interceptor counts the lock refusals.
         { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
         { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
@@ -709,14 +709,14 @@ describe(AssetUploadController.name, () => {
       {
         cause: 'the lock timeout',
         message: 'Upload is busy, try again later',
-        // made in DatabaseRepository.acquireUuidLock, which needs a database: the medium spec of the repository shows
-        // that it is this class with this text
+        // This error is raised in DatabaseRepository.acquireUuidLock, which needs a database; the medium spec of the
+        // repository shows that it is this class with this text.
         create: () => Promise.resolve(new ServiceUnavailableException('Upload is busy, try again later')),
       },
       {
         cause: 'the upload limit',
         message: 'Too many uploads are running, try again later',
-        // the real error of step 29: a limit of 0 turns every caller away
+        // The real error of the upload limit: a limit of 0 turns every caller away.
         create: () => createUploadLockLimit(0)(() => Promise.resolve()).catch((error: unknown) => error),
       },
     ];

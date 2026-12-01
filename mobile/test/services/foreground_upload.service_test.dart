@@ -239,8 +239,8 @@ void main() {
 
         await rufhSut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
 
-        // Video first, created hidden as the legacy upload does (issue #153);
-        // the still links it and stays on the timeline.
+        // Video first, created hidden as the legacy upload does; the still
+        // links it and stays on the timeline.
         expect(assetDataHeaders, hasLength(2));
         expect(assetDataHeaders[0], contains('visibility="hidden"'));
         expect(assetDataHeaders[1], isNot(contains('visibility')));
@@ -248,9 +248,9 @@ void main() {
         verifyZeroInteractions(mockUploadRepository);
       });
 
-      // #180: the motion export can be deleted before the worker reads it, as
-      // the still's can (#179). The motion upload re-exports it through the
-      // storage repository and carries on.
+      // The motion export can be deleted before the worker reads it, like the
+      // still's can. The motion upload re-exports it through the storage
+      // repository and carries on.
       test('re-exports a missing motion video and uploads the pair', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
@@ -300,7 +300,7 @@ void main() {
         expect(assetDataHeaders[0], isNot(contains('visibility')));
       });
 
-      // #69: the app sends the iOS mobile-app sidecar on the resumable start as
+      // The app sends the iOS mobile-app sidecar on the resumable start as
       // well, so a still keeps its metadata when it goes the resumable way.
       Future<LocalAsset> mockPhotoFile() async {
         final asset = LocalAsset(
@@ -372,8 +372,8 @@ void main() {
         expect(assetDataHeaders.single, isNot(contains('metadata')));
       });
 
-      // #67: a real fallback is marked so the server can tell it from the
-      // stock path; the stock path itself is not marked.
+      // A real fallback is marked so the server can tell it from the stock
+      // path; the stock path itself is not marked.
       ForegroundUploadService serviceRefusingRufh(Directory tempDir) => ForegroundUploadService(
         mockUploadRepository,
         mockStorageRepository,
@@ -453,9 +453,9 @@ void main() {
         expect(fallbacks, ['not-supported']);
       });
 
-      // #180: pins the share-intent limit. A share has no asset id to re-export
-      // from, so there is no re-acquire: a file that is gone when the worker
-      // reads it fails the item through onError and never throws.
+      // Pins the share-intent limit. A share has no asset id to re-export from,
+      // so there is no re-acquire: a file that is gone when the worker reads it
+      // fails the item through onError and never throws.
       test('a share-intent file that is missing fails through onError and sends no upload', () async {
         final missing = File('${tempDir.path}/cleaned/shared.jpg');
         when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
@@ -474,7 +474,7 @@ void main() {
         verifyZeroInteractions(mockUploadRepository); // and no legacy fallback
       });
 
-      // #180: pins the share-intent limit. Nothing re-acquires a share, so the
+      // Pins the share-intent limit. Nothing re-acquires a share, so the
       // recovery is to share it again: the same path gives the same key, the
       // second run takes the stored reservation (HEAD, resume) and does not
       // create a new upload.
@@ -543,8 +543,8 @@ void main() {
         expect(await db.rufhUploadRepository.getByLocalAssetId(key), isNull); // released on success
       });
 
-      // #121: the server is at its unfinished-upload cap. It supports RUFH, so
-      // the item waits for the next run: no legacy upload and no error.
+      // The server is at its unfinished-upload cap. It supports RUFH, so the
+      // item waits for the next run: no legacy upload and no error.
       test('a 429 too-many-unfinished-uploads waits without a legacy upload or an error', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
@@ -593,8 +593,8 @@ void main() {
         expect(errors, isEmpty);
       });
 
-      // #137: an item left for the next run is not an upload error, so the
-      // background retry counter and the UI must not see one.
+      // An item left for the next run is not an upload error, so the background
+      // retry counter and the UI must not see one.
       test('a deferred item is not reported as an upload error', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
@@ -641,8 +641,8 @@ void main() {
         expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
       });
 
-      // #164: an unlinked still would be visible on the timeline beside a
-      // hidden video, so a deferred motion video defers the whole pair.
+      // An unlinked still would be visible on the timeline beside a hidden
+      // video, so a deferred motion video defers the whole pair.
       test('a deferred motion video defers the whole pair without uploading the still', () async {
         final asset = LocalAssetStub.image1;
         final mockEntity = MockAssetEntity();
@@ -825,8 +825,8 @@ void main() {
       verifyZeroInteractions(mockUploadRepository);
     });
 
-    // RUFH-FIX #71: the server completed the upload but the answer was lost; once a sync gives the asset its remote
-    // id, the stale resumable reservation must go, or it keeps the asset in the resume-first group forever
+    // The server completed the upload but the answer was lost; once a sync gives the asset its remote id, the stale
+    // resumable reservation must go, or it keeps the asset in the resume-first group forever.
     test('removes a stale resumable reservation of a photo the server already has', () async {
       final asset = LocalAssetStub.image1.copyWith(checksum: 'sha');
       await db.delete(db.rufhUploadEntity).go();
@@ -856,9 +856,9 @@ void main() {
     });
   });
 
-  group('uploadCandidates queue rules (A9)', () {
-    // RUFH-FIX #156: a reservation whose asset reached the server another way is stale; the asset is no longer a
-    // candidate, so uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
+  group('uploadCandidates queue rules', () {
+    // A reservation whose asset reached the server another way is stale; the asset is no longer a candidate, so
+    // uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
     test('removes reservations of assets the server already has when a run starts', () async {
       await db.delete(db.rufhUploadEntity).go();
       when(() => mockBackupRepository.getCandidates(any())).thenAnswer((_) async => []);
@@ -932,7 +932,7 @@ void main() {
       expect(processed, [LocalAssetStub.image2.id, LocalAssetStub.image1.id]);
     });
 
-    test('cancel targets the current run only, a new run is left alone (#129)', () async {
+    test('cancel targets the current run only, a new run is left alone', () async {
       when(() => mockConnectivityApi.getCapabilities()).thenAnswer((_) async => [NetworkCapability.unmetered]);
       when(() => mockStorageRepository.clearCache()).thenAnswer((_) async {});
       when(

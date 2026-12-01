@@ -81,8 +81,7 @@ export class StorageRepository {
     return fs.writeFile(filepath, buffer, { flag: 'wx' });
   }
 
-  // RUFH-FIX [step 141]: the 1 MiB buffer was introduced for resumable-upload writes only. Keep it opt-in so every
-  // other caller gets Node's default (issue #83).
+  // The larger buffer is for resumable-upload writes only. Keep it opt-in so every other caller gets Node's default.
   createWriteStream(filepath: string, options?: { flush: boolean; highWaterMark?: number }): Writable {
     const flush = options?.flush ?? true;
     return createWriteStream(filepath, { flags: 'w', flush, highWaterMark: options?.highWaterMark });
@@ -93,9 +92,9 @@ export class StorageRepository {
     return createWriteStream(filepath, { flags: 'a', flush, highWaterMark: options?.highWaterMark });
   }
 
-  // RUFH-FIX step 84: make everything written to the stream so far durable (issue #94). The append path calls this at
-  // each rollback boundary, because `flush: true` only syncs when the stream closes. A stream that has not opened yet
-  // has no descriptor; there is nothing written in that case either.
+  // Makes everything written to the stream so far durable. The append path calls this at each rollback boundary,
+  // because `flush: true` only syncs when the stream closes. A stream that has not opened yet has no descriptor;
+  // there is nothing written in that case either.
   async syncWriteStream(stream: Writable): Promise<void> {
     const { fd } = stream as Writable & { fd?: number };
     if (typeof fd === 'number') {
@@ -119,14 +118,13 @@ export class StorageRepository {
     return fs.utimes(filepath, atime, mtime);
   }
 
-  // RUFH-BUILD [S7]: shorten a partial upload file to a piece boundary after a crash (issue #66).
+  // Shortens a partial upload file to a piece boundary after a crash.
   truncate(filepath: string, size: number) {
     return fs.truncate(filepath, size);
   }
 
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-  // RUFH-FIX [step 103]: shorten a partial upload and make the result durable before the route answers (issue #104).
-  // This is separate from `truncate` above, which is for the startup round-down and does not sync.
+  // Shortens a partial upload and makes the result durable before the route answers. This is separate from
+  // `truncate` above, which is for the startup round-down and does not sync.
   async truncateAndSync(filepath: string, size: number): Promise<void> {
     const handle = await fs.open(filepath, 'r+');
     try {
@@ -137,8 +135,8 @@ export class StorageRepository {
     }
   }
 
-  // RUFH-FIX [step 103]: the idempotent path (the target already equals the offset) re-syncs the file, so a retry
-  // after a lost or failed fsync is durable before the 204 answer (issue #104).
+  // The idempotent path (the target already equals the offset) re-syncs the file, so a retry after a lost or failed
+  // fsync is durable before the 204 answer.
   async syncFileHandle(filepath: string): Promise<void> {
     const handle = await fs.open(filepath, 'r+');
     try {
@@ -259,7 +257,7 @@ export class StorageRepository {
   }
 
   mkdirSync(filepath: string): void {
-    // does not throw an error if the folder already exists
+    // Does not throw an error if the folder already exists.
     mkdirSync(filepath, { recursive: true });
   }
 

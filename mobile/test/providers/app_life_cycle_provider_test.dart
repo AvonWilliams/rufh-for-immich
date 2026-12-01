@@ -322,7 +322,7 @@ void main() {
     verify(() => backgroundSync.syncLocal(full: true)).called(1);
   });
 
-  test('a resume starts the foreground backup once (#129)', () async {
+  test('a resume starts the foreground backup once', () async {
     container.dispose();
     final counting = CountingBackupNotifier();
     container = buildContainer(

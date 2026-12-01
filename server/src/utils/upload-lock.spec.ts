@@ -62,7 +62,7 @@ describe(releaseUploadLockIfHeld.name, () => {
     expect(text).toContain("held.locktype = 'advisory'");
     expect(text).toContain('held.pid = pg_backend_pid()');
     expect(text).toContain('held.granted');
-    // never every lock of the session: pooled connections hold other locks on purpose
+    // Never every lock of the session: pooled connections hold other locks on purpose.
     expect(text).not.toContain('unlock_all');
     expect(text.toUpperCase()).not.toContain('DISCARD');
   });
@@ -74,23 +74,23 @@ describe(releaseUploadLockIfHeld.name, () => {
   });
 });
 
-// RUFH-FIX [step 32]: the wait for an upload lock that ended with the lock timeout is the only failed query that the
-// query log does not print (issue #6). What the real statement and a real Postgres do is covered in
-// test/medium/specs/repositories/database.repository.spec.ts
+// The wait for an upload lock that ends with the lock timeout is the only failed query that the query log does not
+// print. What the real statement and a real Postgres do is covered in
+// test/medium/specs/repositories/database.repository.spec.ts.
 const uploadId = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
 const lockStatement = 'SELECT pg_advisory_lock(uuid_hash_extended($1, 0))';
 const postgresError = (message: string, code: string) => Object.assign(new Error(message), { code });
 const lockTimeout = () => postgresError('canceling statement due to lock timeout', '55P03');
 const otherStatements = [
-  // the lock of `DatabaseRepository.withLock`
+  // The lock of `DatabaseRepository.withLock`.
   'SELECT pg_advisory_lock($1)',
-  // the lock of the migrations (kysely `PostgresAdapter.acquireMigrationLock`, which sets a lock timeout of its own;
-  // shortened)
+  // The lock of the migrations (kysely `PostgresAdapter.acquireMigrationLock`, which sets a lock timeout of its own;
+  // shortened).
   'with set_timeout as (...) select pg_advisory_lock(3853314791062309107) from set_timeout',
-  // the release of the upload lock
+  // The release of the upload lock.
   'SELECT pg_advisory_unlock(uuid_hash_extended($1, 0))',
   'update "asset_upload" set "updatedAt" = $1 where "id" = $2',
-  // close to the upload lock statement, but not it
+  // Statements close to the upload lock statement, but not it.
   'SELECT pg_advisory_lock(uuid_hash_extended($1, 0)) ',
   'select pg_advisory_lock(uuid_hash_extended($1, 0))',
   'SELECT pg_advisory_lock(uuid_hash_extended($1, 1))',
@@ -102,7 +102,7 @@ const otherErrors = [
   new Error('connection lost'),
 ];
 
-// what the query log prints for a failed query
+// What the query log prints for a failed query.
 const dump = (error: unknown, statement: string) => [
   'Query failed :',
   { durationMs: 12, error, sql: statement, params: [uploadId] },
@@ -128,7 +128,7 @@ describe('isUploadLockTimeout', () => {
 });
 
 describe('query log of getKyselyConfig', () => {
-  // nothing connects: the database driver opens a connection with the first query, and none is sent here
+  // Nothing connects: the database driver opens a connection with the first query, and none is sent here.
   const log = getKyselyConfig({ connectionType: 'url', url: 'postgres://localhost/unused' }).log as Logger;
   const failed = (error: unknown, statement: string) =>
     log({ level: 'error', error, query: CompiledQuery.raw(statement, [uploadId]), queryDurationMillis: 12 });

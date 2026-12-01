@@ -70,7 +70,7 @@ export const repositories = [
   AssetEditRepository,
   AssetFileRepository,
   AssetJobRepository,
-  // RUFH-FIX [step 15]: make the repository for unfinished uploads injectable
+  // Makes the repository for unfinished uploads injectable.
   AssetUploadRepository,
   AuthChallengeRepository,
   ConfigRepository,

@@ -41,7 +41,7 @@ describe(UploadMismatches.name, () => {
   });
 
   it('should allow more kept mismatches than the recovery ladder of the app needs', () => {
-    // the app's ladder makes up to 7 rollbacks after the first mismatch: 8 kept mismatches in its exhaustion test
+    // The client's recovery ladder allows up to 7 rollbacks after the first mismatch, so 8 mismatches are kept.
     expect(UPLOAD_MAX_KEPT_MISMATCHES).toBeGreaterThan(8);
   });
 });

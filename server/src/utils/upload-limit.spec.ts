@@ -3,7 +3,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { UPLOAD_LOCK_LIMIT, createUploadLockLimit } from 'src/utils/upload-limit.js';
 
-// a caller that stays inside until the test lets it go
+// A caller that stays inside until the test lets it go.
 const hold = () => {
   let release!: () => void;
   let fail!: (error: Error) => void;
@@ -74,7 +74,7 @@ describe('createUploadLockLimit', () => {
     const first = hold();
     const result = limit(first.run);
     await expect(limit(() => Promise.resolve())).rejects.toBeInstanceOf(ServiceUnavailableException);
-    // the place of the first caller is still taken
+    // The place of the first caller is still taken.
     await expect(limit(() => Promise.resolve())).rejects.toBeInstanceOf(ServiceUnavailableException);
     first.release();
     await result;
@@ -89,7 +89,7 @@ describe('createUploadLockLimit', () => {
     first.fail(new Error('request closed'));
     await expect(results[0]).rejects.toThrow('request closed');
 
-    // one place is free again, the other is still taken
+    // One place is free again, the other is still taken.
     const third = hold();
     const thirdResult = limit(third.run);
     await expect(limit(() => Promise.resolve())).rejects.toBeInstanceOf(ServiceUnavailableException);
@@ -122,8 +122,8 @@ describe('UPLOAD_LOCK_LIMIT', () => {
     await Promise.all(results);
   });
 
-  // every caller inside the limit holds one connection and needs one more for a query; the pool is created without
-  // a size (utils/database.ts), so its size is the default of `createPostgres`. Nothing connects here.
+  // Every caller inside the limit holds one database connection and needs one more for a query. The pool is created
+  // without a size (utils/database.ts), so its size is the default of `createPostgres`. Nothing connects here.
   it('should leave at least half of the default database pool free', async () => {
     const pool = createPostgres();
     try {

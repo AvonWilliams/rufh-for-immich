@@ -23,7 +23,7 @@ const unlock = async (id: string, connection: Kysely<DB>) => {
   return rows[0].released;
 };
 
-// true when no session holds the lock; asked from a session of its own, which gives the lock back at once
+// True when no session holds the lock, asked from a session of its own that gives the lock back at once.
 const isFree = (id: string) =>
   db.connection().execute(async (other) => {
     const { rows } = await sql<{ free: boolean }>`
@@ -34,7 +34,7 @@ const isFree = (id: string) =>
     return rows[0].free;
   });
 
-// RUFH-FIX [step 30]: the statement of utils/upload-lock.ts against a real Postgres (issue #49)
+// The statement of utils/upload-lock.ts against a real Postgres.
 describe(releaseUploadLockIfHeld.name, () => {
   it('should release the lock when this session holds it', async () => {
     const id = randomUUID();
@@ -46,7 +46,7 @@ describe(releaseUploadLockIfHeld.name, () => {
       await releaseUploadLockIfHeld(id, connection);
 
       await expect(isFree(id)).resolves.toBe(true);
-      // nothing is left to release
+      // Nothing is left to release.
       await expect(unlock(id, connection)).resolves.toBe(false);
     });
   });
@@ -59,7 +59,7 @@ describe(releaseUploadLockIfHeld.name, () => {
       await releaseUploadLockIfHeld(id, connection);
       expect(warn).not.toHaveBeenCalled();
 
-      // a plain unlock is what warns, once for each call: the reason for the check in the statement
+      // A plain unlock is what warns, once for each call; that is why the statement checks first.
       await expect(unlock(id, connection)).resolves.toBe(false);
       expect(warn).toHaveBeenCalledExactlyOnceWith(
         'Postgres notice:',
@@ -106,7 +106,7 @@ describe(releaseUploadLockIfHeld.name, () => {
     await db.connection().execute(async (connection) => {
       await lock(id, connection);
       await lock(otherId, connection);
-      // the kind of lock that DatabaseRepository.tryLock leaves on a pooled connection
+      // The kind of lock that DatabaseRepository.tryLock leaves on a pooled connection.
       await sql`SELECT pg_advisory_lock(${serverLock}::bigint)`.execute(connection);
 
       await releaseUploadLockIfHeld(id, connection);

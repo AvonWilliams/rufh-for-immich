@@ -46,8 +46,7 @@ const ADMIN_ROUTES = new Set([
 /** Routes a shared link (`?key=`) is allowed to reach, i.e. `@Authenticated({ sharedLink: true })` */
 const SHARED_LINK_ROUTES = new Set([
   'DELETE assets/:id/video/stream/:sessionId',
-  // RUFH-REBASE [step 4]: the resumable upload routes accept shared links (same as 'POST assets'),
-  // so they must be listed here. Enforcing the link's `allowUpload` flag is a separate fix (RUFH-FIX step 5).
+  // The resumable upload routes accept shared links (same as 'POST assets'), so they are listed here.
   'DELETE upload/:id',
   'GET albums/:id',
   'GET albums/:id/map-markers',
@@ -69,7 +68,7 @@ const SHARED_LINK_ROUTES = new Set([
   'POST search/metadata',
   'POST shared-links/login',
   'POST upload',
-  // RUFH-FIX [step 106]: the checksum-recovery truncate route accepts shared links with upload access (issue #104)
+  // The checksum-recovery truncate route accepts shared links with upload access.
   'POST upload/:id/truncate',
 ]);
 

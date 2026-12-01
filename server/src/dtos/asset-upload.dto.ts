@@ -16,10 +16,10 @@ export enum Header {
   UploadOffset = 'upload-offset',
 }
 
-// RUFH-FIX [step 144]: the metadata items travel as a JSON array inside an RFC 9651 sf-string, because a Dictionary
-// member cannot hold objects (issue #69). The sf-string is ASCII-only, so a client escapes non-ASCII as `\uXXXX`; a
-// raw non-ASCII byte fails the dictionary parse and answers 400 before reaching here. The limits and the item shape
-// are the legacy route's: `AssetMetadataUpsertItemSchema` is the one the `metadata` field validates with.
+// The metadata items travel as a JSON array inside an RFC 9651 sf-string, because a Dictionary member cannot hold
+// objects. The sf-string is ASCII-only, so a client escapes non-ASCII as `\uXXXX`; a raw non-ASCII byte fails the
+// dictionary parse and answers 400 before reaching here. The limits and the item shape are the legacy route's:
+// `AssetMetadataUpsertItemSchema` is the one the `metadata` field validates with.
 const MAX_METADATA_ITEMS = 50;
 const MAX_METADATA_BYTES = 4096;
 
@@ -59,20 +59,20 @@ const UploadAssetDataSchema = z.object({
   isFavorite: z.boolean().optional(),
   livePhotoVideoId: z.string().min(1).optional(),
   iCloudId: z.string().min(1).optional(),
-  // RUFH-FIX step 64: same values as the legacy upload's `visibility` field, so a live-photo motion video can be
-  // created hidden instead of showing on the timeline until its still completes (issue #78)
+  // Same values as the legacy upload's `visibility` field, so a live-photo motion video can be created hidden
+  // instead of showing on the timeline until its still completes.
   visibility: AssetVisibilitySchema.optional(),
-  // RUFH-FIX [step 144]: the same items the legacy `metadata` field takes, carried as a JSON array in an sf-string
-  // member because an RFC 9651 Dictionary cannot nest objects; validated with the legacy item schema (issue #69)
+  // The same items the legacy `metadata` field takes, carried as a JSON array in an sf-string member because an
+  // RFC 9651 Dictionary cannot nest objects; validated with the legacy item schema.
   metadata: assetDataMetadata.optional(),
 });
 
 export class UploadAssetDataDto extends createZodDto(UploadAssetDataSchema) {}
 
-// RUFH-FIX [#68]: the client percent-encodes the filename (Uri.encodeComponent) because an RFC 8941
-// sf-string member is ASCII-only; a raw non-ASCII name would make parseDictionary throw and the start
-// answer 400. Decode it back here so the stored originalFileName is the real name. Falls back to the
-// raw value on malformed input so a literal '%' from any other client still round-trips.
+// The client percent-encodes the filename (Uri.encodeComponent) because an RFC 8941 sf-string member is ASCII-only;
+// a raw non-ASCII name would make parseDictionary throw and the start answer 400. Decode it back here so the stored
+// originalFileName is the real name. Falls back to the raw value on malformed input so a literal '%' from any other
+// client still round-trips.
 function decodeFilename(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -166,8 +166,7 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
   [Header.UploadOffset]: z.coerce.number().int().min(0),
   [Header.UploadComplete]: z.string().optional(),
   [Header.UploadIncomplete]: z.string().optional(),
-  // RUFH-FIX [step 98]: opt-in checksum-mismatch recovery, on the completing PATCH only (issue #103)
-  // RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
+  // Opt-in checksum-mismatch recovery, on the completing PATCH only.
   [ImmichHeader.UploadResume]: z.string().optional(),
 })
   .superRefine((headers, ctx) => {
@@ -192,10 +191,9 @@ const ResumeUploadSchema = BaseUploadHeadersInputSchema.extend({
 
 export class ResumeUploadDto extends createZodDto(ResumeUploadSchema) {}
 
-// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-// RUFH-FIX [step 104]: the bodyless truncate route requires both offsets (issue #104). A negative target is a
-// syntactically valid integer and reaches the service, which answers the distinct `target-out-of-range` problem; a
-// negative expected offset is invalid at the edge.
+// The bodyless truncate route requires both offsets. A negative target is a syntactically valid integer and reaches
+// the service, which answers the distinct `target-out-of-range` problem; a negative expected offset is invalid at the
+// edge.
 const TruncateUploadSchema = z
   .object({
     [Header.UploadOffset]: z.coerce.number().int(),
@@ -209,8 +207,7 @@ const TruncateUploadSchema = z
 
 export class TruncateUploadDto extends createZodDto(TruncateUploadSchema) {}
 
-// RUFH-FORK-ONLY: kept in the fork, not part of the upstream contribution (issue #83); offered upstream as a question (issue #127).
-// RUFH-FIX [step 143]: `x-rufh-peek: ?1` asks for a status read that leaves the request in flight alone (issue #102)
+// `x-rufh-peek: ?1` asks for a status read that leaves a request in flight alone.
 const GetUploadStatusSchema = z
   .object({
     [Header.InteropVersion]: z.coerce.number().int().min(3),

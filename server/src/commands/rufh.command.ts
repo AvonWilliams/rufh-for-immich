@@ -1,10 +1,8 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
 import { CliService } from 'src/services/cli.service.js';
 
-// RUFH-FIX [step 181]: the fork's two admin commands (issue #193). Going back to stock Immich needs neither: a stock
-// server starts on a fork database by switching the image. They are for checking a server, and for removing every
-// trace of the fork for good.
-// RUFH-FORK-ONLY: a fork distribution concern, not part of the upstream contribution.
+// Admin commands for the resumable-upload state: report what this database keeps, and remove all of it. Returning
+// to stock Immich needs neither; they exist for checking a server and for removing every trace of the fork for good.
 
 @Command({
   name: 'rufh-doctor',

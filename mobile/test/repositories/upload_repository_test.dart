@@ -116,8 +116,8 @@ void main() {
     verify(() => client.send(any())).called(2);
   });
 
-  // #67: the marker is opt-in per call, so a stock upload looks exactly as it
-  // always did to an older server.
+  // The marker is opt-in per call, so a stock upload looks unchanged to an
+  // older server.
   test('a fallback reason is sent as the upload fallback header', () async {
     final headers = <String, String>{};
     when(() => client.send(any())).thenAnswer((invocation) async {

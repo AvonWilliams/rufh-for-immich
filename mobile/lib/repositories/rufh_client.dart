@@ -56,9 +56,9 @@ class RufhResult {
   final String? uploadId; // last path segment of Location
   final int? offset; // Upload-Offset
 
-  // RUFH-FIX [step 127]: the total the server holds for this upload, from the
-  // HEAD answer. The worker compares it with the reservation before adopting a
-  // stored id through a new endpoint (issue #173).
+  // The total the server holds for this upload, from the HEAD answer. The
+  // worker compares it with the reservation before adopting a stored id through
+  // a new endpoint.
   final int? uploadLength; // Upload-Length
   final String? assetId; // {id} from 200
   final int? retryAfterSeconds; // from Retry-After on 503
@@ -74,48 +74,46 @@ class RufhClient {
     this._httpClient,
     this.headTimeout = const Duration(seconds: 60),
     this.createTimeout = const Duration(seconds: 60),
-    // RUFH-FIX [step 138]: 45 s, see appendStallTimeout (issue #164)
+    // 45 s, see appendStallTimeout
     this.appendStallTimeout = const Duration(seconds: 45),
   });
 
   final http.Client? _httpClient;
 
-  // RUFH #163: a PATCH has no whole-request timeout. The server has no
-  // request ceiling since immich `0d5f7095b`, so a piece that keeps making
-  // progress must be allowed to finish however slow the link; a stall is
-  // bounded by the transport (60 s read/write) and the server idle timer
-  // (30 s), both of which end the request without a cap on total duration.
+  // A PATCH has no whole-request timeout. The server has no request ceiling, so
+  // a piece that keeps making progress must be allowed to finish however slow
+  // the link; a stall is bounded by the transport (60 s read/write) and the
+  // server idle timer (30 s), both of which end the request without a cap on
+  // total duration.
 
-  /// Ceiling on a single HEAD status query (A6). Long, because a HEAD can
+  /// Ceiling on a single HEAD status query. Long, because a HEAD can
   /// legitimately block for the whole finalisation (20 s+ on a large re-hash).
   /// A timeout maps to `failure`, which the worker retries ("retry, never
   /// failed").
   final Duration headTimeout;
 
-  /// Ceiling on a single create (issue #155). A create sends no bytes and is
-  /// short on the server; only a stalled proxy or database makes it long. A
-  /// timeout maps to `failure`; if the server did create the upload, the next
-  /// run's create answers 409 with its address and resumes it.
+  /// Ceiling on a single create. A create sends no bytes and is short on the
+  /// server; only a stalled proxy or database makes it long. A timeout maps to
+  /// `failure`; if the server did create the upload, the next run's create
+  /// answers 409 with its address and resumes it.
   final Duration createTimeout;
 
-  // RUFH-FIX [step 128]: no-body-progress window on an append (issue #164).
-  // A middlebox can keep accepting bytes while the server stops committing
-  // them, so neither the transport timeouts nor the server idle timer fire.
-  // The only local signal is the request body no longer being pulled; the
-  // timer is fed by each 64 KiB body chunk and disarmed once the whole body is
-  // out, so a slow response or final re-hash is never aborted.
-  // RUFH-FIX [step 138]: 45 s (was 120 s), set by the owner on 2026-11-12. It
-  // sits above the server idle cut (30 s), so on a plain stall the server
-  // usually answers first, and below the transport write timeout (60 s) and the
-  // Cloudflare edge cut (~100 s), so the app gets its own clean `stalled` (keep
-  // the upload, resume on the next run) before a raw transport error or a 524.
-  // A link that keeps moving, however slowly, never trips it.
+  // No-body-progress window on an append. A middlebox can keep accepting bytes
+  // while the server stops committing them, so neither the transport timeouts
+  // nor the server idle timer fire. The only local signal is the request body no
+  // longer being pulled; the timer is fed by each 64 KiB body chunk and disarmed
+  // once the whole body is out, so a slow response or final re-hash is never
+  // aborted. 45 s sits above the server idle cut (30 s), so on a plain stall the
+  // server usually answers first, and below the transport write timeout (60 s)
+  // and Cloudflare's edge cut (~100 s), so the app gets its own clean `stalled`
+  // (keep the upload, resume on the next run) before a raw transport error or a
+  // 524. A link that keeps moving, however slowly, never trips it.
   final Duration appendStallTimeout;
   final Logger _logger = Logger('RufhClient');
 
-  // RUFH-FIX [step 132]: one cancel signal per caller future, keyed weakly so a
-  // finished run does not keep its future alive. Appends in a run share it
-  // instead of adding a listener per PATCH that is never removed.
+  // One cancel signal per caller future, keyed weakly so a finished run does not
+  // keep its future alive. Appends in a run share it instead of adding a
+  // listener per PATCH that is never removed.
   final Expando<_CancelSignal> _cancelSignals = Expando<_CancelSignal>('rufh.cancel');
 
   _CancelSignal _cancelSignalFor(Future<void> caller) {
@@ -175,9 +173,9 @@ class RufhClient {
         case 400:
           return _map400(await response.stream.bytesToString());
         case 460:
-          // RUFH-FIX [step 114]: a kept checksum-mismatched upload answers with
-          // the authoritative size in Upload-Offset; a stripped header stays
-          // null so the worker never acts on a locally computed offset.
+          // A kept checksum-mismatched upload answers with the authoritative
+          // size in Upload-Offset; a stripped header stays null so the worker
+          // never acts on a locally computed offset.
           await response.stream.drain();
           return RufhResult(RufhStatus.checksumMismatch, statusCode: 460, offset: _parseInt(headers[hUploadOffset]));
         case 503:
@@ -188,15 +186,15 @@ class RufhClient {
             statusCode: status,
           );
         case 429:
-          // RUFH-FIX [#121]: the caller holds the maximum number of unfinished
-          // uploads or reserved bytes. Nothing was written; the answer clears
-          // once old reservations age out, so the item is deferred, not failed.
+          // The caller holds the maximum number of unfinished uploads or
+          // reserved bytes. Nothing was written; the answer clears once old
+          // reservations age out, so the item is deferred, not failed.
           await response.stream.drain();
           return const RufhResult(RufhStatus.tooManyUploads, statusCode: 429);
         case 404:
         case 405:
           // A create cannot hit an existing upload, so 404 here means the
-          // server has no upload route (stock server, issue #146), like 405.
+          // server has no upload route (stock server), like 405.
           await response.stream.drain();
           return RufhResult(RufhStatus.legacyFallback, statusCode: status);
         default:
@@ -220,8 +218,8 @@ class RufhClient {
 
   /// Finds the id of the user's existing asset with this checksum through the
   /// standard bulk-upload check, so a resumable create that the server answers
-  /// "already uploaded" gets the same result as the legacy upload's duplicate
-  /// (issue #150). Returns null when none is found or the request fails.
+  /// "already uploaded" gets the same result as the legacy upload's duplicate.
+  /// Returns null when none is found or the request fails.
   Future<String?> findExistingAsset(String base64Sha1, {Future<void>? abortTrigger}) async {
     final request =
         http.AbortableRequest('POST', Uri.parse('$_endpoint/assets/bulk-upload-check'), abortTrigger: abortTrigger)
@@ -270,8 +268,8 @@ class RufhClient {
     required int start,
     required int end, // inclusive
     required bool isLast,
-    // RUFH-FIX [step 113]: opt in to keeping a checksum-mismatched upload.
-    // Defaults to false so every existing caller behaves exactly as before.
+    // Opt in to keeping a checksum-mismatched upload. Defaults to false so
+    // every existing caller behaves as before.
     bool resumeRecover = false,
     Future<void>? abortTrigger,
     void Function(int bytes, int totalBytes)? onProgress,
@@ -334,9 +332,9 @@ class RufhClient {
         case 400:
           return _map400(await response.stream.bytesToString());
         case 460:
-          // RUFH-FIX [step 114]: a kept checksum-mismatched upload answers with
-          // the authoritative size in Upload-Offset; a stripped header stays
-          // null so the worker never acts on a locally computed offset.
+          // A kept checksum-mismatched upload answers with the authoritative
+          // size in Upload-Offset; a stripped header stays null so the worker
+          // never acts on a locally computed offset.
           await response.stream.drain();
           return RufhResult(RufhStatus.checksumMismatch, statusCode: 460, offset: _parseInt(headers[hUploadOffset]));
         case 404:
@@ -357,8 +355,8 @@ class RufhClient {
           return RufhResult(RufhStatus.failure, statusCode: status);
       }
     } on http.RequestAbortedException {
-      // RUFH-FIX [step 132]: a caller cancel that lands after the stall timer
-      // already fired is still a cancel, not a stall.
+      // A caller cancel that lands after the stall timer already fired is still
+      // a cancel, not a stall.
       if (cancelSignal?.cancelled ?? false) {
         rethrow;
       }
@@ -371,8 +369,8 @@ class RufhClient {
           detail: 'PATCH stalled: no request progress for ${appendStallTimeout.inSeconds}s',
         );
       }
-      // RUFH #163: only a caller cancel reaches here; there is no
-      // append timeout to map to a failure.
+      // Only a caller cancel reaches here; there is no append timeout to map
+      // to a failure.
       rethrow;
     } on http.ClientException catch (error) {
       return RufhResult(RufhStatus.failure, detail: error.toString());
@@ -420,8 +418,8 @@ class RufhClient {
           );
         case 405:
           // Same as create and append: something in front of the server does
-          // not allow the upload route (issue #154). The server never sends 405,
-          // and in maintenance mode it answers 404.
+          // not allow the upload route. The server never sends 405, and in
+          // maintenance mode it answers 404.
           return const RufhResult(RufhStatus.legacyFallback, statusCode: 405);
         default:
           return RufhResult(RufhStatus.failure, statusCode: status);
@@ -470,7 +468,7 @@ class RufhClient {
           return RufhResult(RufhStatus.truncated, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
         case 409:
           // The header is the authoritative offset at response time; the client
-          // never substitutes a locally computed value (issue #168).
+          // never substitutes a locally computed value.
           await response.stream.drain();
           return RufhResult(RufhStatus.offsetMismatch, offset: _parseInt(headers[hUploadOffset]), statusCode: status);
         case 400:
@@ -478,8 +476,8 @@ class RufhClient {
           if (type == 'completed-upload') {
             return const RufhResult(RufhStatus.alreadyCompleted, statusCode: 400);
           }
-          // RUFH-FIX [step 115]: any other 400 (the server's target-out-of-range
-          // or an unexpected contract violation) restarts cleanly, never retries.
+          // Any other 400 (the server's target-out-of-range or an unexpected
+          // contract violation) restarts cleanly, never retries.
           return RufhResult(RufhStatus.targetOutOfRange, statusCode: 400, detail: type);
         case 404:
           await response.stream.drain();
@@ -513,8 +511,8 @@ class RufhClient {
   /// Releases the server's reservation and reports whether it is safe to
   /// create a replacement. A missing upload (404) and an already-completed one
   /// (400 `completed-upload`) are both sound end states, but only `removed`
-  /// permits a clean restart. Bounded by [headTimeout] (issue #155): the server
-  /// makes a DELETE wait for the same upload lock as a HEAD, and a timeout is
+  /// permits a clean restart. Bounded by [headTimeout]: the server makes a
+  /// DELETE wait for the same upload lock as a HEAD, and a timeout is
   /// logged like a network error. A caller abort still rethrows, as before.
   Future<RufhCancelResult> cancel({required String uploadId, Future<void>? abortTrigger}) async {
     final timeout = _AbortOrTimeout(abortTrigger, headTimeout);
@@ -566,7 +564,7 @@ class RufhClient {
       return const RufhResult(RufhStatus.inconsistentLength, statusCode: 400);
     }
     // The problem type is authoritative; old servers send only the message.
-    // Both must stop the backup run (issues #151, #160).
+    // Both must stop the backup run.
     if (type != null && type.endsWith('quota-exceeded')) {
       return const RufhResult(RufhStatus.quotaExceeded, statusCode: 400);
     }
@@ -611,8 +609,8 @@ class RufhClient {
     if (seconds == null || seconds < 0) {
       return null;
     }
-    // An explicit zero (or sub-second) delay turns a busy retry into a hot loop
-    // (issue #158); a missing header still falls back to the caller's default.
+    // An explicit zero (or sub-second) delay turns a busy retry into a hot loop;
+    // a missing header still falls back to the caller's default.
     return seconds < 1 ? 1 : seconds;
   }
 }
@@ -712,9 +710,9 @@ class _StallWatchdog {
   }
 
   void dispose() {
-    // RUFH-FIX [step 132]: disarm for good and drop the caller listener. The
-    // request stream can still deliver a chunk after the append returned, and
-    // that chunk must not re-arm a timer nobody will cancel.
+    // Disarm for good and drop the caller listener. The request stream can
+    // still deliver a chunk after the append returned, and that chunk must not
+    // re-arm a timer nobody will cancel.
     _disarmed = true;
     _timer?.cancel();
     final listener = _callerListener;
@@ -726,8 +724,8 @@ class _StallWatchdog {
   }
 }
 
-/// RUFH-FIX [step 132]: the caller's cancel trigger, forwarded to every append
-/// of a run through one shared registration.
+/// The caller's cancel trigger, forwarded to every append of a run through one
+/// shared registration.
 class _CancelSignal {
   final List<void Function()> _listeners = [];
   bool _cancelled = false;

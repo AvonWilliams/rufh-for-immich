@@ -29,7 +29,7 @@ import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 // Differential test: the legacy multipart upload (POST /assets, what every standard app, the web and the CLI use) and
-// the resumable upload (RUFH start/PATCH, completed through AssetUploadRepository.complete) must leave the same rows in
+// the resumable upload (start and PATCH, completed through AssetUploadRepository.complete) must leave the same rows in
 // the database for everything both paths support today.
 //
 // Determinism: the two paths run as two separate owners in the same database. The same bytes and therefore the same
@@ -41,16 +41,13 @@ import { getKyselyDB } from 'test/utils.js';
 // Known gaps, NOT asserted because the resumable protocol has no carrier for them yet:
 // - sidecar/XMP files: the legacy DTO carries `sidecarData`, the resumable start DTO does not.
 // - `duration`: the legacy DTO carries it, the resumable start DTO does not.
-// (`metadata` was a gap until step 144: the resumable asset data carries it now, issue #69.)
 //
 // Scope of the event comparison:
 // - `AssetHide` IS asserted (the live photo test).
 // - `AssetCreate` payload shape is deliberately not asserted: the legacy path emits `{ asset, file }`, the resumable
 //   path emits `{ asset }` only. The row comparison above covers the asset data.
 // - `AlbumUpdate` IS asserted (the album shared-link test): the legacy upload emits it through
-//   AssetMediaService.addToSharedLink, the resumable completion since #89 after its transaction.
-//   RUFH-FIX [step 135]: this comment said the resumable path emitted none, which stopped being true with #89
-//   (issue #111).
+//   AssetMediaService.addToSharedLink, the resumable completion does so after its transaction.
 
 let defaultDatabase: Kysely<DB>;
 
@@ -63,9 +60,9 @@ const setup = () => {
   const { sut, ctx } = newMediumService(AssetUploadService, {
     database: defaultDatabase,
     real: [
-      // RUFH-FIX [step 128]: both paths now check live-photo access with the same real queries (issue #106)
+      // Both paths check live-photo access with the same real queries.
       AccessRepository,
-      // RUFH-FIX [step 135]: the album look-up behind the AlbumUpdate announcement, as on the legacy side (issue #111)
+      // The album look-up behind the AlbumUpdate announcement, as on the legacy side.
       AlbumRepository,
       AssetUploadRepository,
       AssetRepository,
@@ -146,7 +143,7 @@ const startUpload = async (
   { size = PHOTO_SIZE, assetData = {} }: { size?: number; assetData?: Record<string, unknown> } = {},
 ) => {
   const res = createRes();
-  // RUFH-FIX [#86]: this start sends 100 bytes, and the incomplete answer reports what the file holds
+  // This start sends 100 bytes, and the incomplete answer reports what the file holds.
   test.storage.stat.mockResolvedValue({ size: 100 } as any);
   await test.sut.startUpload(auth, newRequest(Buffer.alloc(100)), res, {
     assetData: {
@@ -168,7 +165,7 @@ const startUpload = async (
   return location.replace('/api/upload/', '');
 };
 
-// the last PATCH: every byte is on disk, the request only says "complete"
+// The last PATCH: every byte is on disk, the request only says "complete".
 const completeUpload = async (test: Context, auth: AuthDto, id: string, checksum: Buffer, size = PHOTO_SIZE) => {
   const res = createRes();
   test.storage.stat.mockResolvedValue({ size } as any);
@@ -205,7 +202,7 @@ const legacyUpload = (
     livePhotoVideoId?: string;
     visibility?: AssetVisibility;
     isFavorite?: boolean;
-    // RUFH-FIX [step 144]: the same items the resumable start carries (issue #69)
+    // The same items the resumable start carries.
     metadata?: Array<{ key: string; value: Record<string, unknown> }>;
   },
 ) =>
@@ -226,8 +223,8 @@ const legacyUpload = (
 
 // Fields compared on the `asset` row. Left out on purpose: `id`, `createdAt`, `updatedAt`, `updateId`, `originalPath`
 // (per-path), and `thumbnailPath` (not stored on the row). `ownerId` and `livePhotoVideoId` are compared through the
-// id map below, so a per-path identifier never reaches the comparison. `fileCreatedAt`/`fileModifiedAt` are the explicit
-// dates sent by the client, not filesystem times of the mocked files, so they stay in.
+// id map below, so a per-path identifier never reaches the comparison. `fileCreatedAt`/`fileModifiedAt` are the
+// explicit dates sent by the client, not filesystem times of the mocked files, so they stay in.
 const ASSET_FIELDS = [
   'type',
   'status',
@@ -316,13 +313,13 @@ const getExif = (db: Kysely<DB>, assetId: string) =>
 const normalisedAsset = (row: Awaited<ReturnType<typeof getAsset>>, ids: IdMap) => normalise(row, ids);
 const normalisedExif = (row: Awaited<ReturnType<typeof getExif>>, ids: IdMap) => normalise(row, ids);
 
-// rows of a join table, id-normalised and sorted so the comparison does not depend on uuid order
+// Rows of a join table, id-normalised and sorted so the comparison does not depend on uuid order.
 const normalisedRows = (rows: Record<string, unknown>[], ids: IdMap) =>
   rows
     .map((row) => normalise(row, ids) as Record<string, unknown>)
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
-// RUFH-FIX [step 144]: the rows the legacy `metadata` field and the resumable `metadata` member both write (issue #69)
+// The rows the legacy `metadata` field and the resumable `metadata` member both write.
 const metadataRows = (db: Kysely<DB>, assetId: string) =>
   db.selectFrom('asset_metadata').select(['key', 'value']).where('assetId', '=', assetId).orderBy('key').execute();
 
@@ -358,7 +355,7 @@ afterEach(async () => {
     await defaultDatabase.deleteFrom('album').where('id', 'in', albums).execute();
   }
   if (users.length > 0) {
-    // cascades to asset (and asset_exif), asset_upload, shared_link (and shared_link_asset), album_user
+    // Cascades to asset (and asset_exif), asset_upload, shared_link (and shared_link_asset), album_user.
     await defaultDatabase.deleteFrom('user').where('id', 'in', users).execute();
   }
   if (clusterGroups.length > 0) {
@@ -404,7 +401,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyExif.fileSizeInByte).toEqual(PHOTO_SIZE);
   });
 
-  // RUFH-FIX [step 144]: the same items on both wires leave the same `asset_metadata` rows (issue #69)
+  // The same items on both wires leave the same `asset_metadata` rows.
   it('should write the same asset_metadata rows for the same metadata items', async () => {
     const test = setup();
     const legacyOwner = await newOwner(test);
@@ -441,7 +438,7 @@ describe('legacy upload and resumable upload parity', () => {
     const videoChecksum = randomBytes(20);
     const stillChecksum = randomBytes(20);
 
-    // legacy: motion video first, then the still that links to it
+    // Legacy: motion video first, then the still that links to it.
     const legacyVideo = await legacyUpload(test, factory.auth({ user: { id: legacyOwner.id } }), {
       checksum: videoChecksum,
       size: VIDEO_SIZE,
@@ -460,7 +457,7 @@ describe('legacy upload and resumable upload parity', () => {
     });
     expect(legacyStill.status).toBe(AssetMediaStatus.CREATED);
 
-    // resumable: motion video first, then the still that links to it
+    // Resumable: motion video first, then the still that links to it.
     const resumableAuth = factory.auth({ user: { id: resumableOwner.id } });
     const resumableVideoId = await startUpload(test, resumableAuth, videoChecksum, {
       size: VIDEO_SIZE,
@@ -489,11 +486,11 @@ describe('legacy upload and resumable upload parity', () => {
     const resumableVideoAsset = await getAsset(defaultDatabase, resumableVideoId);
     const resumableStillAsset = await getAsset(defaultDatabase, resumableStillId);
 
-    // the video row and the still row each compare on the same allowlist as the plain photo
+    // The video row and the still row each compare on the same allowlist as the plain photo.
     expect(normalisedAsset(resumableVideoAsset, resumableIds)).toEqual(normalisedAsset(legacyVideoAsset, legacyIds));
     expect(normalisedAsset(resumableStillAsset, resumableIds)).toEqual(normalisedAsset(legacyStillAsset, legacyIds));
 
-    // the still points at its video, and the video is off the timeline on both paths
+    // The still points at its video, and the video is off the timeline on both paths.
     expect(legacyStillAsset.livePhotoVideoId).toBe(legacyVideo.id);
     expect(resumableStillAsset.livePhotoVideoId).toBe(resumableVideoId);
     expect(legacyVideoAsset.visibility).toBe(AssetVisibility.Hidden);
@@ -501,7 +498,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyStillAsset.visibility).toBe(AssetVisibility.Timeline);
     expect(resumableStillAsset.visibility).toBe(AssetVisibility.Timeline);
 
-    // both paths announce the hide of the motion video
+    // Both paths announce the hide of the motion video.
     const hides = (ctx: Context['ctx'] | Context['legacyCtx'], ids: IdMap) => {
       const calls = ctx.getMock(EventRepository).emit.mock.calls as unknown[][];
       return calls.filter(([name]) => name === 'AssetHide').map(([, payload]) => normalise(payload, ids));
@@ -517,7 +514,7 @@ describe('legacy upload and resumable upload parity', () => {
     const resumableOwner = await newOwner(test);
     const checksum = randomBytes(20);
 
-    // a shared link of type album, with upload allowed, for each owner
+    // A shared link of type album, with upload allowed, for each owner.
     const newAlbumLink = async (ownerId: string) => {
       const { album } = await test.legacyCtx.newAlbum({ ownerId });
       created.albums.push(album.id);
@@ -560,7 +557,7 @@ describe('legacy upload and resumable upload parity', () => {
       [id]: 'asset',
     };
 
-    // the uploaded asset itself compares on the full allowlist, not only through the join row
+    // The uploaded asset itself compares on the full allowlist, not only through the join row.
     const legacyAsset = await getAsset(defaultDatabase, legacy.id);
     const resumableAsset = await getAsset(defaultDatabase, id);
     expect(normalisedAsset(resumableAsset, resumableIds)).toEqual(normalisedAsset(legacyAsset, legacyIds));
@@ -570,7 +567,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyRows).toEqual([{ albumId: 'album', assetId: 'asset' }]);
     expect(resumableRows).toEqual(legacyRows);
 
-    // an album-type link keeps its assets in the album, not in shared_link_asset; both paths agree and both are empty
+    // An album-type link keeps its assets in the album, not in shared_link_asset; both paths agree and both are empty.
     const legacyLinkRows = normalisedRows(
       await sharedLinkAssets(defaultDatabase, legacyLink.auth.sharedLink!.id),
       legacyIds,
@@ -582,7 +579,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyLinkRows).toEqual([]);
     expect(resumableLinkRows).toEqual([]);
 
-    // RUFH-FIX [step 135]: both paths tell the album's open sessions (issue #111)
+    // Both paths tell the album's open sessions.
     expect(test.legacyCtx.getMock(EventRepository).emit).toHaveBeenCalledWith(
       'AlbumUpdate',
       expect.objectContaining({ id: legacyLink.album.id }),
@@ -632,7 +629,7 @@ describe('legacy upload and resumable upload parity', () => {
     const resumableOwner = await newOwner(test);
     const checksum = randomBytes(20);
 
-    // a shared link without an album, with upload allowed, for each owner
+    // A shared link without an album, with upload allowed, for each owner.
     const newIndividualLink = async (ownerId: string) => {
       const sharedLink = await test.legacyCtx.get(SharedLinkRepository).create({
         key: randomBytes(50),
@@ -673,7 +670,7 @@ describe('legacy upload and resumable upload parity', () => {
       [id]: 'asset',
     };
 
-    // the asset row compares on the full allowlist, and the asset is linked directly to the shared link
+    // The asset row compares on the full allowlist, and the asset is linked directly to the shared link.
     const legacyAsset = await getAsset(defaultDatabase, legacy.id);
     const resumableAsset = await getAsset(defaultDatabase, id);
     expect(normalisedAsset(resumableAsset, resumableIds)).toEqual(normalisedAsset(legacyAsset, legacyIds));
@@ -686,7 +683,7 @@ describe('legacy upload and resumable upload parity', () => {
     expect(legacyRows).toEqual([{ assetId: 'asset', sharedLinkId: 'shared-link' }]);
     expect(resumableRows).toEqual(legacyRows);
 
-    // neither path puts an individual shared-link upload in an album
+    // Neither path puts an individual shared-link upload in an album.
     expect(await albumAssetsForAsset(defaultDatabase, legacy.id)).toEqual([]);
     expect(await albumAssetsForAsset(defaultDatabase, id)).toEqual([]);
   });

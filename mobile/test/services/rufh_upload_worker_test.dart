@@ -210,7 +210,7 @@ void main() {
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(70, (i) => i));
     // No seedLocalAsset: share-intent files key the row on a path hash with no
-    // local_asset_entity row (issue #130).
+    // local_asset_entity row.
 
     final client = MockClient((request) async {
       if (request.method == 'POST') {
@@ -402,7 +402,7 @@ void main() {
     );
 
     // iOS deletes the photo_manager export after every asset and re-exports it
-    // on the next run: same bytes, new mtime (issue #144).
+    // on the next run: same bytes, new mtime.
     await file.delete();
     await file.writeAsBytes(bytes);
     await file.setLastModified(stat.modified.add(const Duration(minutes: 5)));
@@ -459,8 +459,8 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #179: the app's cache cleanup can delete the temporary export between runs.
-  // The reservation (upload id + offset) survives, so re-acquire the file and
+  // The app's cache cleanup can delete the temporary export between runs. The
+  // reservation (upload id + offset) survives, so re-acquire the file and
   // continue the same upload instead of failing the item.
   test('re-acquires a deleted export and resumes the same reservation', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
@@ -546,9 +546,9 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #179: the live failure. The stat and the hashes succeed, then the export is
-  // deleted before the first piece is read. Re-acquire it and resume the same
-  // upload from the offset the HEAD just reported.
+  // The stat and the hashes succeed, then the export is deleted before the
+  // first piece is read. Re-acquire it and resume the same upload from the
+  // offset the HEAD just reported.
   test('re-acquires an export deleted before the first piece read', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final bytes = List<int>.generate(100, (i) => i);
@@ -647,7 +647,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    // The server holds all 100 bytes but never finalised the upload (issue #148).
+    // The server holds all 100 bytes but never finalised the upload.
     await db.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
@@ -842,7 +842,7 @@ void main() {
     await tempDir.delete(recursive: true);
   });
 
-  // #137: an unconfirmed cancel must not lose the upload id, so the next run can
+  // An unconfirmed cancel must not lose the upload id, so the next run can
   // still reach the reservation the server holds.
   test('keeps the old upload id and sends no create when cancel returns 503', () async {
     final (dir, file) = await tempFile(100);
@@ -1005,8 +1005,8 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #173: an endpoint switch must not throw away a healthy reservation on the
-  // same server; the stored id is HEADed through the current endpoint.
+  // An endpoint switch must not throw away a healthy reservation on the same
+  // server; the stored id is HEADed through the current endpoint.
   test('resumes through a new endpoint after an automatic URL switch', () async {
     final (dir, file) = await tempFile(100);
     await seedLocalAsset('local-1');
@@ -1231,7 +1231,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #164: a stalled PATCH is deferred, never failed and never cancelled, so the
+  // A stalled PATCH is deferred, never failed and never cancelled, so the
   // reservation and the server upload survive for the next run.
   test('defers a stalled PATCH, keeping the reservation row and the server upload', () async {
     final (dir, file) = await tempFile(100);
@@ -1302,8 +1302,8 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // #165: bounded adaptive piece size. The sizer starts at the server cap and
-  // only moves on local evidence: a transport cut, a slow piece, or a 413.
+  // Bounded adaptive piece size. The sizer starts at the server cap and only
+  // moves on local evidence: a transport cut, a slow piece, or a 413.
   test('shrinks the piece after a cut and resumes from the server offset', () async {
     final (dir, file) = await tempFile(800);
     await seedLocalAsset('local-1');
@@ -1356,9 +1356,9 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // RUFH-FIX [step 171]: a cut piece shorter than the limit (here the whole
-  // file) halves the piece that was sent, not the limit, so the retry is
-  // smaller than the piece that failed (issue #186).
+  // A cut piece shorter than the limit (here the whole file) halves the piece
+  // that was sent, not the limit, so the retry is smaller than the piece that
+  // failed.
   test('a cut short piece halves the piece sent, not the limit', () async {
     final (dir, file) = await tempFile(300);
     await seedLocalAsset('local-1');
@@ -1411,9 +1411,9 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  // RUFH-FIX [step 172]: a proxy that drops the piece and answers with its own
-  // error page (Cloudflare's 520, or a 400 with no problem type) is a cut too,
-  // so the next piece is halved (issue #187).
+  // A proxy that drops the piece and answers with its own error page
+  // (Cloudflare's 520, or a 400 with no problem type) is a cut too, so the next
+  // piece is halved.
   for (final (status, body) in [(520, 'error code: 520'), (400, '<html>Bad Request</html>')]) {
     test('a piece dropped by a proxy with a $status is halved like a cut', () async {
       final (dir, file) = await tempFile(800);
@@ -1467,8 +1467,8 @@ void main() {
     });
   }
 
-  // RUFH-FIX [step 173]: a failed append names its status, and the offset the
-  // worker recovers afterwards is logged (issue #188).
+  // A failed append names its status, and the offset the worker recovers
+  // afterwards is logged.
   test('logs the status of a failed append and the offset recovered after it', () async {
     final level = Logger.root.level;
     addTearDown(() => Logger.root.level = level);
@@ -1579,7 +1579,7 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, true);
-    // 200 (cut) -> 100 for four clean pieces -> grows by half to 150 (step 174, issue #189).
+    // 200 (cut) -> 100 for four clean pieces -> grows by half to 150.
     expect(pieces.take(6), [(0, 200), (50, 100), (150, 100), (250, 100), (350, 100), (450, 150)]);
 
     await dir.delete(recursive: true);
@@ -1797,7 +1797,7 @@ void main() {
     await dirB.delete(recursive: true);
   });
 
-  test('keeps the reservation on cancel so a later run resumes (A7 DELETE is only for removal)', () async {
+  test('keeps the reservation on cancel so a later run resumes (DELETE is only for removal)', () async {
     final tempDir = await Directory.systemTemp.createTemp('rufh_worker_test');
     final file = File('${tempDir.path}/asset.bin');
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
@@ -1997,9 +1997,9 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
 
-    // Safety net: without a bound the PATCH retry loop never ends (issue #158);
-    // after 20 busy answers a success ends it, so the test fails on the PATCH
-    // count and the elapsed time instead of hanging.
+    // Safety net: without a bound the PATCH retry loop never ends; after 20 busy
+    // answers a success ends it, so the test fails on the PATCH count and the
+    // elapsed time instead of hanging.
     var patches = 0;
     final client = MockClient((request) async {
       if (request.method == 'POST') {
@@ -2010,7 +2010,7 @@ void main() {
         if (patches > 20) {
           return http.Response(jsonEncode({'id': 'asset-1'}), 200);
         }
-        // Retry-After: 0 used to turn a busy PATCH into a hot retry loop.
+        // A Retry-After of 0 must not turn a busy PATCH into a hot retry loop.
         return http.Response('', 503, headers: {'retry-after': '0'});
       }
       return http.Response('', 404);
@@ -2113,9 +2113,9 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
 
-    // Safety net: without a bound the worker loops PATCH/HEAD forever (issue
-    // #143); after 50 PATCHes the HEAD answers 404, which ends the loop, so the
-    // test fails on the PATCH count instead of hanging.
+    // Safety net: without a bound the worker loops PATCH/HEAD forever; after 50
+    // PATCHes the HEAD answers 404, which ends the loop, so the test fails on
+    // the PATCH count instead of hanging.
     var patches = 0;
     var heads = 0;
     final client = MockClient((request) async {
@@ -2124,8 +2124,8 @@ void main() {
       }
       if (request.method == 'PATCH') {
         patches++;
-        // A 500, not a 413: a 413 now halves the piece instead of spending
-        // the stalled budget, which is a different path (issue #165 review).
+        // A 500, not a 413: a 413 halves the piece instead of spending the
+        // stalled budget, which is a different path.
         return http.Response('', 500);
       }
       if (request.method == 'HEAD') {
@@ -2233,7 +2233,7 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
 
-    // Safety net as above: after 50 PATCHes the HEAD answers 404 (issue #147).
+    // Safety net as above: after 50 PATCHes the HEAD answers 404.
     var patches = 0;
     final client = MockClient((request) async {
       if (request.method == 'POST') {
@@ -2340,8 +2340,8 @@ void main() {
     await seedLocalAsset('local-1');
 
     // The server holds an unfinished upload of this checksum whose file is
-    // already whole, and the app has no row for it (issue #145). Safety net:
-    // without the fix the worker re-POSTs forever; from the 10th POST the
+    // already whole, and the app has no row for it. Safety net: a worker that
+    // never learned the length would re-POST in a loop; from the 10th POST the
     // server answers "already completed", which ends the run.
     var posts = 0;
     var heads = 0;
@@ -2390,11 +2390,10 @@ void main() {
     );
 
     expect(posts, 1);
-    // One HEAD to compare the duplicate's declared length (step 148; this
-    // answer carries none, so the upload is adopted), one before the empty
-    // completing PATCH (issue #148).
+    // One HEAD to compare the duplicate's declared length (this answer carries
+    // none, so the upload is adopted), one before the empty completing PATCH.
     expect(heads, 2);
-    expect(patches, 1); // the empty completing PATCH (issue #148), answered 500 here
+    expect(patches, 1); // the empty completing PATCH, answered 500 here
     expect(result.isSuccess, false);
     // The reservation survives so a later run can learn the outcome via HEAD.
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
@@ -2594,11 +2593,10 @@ void main() {
   });
 
   test('starts with the fresh hash when the file changed under a same-size reservation', () async {
-    // issue #174: the caller passes its cached checksum and the reservation was
-    // created from it. The bytes changed without the size changing, so the run
-    // must upload under the file's current SHA-1 on the first create, not the
-    // cached one (today the first create is stale and the run needs a 460 and a
-    // second full send to settle).
+    // The caller passes its cached checksum and the reservation was created
+    // from it. The bytes changed without the size changing, so the run must
+    // upload under the file's current SHA-1 on the first create, not the cached
+    // one.
     final (dir, file) = await tempFile(100);
     await seedLocalAsset('local-1');
     final fresh = await _sha1Of(file);
@@ -2633,7 +2631,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('does not accept a completed duplicate built from a stale cached checksum (issue #120)', () async {
+  test('does not accept a completed duplicate built from a stale cached checksum', () async {
     // The caller's cached checksum is stale and there is no reservation. The
     // server holds an asset with the stale checksum, so the create is answered
     // "already uploaded". Accepting it would report the edited file as uploaded
@@ -2678,7 +2676,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('does not accept a completed duplicate when the file cannot be re-read (issue #120)', () async {
+  test('does not accept a completed duplicate when the file cannot be re-read', () async {
     // The answer names an asset by the cached checksum, and the file cannot be
     // read to prove it is the same content. Reporting success would hide the
     // edited file exactly as the stale-checksum case did; the item must fail.
@@ -2714,7 +2712,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('a 429 too-many-unfinished-uploads defers the item without a legacy upload (issue #121)', () async {
+  test('a 429 too-many-unfinished-uploads defers the item without a legacy upload', () async {
     // The server supports RUFH and is enforcing its own cap of unfinished
     // uploads or reserved bytes; it creates nothing. The legacy path is only
     // for servers without RUFH, so the item waits for the next run.
@@ -2762,10 +2760,10 @@ void main() {
   });
 
   test('repairs the local asset checksum when the file no longer matches it', () async {
-    // issue #174: the stale value the caller passed came from the local asset
-    // row, and nothing ever recomputes it. The run that proves it stale must
-    // write the current SHA-1 back, so the next run (and the standard upload,
-    // which reads the same column) sees the right value.
+    // The stale value the caller passed came from the local asset row, and
+    // nothing ever recomputes it. The run that proves it stale must write the
+    // current SHA-1 back, so the next run (and the standard upload, which reads
+    // the same column) sees the right value.
     final (dir, file) = await tempFile(100);
     final fresh = await _sha1Of(file);
     final cached = _sha1OfBytes(List<int>.generate(100, (i) => 250 - i));
@@ -3008,7 +3006,7 @@ void main() {
       logContext: 'test',
     );
 
-    // Same answer as the legacy upload's duplicate (issue #150).
+    // Same answer as the legacy upload's duplicate.
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -3072,7 +3070,7 @@ void main() {
       logContext: 'test',
     );
 
-    // The server removed upload uuid-1; the asset is the existing one (issue #152).
+    // The server removed upload uuid-1; the asset is the existing one.
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -3107,7 +3105,7 @@ void main() {
     );
 
     // The upload id may name no asset, so it must not be reported as one; the
-    // next run's create finds the duplicate (issue #152).
+    // next run's create finds the duplicate.
     expect(result.isSuccess, false);
     expect(result.remoteAssetId, isNull);
     expect(result.errorMessage, 'Asset already uploaded');
@@ -3155,7 +3153,7 @@ void main() {
     );
 
     // ForegroundUploadService stops the run on exactly this text, as it does
-    // for the legacy upload (issue #151), and the typed flag (issue #160).
+    // for the legacy upload, and the typed flag.
     expect(result.isSuccess, false);
     expect(result.statusCode, 400);
     expect(result.errorMessage, 'Quota has been exceeded!');
@@ -3253,10 +3251,10 @@ void main() {
       logContext: 'test',
     );
 
-    // Same as a 405 on create or append: no RUFH here, fall back (issue #154).
+    // Same as a 405 on create or append: no RUFH here, fall back.
     expect(result.isLegacyFallback, true);
     // The route is gone, so the reservation is released with a DELETE before
-    // the caller retries through the legacy uploader (issue #159).
+    // the caller retries through the legacy uploader.
     expect(methods, ['HEAD', 'DELETE']);
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
     expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.legacy);
@@ -3314,7 +3312,7 @@ void main() {
       logContext: 'test',
     );
 
-    // A PATCH 405 releases the reservation and drops the row too (issue #159).
+    // A PATCH 405 releases the reservation and drops the row too.
     expect(result.isLegacyFallback, true);
     expect(methods, ['HEAD', 'PATCH', 'DELETE']);
     expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
@@ -3329,7 +3327,7 @@ void main() {
     await file.writeAsBytes(List<int>.generate(100, (i) => i));
     await seedLocalAsset('local-1');
     // A cached RUFH capability: the 404 must not switch this server to legacy
-    // for good, because a RUFH server in maintenance mode also 404s (#146).
+    // for good, because a RUFH server in maintenance mode also 404s.
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
 
@@ -4232,7 +4230,7 @@ void main() {
     expect(deletes, 1);
     expect(creates, 1);
     expect(reprDigest, 'sha=:${await _sha1Of(file)}:');
-    // issue #174: the run that finds the source changed also repairs the cache.
+    // The run that finds the source changed also repairs the cache.
     final localRow = await (db.select(db.localAssetEntity)..where((e) => e.id.equals('local-1'))).getSingle();
     expect(localRow.checksum, await _sha1Of(file));
 
@@ -4802,7 +4800,8 @@ void main() {
           preRestartPieces++;
         }
         if (patches >= 500) {
-          // Stops the pre-fix cycle so its failure is reported, not a hang.
+          // Safety net: a worker that never settles would loop forever; end
+          // the run so its failure is reported, not a hang.
           return http.Response(jsonEncode({'id': 'asset-1'}), 200);
         }
         currentOffset = start + length;

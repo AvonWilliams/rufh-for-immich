@@ -31,7 +31,7 @@ export const commandsAndQuestions = [
   PromptMediaLocationQuestions,
   PromptConfirmMoveQuestions,
   SchemaCheck,
-  // RUFH-FIX [step 181]: the fork's admin commands (issue #193)
+  // Admin commands that report and remove the resumable-upload state.
   RufhDoctorCommand,
   RufhPurgeCommand,
 ];

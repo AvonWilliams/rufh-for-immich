@@ -8,9 +8,9 @@ import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
-// RUFH-FIX [step 177]: the fork keeps its table and its migration bookkeeping in its own schema `rufh`, out of
-// Immich's `kysely_migrations`, so a stock server starts on a fork database unchanged (issue #193). Raw SQL on
-// purpose: these tests describe the database layout, not the fork's query types.
+// The fork keeps its table and its migration bookkeeping in its own schema `rufh`, separate from Immich's
+// `kysely_migrations`, so a stock server starts on a fork database unchanged. Raw SQL on purpose: these tests
+// describe the database layout, not the fork's query types.
 
 const FORK_MIGRATIONS = [
   '1792998482788-AddAssetUploadTable',
@@ -47,8 +47,8 @@ const newOwner = async (db: Kysely<DB>) => {
   return user.id;
 };
 
-// Turn a database into the layout every fork build up to rufh-v29 left behind: the table in `public`, the four fork
-// rows in Immich's `kysely_migrations`, the trigger override row, and no `rufh` schema.
+// Turn a database into the old fork layout: the table in `public`, the four fork rows in Immich's
+// `kysely_migrations`, the trigger override row, and no `rufh` schema.
 const toLegacyLayout = async (db: Kysely<DB>) => {
   if (await exists(db, 'rufh.asset_upload')) {
     await sql`ALTER TABLE "rufh"."asset_upload" SET SCHEMA "public"`.execute(db);
@@ -62,7 +62,7 @@ const toLegacyLayout = async (db: Kysely<DB>) => {
     ON CONFLICT ("name") DO NOTHING`.execute(db);
 };
 
-// inserts into the old layout's table, `public.asset_upload`
+// Inserts into the old layout's table, `public.asset_upload`.
 const insertLegacyUpload = async (db: Kysely<DB>, ownerId: string) => {
   const id = randomUUID();
   await sql`INSERT INTO "public"."asset_upload"
@@ -85,7 +85,7 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.rufh_migrations')).toBe(true);
   });
 
-  it('moves a rufh-v29 layout into the rufh schema and keeps its unfinished uploads', async () => {
+  it('moves a legacy layout into the rufh schema and keeps its unfinished uploads', async () => {
     const db = await getKyselyDB();
     await toLegacyLayout(db);
     const ownerId = await newOwner(db);
@@ -98,7 +98,7 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'public.asset_upload')).toBe(false);
     const { rows } = await sql<{ id: string }>`SELECT "id" FROM "rufh"."asset_upload"`.execute(db);
     expect(rows.map(({ id }) => id)).toEqual([uploadId]);
-    // the moved table still works for the fork: its trigger and unique rule came with it
+    // The moved table still works for the fork: its trigger and unique rule came with it.
     await sql`UPDATE "rufh"."asset_upload" SET "size" = 99 WHERE "id" = ${uploadId}`.execute(db);
     await expect(
       sql`INSERT INTO "rufh"."asset_upload"
@@ -128,7 +128,7 @@ describe('fork schema layout', () => {
   it('leaves a public asset_upload alone when the fork never recorded it', async () => {
     const db = await getKyselyDB();
     await runMigrations(db);
-    // what an upstream release could one day create under the same name
+    // What an upstream release could one day create under the same name.
     await sql`CREATE TABLE "public"."asset_upload" ("id" uuid PRIMARY KEY)`.execute(db);
 
     await runMigrations(db);
@@ -137,7 +137,7 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
 
-  // RUFH-FIX [step 181]: the state `immich-admin rufh-doctor` reports, and what `rufh-purge` removes
+  // The state `immich-admin rufh-doctor` reports, and what `rufh-purge` removes.
   it('reports the fork state, and a purge leaves nothing the next fork start cannot recreate', async () => {
     const db = await getKyselyDB();
     await runMigrations(db);
@@ -168,8 +168,8 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
 
-  // RUFH-FIX [step 181]: on the old layout the unfinished uploads are still in public.asset_upload; the doctor must
-  // count them there, not report none
+  // On the old layout the unfinished uploads are still in public.asset_upload; the doctor must count them there,
+  // not report none.
   it('reports the unfinished uploads of the old layout', async () => {
     const db = await getKyselyDB();
     await toLegacyLayout(db);

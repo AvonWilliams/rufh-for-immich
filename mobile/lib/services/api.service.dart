@@ -92,9 +92,9 @@ class ApiService {
     // Save in local database for next startup
     await Store.put(StoreKey.serverEndpoint, endpoint);
 
-    // RUFH-FIX [step 124]: only a real endpoint change can change the upload
-    // protocol. Re-probe then, and keep the cached decision if the probe is
-    // inconclusive; an unchanged URL (every warm resume) costs nothing.
+    // Only a real endpoint change can change the upload protocol. Re-probe then, and keep
+    // the cached decision if the probe is inconclusive; an unchanged URL (every warm resume)
+    // costs nothing.
     if (previousEndpoint != endpoint) {
       await UploadCapabilityService().revalidateAfterEndpointChange(previousEndpoint ?? '');
     }

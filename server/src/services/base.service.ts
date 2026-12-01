@@ -91,7 +91,7 @@ export const BASE_SERVICE_DEPENDENCIES = [
   AssetEditRepository,
   AssetFileRepository,
   AssetJobRepository,
-  // RUFH-FIX [step 15]: every service can reach the repository for unfinished uploads (nothing calls it yet)
+  // Every service can reach the repository for unfinished uploads.
   AssetUploadRepository,
   AuthChallengeRepository,
   ClusterGroupRepository,
