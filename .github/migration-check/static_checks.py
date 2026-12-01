@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 
+FORK_FOLDER = "server/src/schema/rufh-migrations/"
+
 DESTRUCTIVE = [
     (r"DROP\s+TABLE", "DROP TABLE"),
     (r"DROP\s+COLUMN", "DROP COLUMN"),
@@ -93,12 +95,15 @@ def check_tags(repo, tags):
     return report
 
 
+def fork_migrations(repo, ref):
+    return [n for n in git(repo, "ls-tree", "--name-only", ref, FORK_FOLDER).stdout.split() if n.endswith(".ts")]
+
+
 def scan_fork_migrations(repo, ref):
     """Destructive statements in the up() half of the fork's own migrations."""
-    folder = "server/src/schema/rufh-migrations/"
-    names = [n for n in git(repo, "ls-tree", "--name-only", ref, folder).stdout.split() if n.endswith(".ts")]
+    names = fork_migrations(repo, ref)
     if not names:
-        return [f"{ref}: no migration in {folder}"]
+        return [f"{ref}: no migration in {FORK_FOLDER}"]
     problems = []
     for name in names:
         body = git(repo, "show", f"{ref}:{name}").stdout
@@ -110,19 +115,21 @@ def scan_fork_migrations(repo, ref):
     return problems
 
 
-def check_ordered_setting(repo, ref):
-    proc = git(repo, "grep", "-n", "allowUnorderedMigrations", ref, "--", "server/src")
-    lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    return lines
+def check_fork_migrations(repo, tags):
+    """A fork migration that a release had must still be there under the same name."""
+    problems = []
+    for tag in tags[:-1]:
+        gone = sorted(set(fork_migrations(repo, tag)) - set(fork_migrations(repo, tags[-1])))
+        if gone:
+            problems.append(f"{tag} -> {tags[-1]}: fork migrations removed or renamed: {gone}")
+    return problems
 
 
 def main():
     repo = sys.argv[1] if len(sys.argv) > 1 else "."
     tags = [tag for tag in sys.argv[2:] if tag] or ["HEAD"]
     releases = check_tags(repo, tags)
-    problems = releases["problems"] + scan_fork_migrations(repo, "HEAD")
-    if check_ordered_setting(repo, "HEAD") == []:
-        problems.append("HEAD: allowUnorderedMigrations is not set anywhere in server/src")
+    problems = releases["problems"] + scan_fork_migrations(repo, "HEAD") + check_fork_migrations(repo, tags)
     print(json.dumps({"repo": repo, "releases": releases, "problems": problems}, indent=2))
     return 1 if problems else 0
 

@@ -622,25 +622,32 @@ export class DatabaseRepository {
   }
 
   // Removes the fork's schema, with its migration records; nothing in Immich's own schema is touched. Answers false
-  // and removes nothing when the table holds an upload that is not in `exceptIds`. The table is locked first, so no
-  // upload can start between the check and the drop.
-  dropRufhSchema(exceptIds: string[]): Promise<boolean> {
-    return this.db.transaction().execute(async (tx) => {
-      const { rows: found } = await sql<{ table: boolean }>`
-        SELECT to_regclass('rufh.asset_upload') IS NOT NULL AS "table"`.execute(tx);
-      if (found[0].table) {
-        await sql`LOCK TABLE "rufh"."asset_upload" IN ACCESS EXCLUSIVE MODE`.execute(tx);
-        const { rows } = await sql<{ count: number }>`
-          SELECT count(*)::int AS "count" FROM "rufh"."asset_upload" WHERE NOT ("id" = ANY(${exceptIds}::uuid[]))`.execute(
-          tx,
-        );
-        if (rows[0].count > 0) {
-          return false;
+  // and removes nothing when the table holds an upload that is not in `exceptIds`, or when a lock is taken right now.
+  // Every table that the drop needs is locked first and without waiting: the server's own statements take these locks
+  // in different orders, so a drop that waited for one while it held another could deadlock with an upload.
+  async dropRufhSchema(exceptIds: string[]): Promise<boolean> {
+    try {
+      return await this.db.transaction().execute(async (tx) => {
+        const { rows: found } = await sql<{ table: boolean }>`
+          SELECT to_regclass('rufh.asset_upload') IS NOT NULL AS "table"`.execute(tx);
+        if (found[0].table) {
+          await sql`LOCK TABLE "public"."user", "public"."shared_link", "rufh"."asset_upload"
+            IN ACCESS EXCLUSIVE MODE NOWAIT`.execute(tx);
+          const { rows } = await sql<{ count: number }>`SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"
+            WHERE NOT ("id" = ANY(${exceptIds}::uuid[]))`.execute(tx);
+          if (rows[0].count > 0) {
+            return false;
+          }
         }
+        await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
+        return true;
+      });
+    } catch (error: any) {
+      if (error.code === '55P03') {
+        return false;
       }
-      await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
-      return true;
-    });
+      throw error;
+    }
   }
 
   private createMigrator(): Migrator {

@@ -90,8 +90,8 @@ class RufhPieceSizer {
 
   /// A transport cut or a slow piece: halve, never below the floor.
   /// When the piece that just failed ([sent]) was shorter than the limit, such
-  /// as a file's last piece, its length is halved instead, because half the
-  /// limit could still be longer and resend it whole.
+  /// as a file's last piece, its length is halved instead: half the limit could
+  /// still be longer than the piece, which would then be resent whole.
   void shrink({int? sent}) {
     final base = sent != null && sent < _current ? sent : _current;
     _current = _clampTo(base ~/ 2, _ceiling, floor);

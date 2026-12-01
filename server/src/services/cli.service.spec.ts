@@ -85,7 +85,7 @@ describe(CliService.name, () => {
         expect(mocks.storage.unlink).not.toHaveBeenCalled();
       });
 
-      it('should remove the file and the row of an upload under its lock', async () => {
+      it('should stop and remove nothing when an upload is locked', async () => {
         mocks.database.withUuidLock.mockRejectedValue(new Error('Upload is busy'));
 
         await expect(sut.rufhPurge()).rejects.toThrow('Upload is busy');

@@ -57,7 +57,7 @@ The fork keeps everything of its own in a separate database schema, `rufh`, and 
 standard Immich starts on the same database. Your photos, videos and albums are normal Immich data. Only uploads that were
 unfinished at the switch are left behind, unused.
 
-To remove every trace of the fork, run this **while the fork image is still running**:
+To remove every trace of the fork, run this **while the fork image is still running** and no app is uploading:
 
 ```sh
 docker exec immich_server immich-admin rufh-purge          # shows what it would remove

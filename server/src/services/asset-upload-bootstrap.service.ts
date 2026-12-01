@@ -19,8 +19,8 @@ import type { JobItem } from 'src/types.js';
 // touched, never legacy partials.
 //
 // The boundary is a rollback, not a client part size (the app's parts are at most 85 MiB), and it is the same span the
-// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/constants.ts`). If a sync was still running when the host
-// died, more can be missing; the checksum at completion finds that.
+// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/constants.ts`). If the syncs were slower than the
+// data, more can be missing; the checksum at completion finds that.
 
 @Injectable()
 export class AssetUploadBootstrapService {

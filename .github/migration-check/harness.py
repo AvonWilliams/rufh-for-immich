@@ -31,6 +31,9 @@ MOVED_FORK_MIGRATIONS = {
     "1794700000000-AddAssetUploadMetadata",
 }
 
+# The most a server start cuts off an unfinished upload (UPLOAD_ROLLBACK_BYTES on the server)
+ROLLBACK_BYTES = 1024 * 1024
+
 CORE_TABLES = [
     "asset",
     "asset_exif",
@@ -303,7 +306,8 @@ def cmd_extras(args):
 
     # Unfinished upload: half the bytes, complete=false -> 201 with Location/Upload-Offset, row kept.
     # The full payload lands on disk too, so a later run can finish this upload after an upgrade.
-    payload = make_png(500, size=160)
+    # It is larger than the span a server start may cut off, so that a resume can be told from a new upload.
+    payload = make_png(500, size=1200)
     with open(os.path.join(args.outdir, "unfinished.bin"), "wb") as fh:
         fh.write(payload)
     half = len(payload) // 2
@@ -327,6 +331,7 @@ def cmd_extras(args):
     state.update(
         {
             "unfinishedLocation": unfinished_location,
+            "unfinishedSent": half,
             "unfinishedStatus": start_status,
             "mismatchStatus": status,
         }
@@ -348,6 +353,9 @@ def cmd_resume(args):
     )
     offset = int(head_hdrs.get("Upload-Offset", "0"))
     print(json.dumps({"offsetAfterUpgrade": offset, "declaredLength": len(payload)}))
+    sent = state["unfinishedSent"]
+    if not sent // ROLLBACK_BYTES * ROLLBACK_BYTES <= offset <= sent:
+        raise RuntimeError(f"the server kept {offset} of the {sent} bytes it had")
     status, _h, body = request(
         "PATCH",
         location,
@@ -617,7 +625,7 @@ def cmd_compare(args):
             return 3
         dropped = len(result["migrations"]["removed"])
         print(
-            "VERDICT: PASS - no row, file or migration removed or changed"
+            "VERDICT: PASS - no row, finished file or migration removed or changed"
             + (
                 f" ({dropped} fork migration record(s) moved out of Immich's list, as intended)"
                 if dropped

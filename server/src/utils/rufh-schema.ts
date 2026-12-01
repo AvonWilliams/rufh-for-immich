@@ -50,9 +50,17 @@ export const moveLegacyRufhLayout = async (db: Kysely<any>, logger: LoggingRepos
     }
 
     await sql`CREATE SCHEMA IF NOT EXISTS ${sql.id(RUFH_SCHEMA)}`.execute(tx);
+    // Both tables exist after a backup with the old layout was restored, or after an old-layout build ran in between.
+    // The old-layout table is the one in use; the uploads in the other are given up.
+    const { rows: both } = await sql<{ found: boolean }>`SELECT to_regclass('public.asset_upload') IS NOT NULL
+      AND to_regclass('rufh.asset_upload') IS NOT NULL AS "found"`.execute(tx);
+    if (both[0].found) {
+      const { rows: lost } = await sql<{ count: number }>`
+        SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"`.execute(tx);
+      logger.warn(`Replacing the fork's table; ${lost[0].count} unfinished upload(s) in it have to start again`);
+    }
     await sql`DO $$ BEGIN
       IF to_regclass('public.asset_upload') IS NOT NULL THEN
-        -- A table that is already there is from before a backup with the old layout was restored.
         DROP TABLE IF EXISTS "rufh"."asset_upload";
         ALTER TABLE "public"."asset_upload" SET SCHEMA "rufh";
       END IF;

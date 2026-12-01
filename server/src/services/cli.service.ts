@@ -1,6 +1,7 @@
 import { schemaDiff } from '@immich/sql-tools';
 import { Injectable } from '@nestjs/common';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { SALT_ROUNDS } from 'src/constants.js';
 import { MaintenanceAuthDto } from 'src/dtos/maintenance.dto.js';
 import { UserAdminResponseDto, mapUserAdmin } from 'src/dtos/user.dto.js';
@@ -66,8 +67,9 @@ export class CliService extends BaseService {
       await this.assetUploadRepository.remove(id, ownerId);
     };
 
-    // Uploads can start while the earlier ones are removed, so the schema goes only when no other row is left.
-    for (let round = 0; round < 5; round++) {
+    // Uploads can start while the earlier ones are removed, so the schema goes only when no other row is left. A lock
+    // that the running server holds at that moment is tried again, for 10 seconds at least.
+    for (let round = 0; round < 50; round++) {
       for (const { id, ownerId } of state.uploads) {
         if (!skipped.has(id)) {
           await this.databaseRepository.withUuidLock(id, () => removeUpload(id, ownerId));
@@ -76,9 +78,10 @@ export class CliService extends BaseService {
       if (await this.databaseRepository.dropRufhSchema(skipped.keys().toArray())) {
         return { uploads, filesRemoved, skipped: skipped.values().toArray() };
       }
+      await setTimeout(200);
       state = await this.databaseRepository.getRufhState();
     }
-    throw new Error('New uploads keep starting. Stop the uploads, then run the purge again.');
+    throw new Error('The server is busy with uploads. Stop the uploads, then run the purge again.');
   }
 
   async schemaReport(): Promise<SchemaReport> {

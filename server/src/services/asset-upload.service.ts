@@ -1093,8 +1093,8 @@ export class AssetUploadService extends BaseService {
     // so a part that is still arriving can lose everything written since the last close on a host crash, and the
     // startup round-down would then keep a tail that never reached the disk. Write callbacks run in order, so once a
     // sync resolves every byte written up to that point is durable. The interval is the span the startup pass
-    // discards. A sync still in flight when the host dies can leave more than that unproven; the checksum at
-    // completion catches it rather than storing bad bytes.
+    // discards. A sync that is slower than the data can leave more than that unproven; the checksum at completion
+    // catches it rather than storing bad bytes.
     let written = 0;
     let synced = 0;
     let syncing = false;
