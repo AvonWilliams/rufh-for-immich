@@ -16,6 +16,14 @@ Existing Immich applications continue to work normally, without needing to know 
 This is an unofficial, independently maintained fork. It is not affiliated with, endorsed by or supported by the Immich
 project. For Immich itself, see [immich.app](https://immich.app).
 
+## Contents
+
+- **About:** [Where this release stands](#where-this-release-stands) · [How we got here](#how-we-got-here) · [Why this project exists](#why-this-project-exists) · [Why resumable uploads are different](#why-resumable-uploads-are-different) · [Two independent upload pathways](#two-independent-upload-pathways) · [Compatibility](#compatibility) · [What this project adds](#what-this-project-adds)
+- **Using it:** [Installation](#installation) · [Server installation](#server-installation) · [Android installation](#android-installation) · [Reverse proxies](#reverse-proxies) · [Upgrading to a new release](#upgrading-to-a-new-release) · [Leaving the fork](#leaving-the-fork) · [Removing RUFH data completely](#removing-rufh-data-completely) · [Known limitations](#known-limitations)
+- **Trust and testing:** [Testing and release verification](#testing-and-release-verification) · [Release verification history](#release-verification-history) · [Ongoing maintenance](#ongoing-maintenance) · [Disclaimer](#disclaimer)
+- **Community:** [A contribution to the Immich community](#a-contribution-to-the-immich-community) · [Reporting problems and contributing feedback](#reporting-problems-and-contributing-feedback) · [Licence](#licence)
+- **More documents:** [Testing](rufh/TESTING.md) · [Upstream notes](rufh/UPSTREAM.md) · [Changelog](rufh/CHANGELOG.md) · [Roadmap](rufh/ROADMAP.md)
+
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
