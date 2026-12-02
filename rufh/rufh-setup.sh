@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
     --compose-dir) DIR=${2:?}; shift ;;
     --server-service) SERVER_SVC=${2:?}; shift ;;
     --db-service) DB_SVC=${2:?}; shift ;;
-    -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
   shift
@@ -69,13 +69,8 @@ for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
   if [ -f "$DIR/$name" ]; then MAIN=$DIR/$name; break; fi
 done
 [ -n "$MAIN" ] || die "no docker-compose.yml in $DIR (use --compose-dir)"
-case "$(basename "$MAIN")" in
-  compose.*) OVERRIDE=$DIR/compose.override.yaml ;;
-  *) OVERRIDE=$DIR/docker-compose.override.yml ;;
-esac
-for name in compose.override.yaml compose.override.yml docker-compose.override.yaml docker-compose.override.yml; do
-  if [ -f "$DIR/$name" ]; then OVERRIDE=$DIR/$name; break; fi
-done
+main_name=$(basename "$MAIN")
+OVERRIDE=$DIR/${main_name%.*}.override.${main_name##*.}
 ENV_FILE=$DIR/.env
 ours() { [ -f "$OVERRIDE" ] && head -1 "$OVERRIDE" | grep -q "^$MARKER"; }
 
@@ -84,7 +79,7 @@ dc config -q >/dev/null || die "docker compose cannot read the configuration in 
 
 container() { # the running container of a service, by name
   local id
-  id=$(dc ps -q "$1" 2>/dev/null | head -1)
+  id=$(dc ps -q "$1" 2>/dev/null | head -1)  # running containers only
   [ -n "$id" ] && docker inspect -f '{{.Name}}' "$id" | sed 's|^/||'
 }
 # The image of the server service in the resolved configuration (config --images also lists its dependencies).
@@ -96,15 +91,31 @@ service_image() {
 }
 configured_image() { dc config "$SERVER_SVC" 2>/dev/null | service_image; }
 main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config "$SERVER_SVC" 2>/dev/null | service_image; }
+# "<host folder>|<folder in the container>" of the server's media mount, from the resolved configuration.
+media_mount() {
+  dc config "$SERVER_SVC" 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
+    $0 == svc { inside = 1; next }
+    inside && /^  [^ ]/ { exit }
+    inside && /^ +source: / { sub(/^ +source: /, ""); gsub(/"/, ""); source = $0 }
+    inside && /^ +target: / { sub(/^ +target: /, ""); gsub(/"/, "")
+      if ($0 == "/data" || $0 == "/usr/src/app/upload") { print source "|" $0; exit } }'
+}
 image_version() { # the Immich version an image is built from
   docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"
 }
 is_fork_image() { docker run --rm --entrypoint sh "$1" -c 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
 version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
 
-env_value() { # one plain KEY=value line of .env, without running the file
+env_value() { # one plain KEY=value line of .env, without running the file; an unquoted value ends at " #"
   [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+  local value
+  value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1)
+  case "$value" in
+    \"*) value=${value#\"}; value=${value%%\"*} ;;
+    \'*) value=${value#\'}; value=${value%%\'*} ;;
+    *) value=$(printf '%s' "$value" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//') ;;
+  esac
+  printf '%s' "$value"
 }
 
 backup() {
@@ -126,7 +137,7 @@ backup() {
 wait_healthy() {
   local id status
   for _ in $(seq 1 90); do
-    id=$(dc ps -q "$SERVER_SVC" | head -1)
+    id=$(dc ps -aq "$SERVER_SVC" | head -1)  # stopped ones too, so a crash is seen at once
     if [ -n "$id" ]; then
       status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
       case "$status" in
@@ -180,6 +191,7 @@ do_install() {
   is_fork_image "$IMAGE" || die "$IMAGE is not a build of the RUFH fork"
   base=$(image_version "$IMAGE")
   current=$(docker exec "$server" sh -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1")
+  [ -n "$current" ] && [ -n "$base" ] || die "could not read the Immich version of the running server or of $IMAGE"
   echo "Running Immich: $current. The fork is based on Immich $base."
   if version_gt "$current" "$base"; then
     die "this server runs Immich $current, newer than the fork's base $base. Installing it would downgrade the database, which Immich refuses. Wait for a fork release based on $current or newer."
@@ -193,9 +205,15 @@ do_install() {
   backup
 
   say "Switching the server to $IMAGE"
+  local previous=
+  if [ -f "$OVERRIDE" ]; then previous=$(mktemp); cp "$OVERRIDE" "$previous"; fi
   printf '%s points %s at the RUFH fork. Run rufh-setup.sh uninstall to go back.\nservices:\n  %s:\n    image: %s\n' \
     "$MARKER" "$SERVER_SVC" "$SERVER_SVC" "$IMAGE" > "$OVERRIDE"
-  [ "$(configured_image)" = "$IMAGE" ] || { rm -f "$OVERRIDE"; die "Docker Compose did not pick up $(basename "$OVERRIDE"); nothing was changed"; }
+  if [ "$(configured_image)" != "$IMAGE" ]; then
+    if [ -n "$previous" ]; then mv "$previous" "$OVERRIDE"; else rm -f "$OVERRIDE"; fi
+    die "Docker Compose did not pick up $(basename "$OVERRIDE"); nothing was changed"
+  fi
+  [ -z "$previous" ] || rm -f "$previous"
   dc up -d "$SERVER_SVC"
   wait_healthy || die "the fork did not start. To go back: rufh/rufh-setup.sh uninstall (or restore the backup)."
   server=$(container "$SERVER_SVC")
@@ -204,7 +222,7 @@ do_install() {
 }
 
 do_uninstall() {
-  local server image stock base stock_tag db
+  local image stock base stock_version db mount
   image=$(configured_image)
   if ours; then
     stock=$(main_image)
@@ -215,13 +233,21 @@ do_uninstall() {
   fi
   [[ "$stock" != *rufh* ]] || die "the standard image in $(basename "$MAIN") is still a fork image ($stock)"
 
+  # Compare the real versions before anything is stopped: a tag such as v3 or release says nothing on its own.
+  base=
   if [[ "$image" == *rufh* ]]; then
-    docker image inspect "$image" >/dev/null 2>&1 && base=$(image_version "$image") || base=
+    docker image inspect "$image" >/dev/null 2>&1 && base=$(image_version "$image")
   fi
-  stock_tag=${stock##*:}
-  if [ -n "${base:-}" ] && [[ "$stock_tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] && version_gt "$base" "${stock_tag#v}"; then
-    die "the standard image $stock is older than the fork's base $base, so Immich would refuse the database. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
+  say "Fetching $stock"
+  docker image inspect "$stock" >/dev/null 2>&1 || docker pull "$stock"
+  stock_version=$(image_version "$stock")
+  [ -n "$stock_version" ] || die "could not read the Immich version of $stock"
+  if [ -n "$base" ] && version_gt "$base" "$stock_version"; then
+    die "the standard image $stock is Immich $stock_version, older than the fork's base $base, so Immich would refuse the database. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
   fi
+
+  mount=$(media_mount)
+  [ -n "$mount" ] || die "could not find the server's media folder in the Compose configuration"
 
   echo "Uninstall will: back up the database, stop $SERVER_SVC, remove the fork's unfinished uploads, partial files"
   echo "and database objects, then start standard Immich ($stock). Completed photos and videos are not touched."
@@ -233,7 +259,12 @@ do_uninstall() {
   say "Stopping the server"
   dc stop "$SERVER_SVC"
   say "Removing the fork from the database"
-  "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db"
+  if ! "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db" \
+    --upload-location "${mount%%|*}" --media-location "${mount#*|}"; then
+    say "The clean-up did not finish (see its message above); starting the server again"
+    dc start "$SERVER_SVC" || true
+    die "uninstall stopped and the fork server was started again. Your backup is in $DIR/rufh-backups."
+  fi
   if ours; then
     mv "$OVERRIDE" "$OVERRIDE.rufh-disabled-$(date -u +%Y%m%dT%H%M%SZ)"
   fi

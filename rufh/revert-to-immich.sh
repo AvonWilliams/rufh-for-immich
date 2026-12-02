@@ -47,16 +47,24 @@ while [ $# -gt 0 ]; do
     --db-name) DB_NAME=${2:?}; shift ;;
     --upload-location) UPLOAD_LOCATION_ARG=${2:?}; shift ;;
     --media-location) MEDIA_LOCATION=${2:?}; shift ;;
-    -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
   shift
 done
 
-# Reads one plain KEY=value line from the .env file, without running the file.
+# Reads one plain KEY=value line from the .env file, without running the file. An unquoted value ends at " #", as in
+# Docker Compose.
 env_value() {
   [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+  local value
+  value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1)
+  case "$value" in
+    \"*) value=${value#\"}; value=${value%%\"*} ;;
+    \'*) value=${value#\'}; value=${value%%\'*} ;;
+    *) value=$(printf '%s' "$value" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//') ;;
+  esac
+  printf '%s' "$value"
 }
 
 DB_USER=${DB_USER:-$(env_value DB_USERNAME)}
@@ -69,28 +77,21 @@ if [ -n "$UPLOAD_LOCATION" ] && [ "${UPLOAD_LOCATION#/}" = "$UPLOAD_LOCATION" ] 
   UPLOAD_LOCATION="$(cd "$(dirname "$ENV_FILE")" && pwd)/$UPLOAD_LOCATION"
 fi
 
-sql() {
-  docker exec -i "$DB_CONTAINER" psql -X -q -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$1"
-}
+psql_() { docker exec -i "$DB_CONTAINER" psql -X -q -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 "$@"; }
+sql() { psql_ -c "$1"; }
 
 docker inspect "$DB_CONTAINER" >/dev/null 2>&1 || die "no container named $DB_CONTAINER (use --db-container)"
 sql 'SELECT 1' >/dev/null || die "cannot reach database $DB_NAME as $DB_USER in $DB_CONTAINER"
 [ "$(sql "SELECT to_regclass('public.kysely_migrations') IS NOT NULL")" = t ] \
   || die "$DB_NAME in $DB_CONTAINER is not an Immich database"
 
-# Nothing else may be connected: a running server could be writing an upload while it is removed.
-others=$(sql "SELECT count(*) FROM pg_stat_activity
-  WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'")
-if [ "$others" != 0 ]; then
-  die "$others other connection(s) to $DB_NAME. Stop the Immich server first (docker compose stop immich-server)."
-fi
-
 LEGACY="'1792998482788-AddAssetUploadTable','1793045122648-AddAssetUploadVisibility','1794048433474-AddAssetUploadSharedLink','1794700000000-AddAssetUploadMetadata'"
-IFS=' ' read -r legacy_records legacy_table fork_schema fork_table < <(sql "SELECT
+state=$(sql "SELECT
   (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) || ' ' ||
   (to_regclass('public.asset_upload') IS NOT NULL) || ' ' ||
   (to_regnamespace('rufh') IS NOT NULL) || ' ' ||
   (to_regclass('rufh.asset_upload') IS NOT NULL)")
+read -r legacy_records legacy_table fork_schema fork_table <<< "$state"
 
 # A public.asset_upload table is the fork's only when the fork's migration records are there too.
 legacy=0
@@ -98,24 +99,38 @@ legacy=0
 
 if [ "$legacy" = 0 ] && [ "$fork_schema" = false ]; then
   echo "Nothing of the fork is left in $DB_NAME. Standard Immich can start on it."
+  if [ "$legacy_table" = true ]; then
+    echo "A table public.asset_upload exists without the fork's migration records, so it is not treated as the fork's"
+    echo "and is left alone."
+  fi
   exit 0
 fi
 
-uploads=()
-if [ "$fork_table" = true ]; then
-  mapfile -t rows < <(sql "SELECT id || ' ' || path FROM rufh.asset_upload ORDER BY \"createdAt\"")
-  uploads+=("${rows[@]}")
+# Stop the server first. Safety does not depend on this check (an idle server may hold no connection): the removal
+# below locks the tables and commits before any file is deleted.
+others=$(sql "SELECT count(*) FROM pg_stat_activity
+  WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'")
+if [ "$others" != 0 ]; then
+  die "$others other connection(s) to $DB_NAME. Stop the Immich server first (docker compose stop immich-server)."
 fi
-if [ "$legacy" = 1 ] && [ "$legacy_table" = true ]; then
-  mapfile -t rows < <(sql "SELECT id || ' ' || path FROM public.asset_upload ORDER BY \"createdAt\"")
-  uploads+=("${rows[@]}")
-fi
+
+# The unfinished uploads, one "<id> <path>" per line, from whichever layout is present.
+upload_query() {
+  local parts=()
+  [ "$fork_table" = true ] && parts+=("SELECT id || ' ' || path FROM rufh.asset_upload")
+  [ "$legacy" = 1 ] && [ "$legacy_table" = true ] && parts+=("SELECT id || ' ' || path FROM public.asset_upload")
+  if [ "${#parts[@]}" = 0 ]; then echo "SELECT NULL WHERE false"; return; fi
+  local IFS=$'\n'
+  printf '%s' "${parts[0]}"; [ "${#parts[@]}" = 2 ] && printf ' UNION ALL %s' "${parts[1]}"
+  echo
+}
 
 # Maps a path recorded inside the server container to the host, and only when it is an upload file named after its id
 # inside the upload folder. Prints nothing for any other path.
 host_path() {
-  local id=$1 path=$2 media rel
-  for media in ${MEDIA_LOCATION:-/data /usr/src/app/upload}; do
+  local id=$1 path=$2 media rel medias=(/data /usr/src/app/upload)
+  [ -n "$MEDIA_LOCATION" ] && medias=("$MEDIA_LOCATION")
+  for media in "${medias[@]}"; do
     media=${media%/}
     case "$path" in "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
     case "/$rel/" in */../*|*/./*) return 0 ;; esac
@@ -125,37 +140,42 @@ host_path() {
   done
 }
 
+# Prints the plan for the given "<id> <path>" lines and fills `files` with the partial files to delete.
+files=()
+plan() {
+  local row id path host count=0 outside=()
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    count=$((count + 1))
+    id=${row%% *}
+    path=${row#* }
+    if [ -z "$UPLOAD_LOCATION" ]; then echo "    $path"; continue; fi
+    host=$(host_path "$id" "$path")
+    if [ -z "$host" ]; then
+      outside+=("$path")
+    elif [ -e "$host" ]; then
+      files+=("$host")
+      echo "    $host (partial file, will be deleted)"
+    else
+      echo "    $host (no file on disk)"
+    fi
+  done <<< "$1"
+  for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
+  UPLOADS=$count
+}
+
+rows=$(sql "$(upload_query)") || die "could not read the unfinished uploads; nothing was changed"
 echo "Database: $DB_NAME in $DB_CONTAINER"
 [ "$fork_schema" = true ] && echo "- the fork's schema \"rufh\" (current layout): will be dropped"
 if [ "$legacy" = 1 ]; then
   echo "- old layout: $legacy_records fork migration record(s) in Immich's list will be removed"
   [ "$legacy_table" = true ] && echo "- old layout: the table public.asset_upload will be dropped"
 fi
-echo "- unfinished uploads: ${#uploads[@]}"
+echo "- unfinished uploads:"
+plan "$rows"
+echo "  $UPLOADS in all"
 
-files=()
-outside=()
-for row in "${uploads[@]}"; do
-  [ -n "$row" ] || continue
-  id=${row%% *}
-  path=${row#* }
-  if [ -z "$UPLOAD_LOCATION" ]; then
-    echo "    $path"
-    continue
-  fi
-  host=$(host_path "$id" "$path")
-  if [ -z "$host" ]; then
-    outside+=("$path")
-  elif [ -e "$host" ]; then
-    files+=("$host")
-    echo "    $host (partial file, will be deleted)"
-  else
-    echo "    $host (no file on disk)"
-  fi
-done
-for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
-
-if [ "${#uploads[@]}" -gt 0 ] && [ -z "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
+if [ "$UPLOADS" -gt 0 ] && [ -z "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
   die "no UPLOAD_LOCATION: give --upload-location (or --env-file), or --keep-files to leave the partial files on disk"
 fi
 
@@ -165,29 +185,58 @@ if [ "$YES" = 0 ]; then
   exit 0
 fi
 
+# One transaction: lock every table the drop touches without waiting (as immich-admin rufh-purge does), read the
+# uploads again under the lock, remove the fork's objects, commit. An upload cannot complete after this, so its partial
+# file can never become a photo; the files are deleted only once the commit has succeeded.
+locks='public."user", public.shared_link'
+[ "$fork_table" = true ] && locks="$locks, rufh.asset_upload"
+[ "$legacy" = 1 ] && [ "$legacy_table" = true ] && locks="$locks, public.asset_upload"
+legacy_sql=
+if [ "$legacy" = 1 ]; then
+  legacy_sql="DROP TABLE IF EXISTS public.asset_upload;
+DELETE FROM public.kysely_migrations WHERE name IN ($LEGACY);
+DO \$\$ BEGIN
+  IF to_regclass('public.migration_overrides') IS NOT NULL THEN
+    DELETE FROM public.migration_overrides WHERE name = 'trigger_asset_upload_updatedAt';
+  END IF;
+END \$\$;"
+fi
+removed_rows=
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+for attempt in $(seq 1 20); do
+  if removed_rows=$(psql_ 2>"$err" <<SQL
+BEGIN;
+LOCK TABLE $locks IN ACCESS EXCLUSIVE MODE NOWAIT;
+$(upload_query);
+DROP SCHEMA IF EXISTS rufh CASCADE;
+$legacy_sql
+COMMIT;
+SQL
+  ); then
+    break
+  fi
+  if grep -q 'could not obtain lock' "$err" && [ "$attempt" -lt 20 ]; then
+    sleep 1
+    continue
+  fi
+  cat "$err" >&2
+  die "the database change failed and was rolled back; nothing was changed"
+done
+
+left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
+  (to_regnamespace('rufh') IS NOT NULL)::int")
+[ "$left" = 0 ] || die "something of the fork is still in the database"
+
+files=()
+plan "$removed_rows" >/dev/null
 if [ "$KEEP_FILES" = 0 ]; then
   for file in "${files[@]}"; do
     rm -f -- "$file"
   done
 fi
-
-legacy_sql=
-if [ "$legacy" = 1 ]; then
-  legacy_sql="DROP TABLE IF EXISTS public.asset_upload;
-    DELETE FROM public.kysely_migrations WHERE name IN ($LEGACY);
-    DO \$\$ BEGIN
-      IF to_regclass('public.migration_overrides') IS NOT NULL THEN
-        DELETE FROM public.migration_overrides WHERE name = 'trigger_asset_upload_updatedAt';
-      END IF;
-    END \$\$;"
-fi
-sql "BEGIN; DROP SCHEMA IF EXISTS rufh CASCADE; $legacy_sql COMMIT;" >/dev/null
-
-left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-  (to_regnamespace('rufh') IS NOT NULL)::int")
-[ "$left" = 0 ] || die "something of the fork is still in the database"
 removed=${#files[@]}
 [ "$KEEP_FILES" = 1 ] && removed=0
 echo
-echo "Removed ${#uploads[@]} unfinished upload(s), $removed partial file(s) and the fork's database objects."
+echo "Removed $UPLOADS unfinished upload(s), $removed partial file(s) and the fork's database objects."
 echo "Now change the server image to the standard Immich image of the fork's base release or newer, and start it."

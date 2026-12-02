@@ -637,12 +637,17 @@ revert_check() {
     && table=rufh.asset_upload
   files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT path FROM $table")
   [ -n "$files_before" ] || { echo "$name FAIL: no unfinished upload to revert" >&2; exit 3; }
-  log "the script refuses while the server is connected"
+  # A session of our own stands in for a connected server, so the refusal does not depend on the pool's idle timeout.
+  log "the script refuses while something else is connected"
+  docker exec -d "$DB" psql -U postgres -d immich -c "SELECT pg_sleep(60) /* rufh-migtest-hold */"
+  sleep 2
   if revert --yes > "$OUT/$name-refused.txt" 2>&1; then
-    cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script ran while the server was up" >&2; exit 3
+    cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script ran while another session was connected" >&2; exit 3
   fi
   grep -q "Stop the Immich server first" "$OUT/$name-refused.txt" \
     || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: no refusal message" >&2; exit 3; }
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+    WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" >/dev/null
   docker rm -f "$SERVER" >/dev/null
   fp "$name-before"
   log "the dry run changes nothing"
@@ -656,10 +661,12 @@ revert_check() {
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL AND NOT EXISTS
     (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt')" | grep -qx t \
     || { echo "$name FAIL: the rufh schema or the old trigger override is left" >&2; exit 3; }
+  local seen
   for f in $files_before; do
-    if docker run --rm --label "$LABEL" -v "$VOL_UPLOAD":/data --entrypoint test "$DB_IMAGE" -e "$f"; then
-      echo "$name FAIL: $f still on disk after the revert" >&2; exit 3
-    fi
+    # Any answer but "absent" fails, so a check that could not look never passes.
+    seen=$(docker run --rm --label "$LABEL" -v "$VOL_UPLOAD":/data --entrypoint sh "$DB_IMAGE" \
+      -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' _ "$f") || seen="error"
+    [ "$seen" = absent ] || { echo "$name FAIL: $f is $seen after the revert" >&2; exit 3; }
   done
   revert | grep -q "Nothing of the fork is left" || { echo "$name FAIL: a second run still finds fork objects" >&2; exit 3; }
   log "standard Immich starts on the reverted database"
