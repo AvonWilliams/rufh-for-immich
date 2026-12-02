@@ -105,7 +105,8 @@ This provides several important benefits:
   requests.
 - **Error checking:** After a cut, the application and the server agree on the confirmed offset before anything more is
   sent, and the server checks the whole file's checksum when it completes. A mismatch can be recovered instead of
-  starting again. TCP and TLS already detect damage within one connection; this covers what happens between connections.
+  starting again. Underneath HTTP, TCP already checks every packet in transit and rejects and resends damaged ones; that
+  protects a single connection, and resuming covers what happens when the connection is lost.
 
 The result is a far more reliable way to transfer large media files into an existing Immich library, and the same
 benefits apply to every upload the RUFH application sends, small or large.
@@ -254,7 +255,7 @@ The objective is to keep the implementation close to upstream Immich rather than
 independent codebase.
 
 Maintaining this deployment is an ongoing commitment, not a one-off experiment. We use this exact build on our own family
-server and Android phones.
+server, with Android phones on the immich-RUFH application and an iPhone on the official Immich application.
 
 The exact Immich base version and RUFH release tag are documented for every published release.
 
@@ -340,8 +341,8 @@ This table is intended to be updated as verified release records become availabl
 
 ## Installation
 
-**Back up your database before installing or upgrading.** If you can, back up your entire Immich setup, including the
-media library, before you consider this upgrade.
+**Back up your database before installing or upgrading.** If you can, also back up the whole machine Immich runs on,
+for example a snapshot of the Proxmox container or virtual machine, before you consider this upgrade.
 
 Use Immich's documented backup procedure. For example:
 
