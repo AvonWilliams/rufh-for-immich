@@ -622,14 +622,17 @@ scenario_p5() {
   log "P5 done: results under $OUT"
 }
 
+# The upload volume's folder on the host is readable by root only, as on a CI runner.
 revert() {
-  "$HERE/../../rufh/revert-to-immich.sh" --env-file /dev/null --db-container "$DB" --db-user postgres --db-name immich \
+  local sudo=()
+  [ "$(id -u)" = 0 ] || sudo=(sudo -n)
+  "${sudo[@]}" "$HERE/../../rufh/revert-to-immich.sh" --env-file /dev/null --db-container "$DB" --db-user postgres --db-name immich \
     --upload-location "$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_UPLOAD")" "$@"
 }
 
 # rufh/revert-to-immich.sh takes a database back to standard Immich without the fork's image, on either layout.
 revert_check() {
-  local name=$1 table=public.asset_upload files_before mount f
+  local name=$1 table=public.asset_upload files_before f
   [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regclass('rufh.asset_upload') IS NOT NULL")" = t ] \
     && table=rufh.asset_upload
   files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT path FROM $table")
@@ -653,9 +656,10 @@ revert_check() {
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL AND NOT EXISTS
     (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt')" | grep -qx t \
     || { echo "$name FAIL: the rufh schema or the old trigger override is left" >&2; exit 3; }
-  mount=$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_UPLOAD")
   for f in $files_before; do
-    if [ -e "$mount/${f#/data/}" ]; then echo "$name FAIL: $f still on disk after the revert" >&2; exit 3; fi
+    if docker run --rm --label "$LABEL" -v "$VOL_UPLOAD":/data --entrypoint test "$DB_IMAGE" -e "$f"; then
+      echo "$name FAIL: $f still on disk after the revert" >&2; exit 3
+    fi
   done
   revert | grep -q "Nothing of the fork is left" || { echo "$name FAIL: a second run still finds fork objects" >&2; exit 3; }
   log "standard Immich starts on the reverted database"

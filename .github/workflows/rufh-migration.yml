@@ -232,14 +232,15 @@ jobs:
             ${{ runner.temp }}/migtest/*/schema-check.txt
 
   # The fork keeps its table and migration records in its own schema, so a standard server starts on a fork database
-  # by switching the image alone. P2 and P3 need a build with the old layout and are skipped without one.
+  # by switching the image alone, and rufh/revert-to-immich.sh removes the fork without its image (P7). P2 and P3 need a
+  # build with the old layout and are skipped without one.
   scenario-p:
     name: Way back to standard Immich (${{ matrix.scenario }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        scenario: [P1, P2, P3, P4, P5, P6]
+        scenario: [P1, P2, P3, P4, P5, P6, P7]
     permissions:
       contents: read
       packages: read
