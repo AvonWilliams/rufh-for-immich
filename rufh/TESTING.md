@@ -155,7 +155,7 @@ The Android application has its own verification process.
 
 The check detects whether a `///` comment has ended up associated with a different declaration.
 
-On a branch push it compares the Dart files changed since the previous branch tip. On a release tag it compares every
+On a branch push it compares the Dart files modified since the previous branch tip. On a release tag it compares every
 Immich Dart file the fork modifies with the Immich release the fork is based on. A manual run from a branch has no
 previous tip, and the check reports itself as skipped there.
 

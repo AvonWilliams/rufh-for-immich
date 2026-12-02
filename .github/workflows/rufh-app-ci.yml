@@ -32,7 +32,7 @@ jobs:
       # A doc comment must stay on the declaration it described. A branch push compares with the previous tip. A
       # release tag compares with the Immich release the fork is based on (.github/rufh-upstream-base), fetched from
       # Immich, so every Immich Dart file the fork modifies is checked.
-      # Skipped for a manual run, a new branch, or a previous tip that a force-push made unreachable.
+      # Skipped for a manual run from a branch, a new branch, or a previous tip that a force-push made unreachable.
       - name: Check doc comments stay on their declarations
         env:
           BEFORE: ${{ github.event.before }}
