@@ -225,6 +225,16 @@ These operations are designed to leave completed Immich media untouched.
 Take a database backup first. Purge must be performed while the RUFH server image is running and no application is
 uploading, before switching back to standard Immich. Standard Immich should be started immediately afterwards.
 
+### Install and uninstall scripts
+
+`rufh/rufh-setup.sh` installs or removes the fork on a Docker Compose setup. Install checks the running Immich version
+against the fork's base, backs up the database and sets the server image through a `docker-compose.override.yml`.
+Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.sh` and starts standard Immich.
+
+`rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
+It removes unfinished uploads and their partial files, the `rufh` schema and, on databases from early pre-release builds,
+the fork's table and migration records in Immich's own schema.
+
 ## 8. Testing as an architectural safeguard
 
 The implementation is accompanied by a substantial test suite.

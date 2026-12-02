@@ -15,6 +15,51 @@ Existing Immich applications continue to work normally, without needing to know 
 This is an unofficial, independently maintained fork. It is not affiliated with, endorsed by or supported by the Immich
 project. For Immich itself, see [immich.app](https://immich.app).
 
+## Where this release stands
+
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
+release** ▸ _next: iOS_ ▸ _next: upstream_
+
+## How we got here
+
+Big videos did not upload reliably. One dropped connection and the whole file started again from zero. Behind a
+Cloudflare tunnel it was worse: anything over 100 MB in one request was refused, so a long video could never arrive at
+all. Rather than build something of our own, we took the resumable upload work already proposed to Immich, brought it up
+to date, tested it hard and fixed what we found, one small, testable step at a time.
+
+1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
+   [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). Good work that had sat unmerged.
+2. **Up to date (October 2026).** The proposal no longer merged cleanly and its checks failed, so before anything else we
+   moved it onto current Immich, resolved the conflicts and got the checks passing again. We keep doing this. Since
+   November 2026 we rebase only onto Immich releases, never unreleased code; this release is on Immich v3.4.2.
+3. **Kept apart (October 2026).** Everything had to keep working for the standard apps, the website and the command line
+   tool, which know nothing about resumable uploads. Testing showed it did not: a half-finished upload looked like a
+   finished photo to them, and the command line tool could even delete the local copy of a file the server only had half
+   of. Unfinished uploads now live in a table of their own and become normal photos only when they are complete. We
+   considered filtering them out of every query instead, but a separate table was the only way that nothing else in
+   Immich needs to know unfinished uploads exist.
+4. **Error correction (October 2026).** First a plain upload working from start to finish on a real server: start it,
+   cut it off, resume it, finish it and check the file is identical byte for byte. Then the tunnel, measured rather than
+   guessed: a 150 MB request was refused, a 1 GB file in 20 MB parts arrived intact, and a request running for about two
+   minutes was cut. Then the repairs testing found: locks, writing to disk, sizes, duplicates, Live Photos, shared links,
+   storage quota and server clocks.
+5. **Hardening (November 2026).** What happens when the power goes out mid-upload, when two requests collide, when
+   someone else tries to touch your upload, or when a file is not the size it claimed to be. Recovery from checksum
+   mismatches, limits on unfinished uploads per user and per shared link, and upload metrics. Each is its own small fix
+   with its own test.
+6. **Android app (October to November 2026).** The Immich Android app with a resumable upload path: it asks the server
+   first, falls back to the normal upload when the answer is no, makes its parts smaller after a cut, and picks up again
+   after the app is killed. Tested on a real phone, and in daily use on our own Immich server since November 2026.
+7. **Way back (November to December 2026).** The fork's data moved into its own database schema, so standard Immich
+   starts on a fork database. Added `rufh-doctor`, `rufh-purge`, checks that prove the way back before every release,
+   and the scripts that install and remove the fork.
+8. **Release gates (December 2026).** An image is published only after the server and app tests have passed on its
+   commit and the upgrade and way-back checks have passed on that exact image.
+9. **First public release (December 2026).** This repository, with the documentation and the test descriptions.
+
+Next: an iOS build, final upload limits per user and per shared link, and, we hope, resumable uploads in Immich itself.
+See the [roadmap](rufh/ROADMAP.md) and the [changelog](rufh/CHANGELOG.md).
+
 ## Why this project exists
 
 Immich is designed to manage large personal photo and video libraries. However, transferring large files reliably can
@@ -236,7 +281,8 @@ The code, release history, known limitations and test documentation are publicly
 The intention is to make this work useful to the wider Immich community and, hopefully, accelerate the eventual
 adoption of native resumable uploads.
 
-If Immich implements this functionality natively, that would be the preferred long-term outcome.
+If Immich implements this functionality natively, that would be the preferred long-term outcome. Anyone is welcome to
+pick the work up.
 
 ## Testing and release verification
 
@@ -305,6 +351,24 @@ Installing the fork upgrades your database to the Immich release the fork is bas
 undo that upgrade: you cannot return to an Immich release older than the fork's base, including the one you came from,
 except by restoring the backup you took above.
 
+#### With the setup script
+
+On the Docker host, in the folder that holds Immich's `docker-compose.yml` and `.env`, download the two scripts of the
+release you are installing and run the install:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/immich-chunked-uploads-rufh-aw/<release-tag>/rufh/rufh-setup.sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/immich-chunked-uploads-rufh-aw/<release-tag>/rufh/revert-to-immich.sh
+chmod +x rufh-setup.sh revert-to-immich.sh
+./rufh-setup.sh install --tag <release-tag>
+```
+
+It checks that your Immich is not newer than the fork's base, backs up the database into `rufh-backups/`, writes a
+`docker-compose.override.yml` that sets the server image, and restarts the server. Your own `docker-compose.yml` and
+`.env` are not changed. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to do.
+
+#### By hand
+
 1. Start from the `docker-compose.yml` and `.env` of the Immich release the fork is based on, so the database, Redis and
    machine-learning images match that release. Changing only the server image can leave a database image that the server
    will not start against.
@@ -358,6 +422,25 @@ going back then means restoring the backup.
 
 Returning to standard Immich is designed to be straightforward.
 
+### With the setup script
+
+Stop backups in the immich-RUFH application first, then, in the folder with `docker-compose.yml`:
+
+```sh
+./rufh-setup.sh uninstall
+```
+
+It backs up the database into `rufh-backups/`, stops the server, removes the fork's unfinished uploads, their partial
+files and everything the fork added to the database, takes away the override that set the fork's image, and starts
+standard Immich again. Completed photographs and videos are not touched. If the standard image your compose file names is
+older than the fork's base, it stops and says so before changing anything.
+
+It does not need the fork's image to start, so it also works when the fork no longer starts on the database.
+`./revert-to-immich.sh` on its own does only the database and file clean-up, with the server stopped; without
+`--yes` it shows what it would remove and changes nothing.
+
+### By hand
+
 1. Back up your database.
 2. Stop backups in the immich-RUFH application. An upload still in progress when the server changes will start again
    from the beginning with the standard upload.
@@ -379,7 +462,7 @@ Standard Immich does not remove them, and may list the partial files as untracke
 ### Removing RUFH data completely
 
 Purge before you switch back. Once standard Immich has been upgraded to a newer release, the RUFH image may no longer
-start against that database, so you may not be able to come back to purge.
+start against that database; `./revert-to-immich.sh` then does the same clean-up without it.
 
 Take a database backup first. Run the commands while the RUFH server image is still running and no application is
 uploading. `immich_server` is the default container name; use yours if you changed it.
@@ -450,7 +533,7 @@ We take responsibility for investigating unintended side effects caused by our c
 outside the dedicated upload endpoints.
 
 Issues relating exclusively to existing Immich functionality, with no connection to the RUFH implementation, should be
-reported to the official Immich project instead.
+reported to the official Immich project instead. Please do not report problems with this fork to the Immich team.
 
 When reporting a problem, please include:
 

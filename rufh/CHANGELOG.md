@@ -14,7 +14,7 @@
   - per-upload locks that cannot exhaust the database;
   - bounded waits;
   - caps on unfinished uploads per user and per shared link;
-  - safe startup after a crash;
+  - after a crash, startup rolls each unfinished upload back to its last confirmed point;
   - upload metrics.
 - **Android app:**
   - chunked, resumable backup with automatic fallback to the normal upload;
@@ -23,4 +23,6 @@
   - logs that say what happened.
 - **Leaving the fork:**
   - the fork's data is in its own database schema, so standard Immich starts on a fork database by switching the image;
-  - `immich-admin rufh-doctor` and `immich-admin rufh-purge`.
+  - `immich-admin rufh-doctor` and `immich-admin rufh-purge`;
+  - `rufh/rufh-setup.sh` to install and uninstall the fork on a Docker Compose setup, with a database backup first;
+  - `rufh/revert-to-immich.sh` to remove the fork from the database without its image.
