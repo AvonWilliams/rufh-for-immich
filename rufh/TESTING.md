@@ -403,6 +403,27 @@ Every added line is reviewed by hand and by separate independent reads.
 
 These reviews are additional safeguards and do not replace the automated tests.
 
+### 4.4 Stocked library with real applications
+
+**Purpose:** Show that switching a well-used server to the fork and back loses nothing, and that real applications keep
+uploading through every switch.
+
+A standard Immich installation, set up from Immich's own Compose file with machine learning, is filled with a varied
+library: photos with dates, places, cameras, ratings, keywords and descriptions; RAW, HEIC, JXL, AVIF and WebP files;
+videos in several formats; live and motion photos; XMP sidecars; albums (shared and empty); favourites, archive, trash,
+a locked folder, tags, stacks, shared links, a partner share, a memory, people and faces, and an external library. It is
+then switched to the fork with `rufh-setup.sh install`, back with `rufh-setup.sh uninstall`, and to the fork again. A
+second run starts from an earlier pre-release build, upgrades to the release by changing the image, and goes back to
+standard Immich. Before each switch, uploads are left unfinished on purpose; after each switch, new files are uploaded
+from the official Immich application and from immich-RUFH on an Android device, including large videos whose
+connection is cut and resumed.
+
+**PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
+changed; every original file matches its stored checksum and downloads intact for every user; only the unfinished
+uploads and their files are removed on the way back; both applications finish their backups after each switch.
+
+**FAIL:** Any of these is not met.
+
 ---
 
 ## 5. Physical Android device testing

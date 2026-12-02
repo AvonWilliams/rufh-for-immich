@@ -230,9 +230,12 @@ The Android application, published as immich-RUFH, adds the client-side resumabl
 
 It:
 
-- Checks server capability before selecting the upload method.
+- Checks the server's capability when the app starts, and selects the upload method from that. After you install the
+  fork on your server, restart the app once so that it starts using resumable uploads; until then it keeps using
+  standard uploads, which still work.
 - Uses RUFH when supported.
-- Automatically falls back to standard uploads when RUFH is unavailable.
+- Automatically falls back to standard uploads when RUFH is unavailable, file by file and without a restart, for
+  example after the server goes back to standard Immich.
 - Resumes interrupted uploads using the server's confirmed offset.
 - Installs alongside the official Immich application.
 - Maintains its own application data.
@@ -380,7 +383,8 @@ The Immich server must be running when you start it, so that its version can be 
 not newer than the fork's base, backs up the database into `rufh-backups/`, writes an
 override file beside your compose file (`docker-compose.override.yml`, or `compose.override.yaml` beside a
 `compose.yaml`) that sets the server image, and restarts the server. Your own `docker-compose.yml` and
-`.env` are not changed. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
+`.env` are not changed. If immich-RUFH is already running on a phone, restart it afterwards so that it starts using
+resumable uploads. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
 do.
 
 #### By hand
@@ -514,6 +518,12 @@ the server. Anything that had not yet been uploaded remains on your phone.
   deployment.
 - A proxy can still cut a long chunk mid-transfer. If this happens, the application resumes from the server's offset and
   sends smaller chunks after the cut.
+- The application checks what the server supports when it starts. After the server is switched to the fork, restart
+  the application once to start using resumable uploads.
+- If the connection drops during a backup, the uploads that were in progress are marked as failed and are retried the
+  next time the application starts, as in the official Immich application; immich-RUFH then resumes each one from the
+  server's offset instead of starting again. This follows the official application's behaviour, and the fork will
+  follow if Immich changes it.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
