@@ -310,7 +310,12 @@ unowned_rows() {
 if ! checked=$(unowned_rows "$removed_rows"); then
   echo "The fork's database objects are removed, but the partial files could not be checked against the library, so" >&2
   echo "none was deleted. These were the fork's unfinished uploads; delete a file only if no photo in Immich uses it:" >&2
-  while IFS= read -r row; do [ -n "$row" ] && printf '    %s\n' "${row#* }" >&2; done <<< "$removed_rows"
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    rel=$(media_path "${row%% *}" "${row#* }")
+    if [ -n "$rel" ] && [ -n "$UPLOAD_LOCATION" ]; then printf '    %s/%s\n' "$UPLOAD_LOCATION" "$rel" >&2
+    else printf '    %s\n' "${row#* }" >&2; fi
+  done <<< "$removed_rows"
   exit 2
 fi
 removed_rows=$checked
@@ -318,7 +323,7 @@ removed_rows=$checked
 files=()
 PROBE_FAILED=0
 plan "$removed_rows" >/dev/null
-[ "$PROBE_FAILED" = 0 ] || echo "Could not look into the upload location again; trying to delete every listed file." >&2
+[ "$PROBE_FAILED" = 0 ] || echo "Could not look into the upload location again; every listed file is treated as present." >&2
 removed=0
 if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
   left_files=$(in_media "" 'for f; do rm -f -- "/media/$f"; [ -e "/media/$f" ] && echo "$f"; done; exit 0' "${files[@]}") \

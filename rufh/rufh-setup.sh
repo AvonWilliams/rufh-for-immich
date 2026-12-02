@@ -158,6 +158,11 @@ env_value() { # one plain KEY=value line of .env, without running the file; an u
   printf '%s' "$value"
 }
 
+backup_note() { # where the backup of this run is, when one was taken
+  [ "$BACKUP" = 0 ] && return 0
+  printf ' The backup taken before this %s is the newest file in %s.' "$ACTION" "$DIR/rufh-backups"
+}
+
 backup() {
   [ "$BACKUP" = 1 ] || { echo "Database backup skipped (--no-backup)."; return 0; }
   local db user name file
@@ -309,13 +314,14 @@ do_uninstall() {
     3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
     2)
       echo "STOP: the database was changed but its state could not be checked (see the message above). The server is" >&2
-      echo "stopped and was not started again. Your backup is in $DIR/rufh-backups." >&2
+      echo "stopped and was not started again." >&2
+      echo "$(backup_note)" >&2
       exit 2
       ;;
     *)
       say "The clean-up stopped before changing the database (see its message above); starting the server again"
       dc start "$SERVER_SVC" || true
-      die "uninstall stopped and the fork server was started again. Your backup is in $DIR/rufh-backups."
+      die "uninstall stopped and the fork server was started again.$(backup_note)"
       ;;
   esac
   if ours; then
@@ -324,7 +330,7 @@ do_uninstall() {
   say "Starting standard Immich"
   dc up -d "$SERVER_SVC"
   if ! wait_healthy || refused_by_immich; then
-    die "standard Immich did not start cleanly; see the log above. Your backup is in $DIR/rufh-backups."
+    die "standard Immich did not start cleanly; see the log above.$(backup_note)"
   fi
   say "Uninstalled. Standard Immich is running. Replace the immich-RUFH app with the official Immich app."
 }
