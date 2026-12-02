@@ -11,6 +11,7 @@
 #   ./run.sh P4           Immich's documented database backup and restore
 #   ./run.sh P5           immich-admin rufh-doctor and rufh-purge
 #   ./run.sh P6           Immich's restore from the web UI, of a fork backup and of a standard backup
+#   ./run.sh P7           rufh/revert-to-immich.sh: back to standard Immich without the fork's image, on both layouts
 #   ./run.sh static       checks of the migration files only
 #   ./run.sh smoke <url>  upload smoke test against a stack that this script has seeded
 #   ./run.sh down         remove every rufh-migtest object
@@ -621,12 +622,87 @@ scenario_p5() {
   log "P5 done: results under $OUT"
 }
 
+revert() {
+  "$HERE/../../rufh/revert-to-immich.sh" --env-file /dev/null --db-container "$DB" --db-user postgres --db-name immich \
+    --upload-location "$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_UPLOAD")" "$@"
+}
+
+# rufh/revert-to-immich.sh takes a database back to standard Immich without the fork's image, on either layout.
+revert_check() {
+  local name=$1 table=public.asset_upload files_before mount f
+  [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regclass('rufh.asset_upload') IS NOT NULL")" = t ] \
+    && table=rufh.asset_upload
+  files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT path FROM $table")
+  [ -n "$files_before" ] || { echo "$name FAIL: no unfinished upload to revert" >&2; exit 3; }
+  log "the script refuses while the server is connected"
+  if revert --yes > "$OUT/$name-refused.txt" 2>&1; then
+    cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script ran while the server was up" >&2; exit 3
+  fi
+  grep -q "Stop the Immich server first" "$OUT/$name-refused.txt" \
+    || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: no refusal message" >&2; exit 3; }
+  docker rm -f "$SERVER" >/dev/null
+  fp "$name-before"
+  log "the dry run changes nothing"
+  revert | tee "$OUT/$name-dry.txt" | sed 's/^/    /'
+  grep -q "Dry run: nothing was changed" "$OUT/$name-dry.txt" || { echo "$name FAIL: no dry run" >&2; exit 3; }
+  fp "$name-dry"
+  $PY compare --before "$name-before" --after "$name-dry" --verdict identical
+  log "revert"
+  revert --yes | tee "$OUT/$name-revert.txt" | sed 's/^/    /'
+  [ "$(layout)" = "0 false false" ] || { echo "$name FAIL: fork objects left: $(layout)" >&2; exit 3; }
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL AND NOT EXISTS
+    (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt')" | grep -qx t \
+    || { echo "$name FAIL: the rufh schema or the old trigger override is left" >&2; exit 3; }
+  mount=$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_UPLOAD")
+  for f in $files_before; do
+    if [ -e "$mount/${f#/data/}" ]; then echo "$name FAIL: $f still on disk after the revert" >&2; exit 3; fi
+  done
+  revert | grep -q "Nothing of the fork is left" || { echo "$name FAIL: a second run still finds fork objects" >&2; exit 3; }
+  log "standard Immich starts on the reverted database"
+  start_server "$STOCK"
+  stock_clean
+  fp "$name-stock"
+  local removed=()
+  for f in $files_before; do removed+=(--removed-file "${f#/data/}"); done
+  $PY compare --before "$name-before" --after "$name-stock" --verdict no-loss "${removed[@]}"
+  log "and the fork starts on it again, with a new schema"
+  swap "$TARGET_IMAGE"
+  expect_layout new
+  $PY smoke --url "$BASE"
+}
+
+scenario_p7() {
+  log "P7: rufh/revert-to-immich.sh, $TARGET -> $STOCK without the fork's image"
+  check_disk 5
+  fresh_stack
+  pull "$TARGET_IMAGE"
+  pull "$STOCK"
+  start_db; start_redis
+  start_server "$TARGET_IMAGE"
+  seed
+  $PY extras --url "$BASE"
+  expect_layout new
+  revert_check p7
+  if [ -n "$OLD" ]; then
+    log "P7 on the old layout of $OLD"
+    fresh_stack
+    pull "$FORK:$OLD"
+    start_db; start_redis
+    start_server "$FORK:$OLD"
+    seed
+    $PY extras --url "$BASE"
+    expect_layout legacy
+    revert_check p7-legacy
+  fi
+  log "P7 done: results under $OUT"
+}
+
 need_images() {
   [ -n "$FORK" ] && [ -n "$TARGET" ] || { echo "set MIGTEST_FORK and MIGTEST_TARGET" >&2; exit 2; }
 }
 
 case "${1:-}" in
-  A|B|R2|P1|P2|P3|P4|P5|P6) need_images ;;
+  A|B|R2|P1|P2|P3|P4|P5|P6|P7) need_images ;;
 esac
 case "${1:-}" in
   B|R2) [ -n "${2:-}" ] || { echo "usage: $0 $1 <tag>" >&2; exit 2; } ;;
@@ -643,8 +719,9 @@ case "${1:-}" in
   P4) scenario_p4 ;;
   P5) scenario_p5 ;;
   P6) scenario_p6 ;;
+  P7) scenario_p7 ;;
   static) shift; python3 "$HERE/static_checks.py" "${1:-$HERE/../..}" "${@:2}" ;;
   smoke) $PY smoke --url "${2:-$BASE}" ;;
   down) teardown; echo "rufh-migtest objects removed" ;;
-  *) echo "usage: $0 {A|B <tag>|R2 <tag>|P1|P2|P3|P4|P5|P6|static|smoke [url]|down}" >&2; exit 2 ;;
+  *) echo "usage: $0 {A|B <tag>|R2 <tag>|P1|P2|P3|P4|P5|P6|P7|static|smoke [url]|down}" >&2; exit 2 ;;
 esac

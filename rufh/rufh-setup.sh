@@ -1,0 +1,258 @@
+#!/usr/bin/env bash
+# Installs or removes the RUFH fork on an Immich Docker Compose installation. Run it on the Docker host, from the folder
+# that holds Immich's docker-compose.yml and .env.
+#
+#   rufh/rufh-setup.sh                      asks what to do
+#   rufh/rufh-setup.sh status               shows which server runs and what the fork has in the database
+#   rufh/rufh-setup.sh install --tag TAG    backs up the database, then switches the server to the fork's release TAG
+#   rufh/rufh-setup.sh uninstall            backs up the database, stops the server, removes everything the fork added
+#                                           (rufh/revert-to-immich.sh) and starts standard Immich again
+#
+# Install writes one file next to your docker-compose.yml, docker-compose.override.yml (or compose.override.yaml), that
+# sets the server image. Your own compose file and .env are not changed. Uninstall renames that file away.
+#
+# Options:
+#   --tag TAG              the fork release to install, for example rufh-v30
+#   --image REF            the full image to install instead of --tag
+#   --yes                  do not ask before each step
+#   --no-backup            skip the database backup (not recommended)
+#   --compose-dir DIR      the folder with docker-compose.yml and .env (default: the current folder)
+#   --server-service NAME  the server's service name (default immich-server)
+#   --db-service NAME      the database's service name (default database)
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPOSITORY=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server
+MARKER='# rufh-setup:'
+ACTION=
+TAG=
+IMAGE=
+YES=0
+BACKUP=1
+DIR=$PWD
+SERVER_SVC=immich-server
+DB_SVC=database
+
+die() { echo "STOP: $*" >&2; exit 1; }
+say() { printf '\n== %s\n' "$*"; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    install|uninstall|status) ACTION=$1 ;;
+    --tag) TAG=${2:?}; shift ;;
+    --image) IMAGE=${2:?}; shift ;;
+    --yes) YES=1 ;;
+    --no-backup) BACKUP=0 ;;
+    --compose-dir) DIR=${2:?}; shift ;;
+    --server-service) SERVER_SVC=${2:?}; shift ;;
+    --db-service) DB_SVC=${2:?}; shift ;;
+    -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument $1 (see --help)" ;;
+  esac
+  shift
+done
+
+DIR=$(cd "$DIR" && pwd)
+dc() { docker compose --project-directory "$DIR" "$@"; }
+
+confirm() {
+  [ "$YES" = 1 ] && return 0
+  local answer
+  read -r -p "$1 [y/N] " answer < /dev/tty
+  case "$answer" in y|Y|yes|YES) return 0 ;; *) echo "Stopped; nothing more was changed."; exit 1 ;; esac
+}
+
+# The compose file Docker Compose loads by default, and the override file it loads beside it.
+MAIN=
+for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+  if [ -f "$DIR/$name" ]; then MAIN=$DIR/$name; break; fi
+done
+[ -n "$MAIN" ] || die "no docker-compose.yml in $DIR (use --compose-dir)"
+case "$(basename "$MAIN")" in
+  compose.*) OVERRIDE=$DIR/compose.override.yaml ;;
+  *) OVERRIDE=$DIR/docker-compose.override.yml ;;
+esac
+for name in compose.override.yaml compose.override.yml docker-compose.override.yaml docker-compose.override.yml; do
+  if [ -f "$DIR/$name" ]; then OVERRIDE=$DIR/$name; break; fi
+done
+ENV_FILE=$DIR/.env
+ours() { [ -f "$OVERRIDE" ] && head -1 "$OVERRIDE" | grep -q "^$MARKER"; }
+
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 (docker compose) is needed"
+dc config -q >/dev/null || die "docker compose cannot read the configuration in $DIR"
+
+container() { # the running container of a service, by name
+  local id
+  id=$(dc ps -q "$1" 2>/dev/null | head -1)
+  [ -n "$id" ] && docker inspect -f '{{.Name}}' "$id" | sed 's|^/||'
+}
+# The image of the server service in the resolved configuration (config --images also lists its dependencies).
+service_image() {
+  awk -v svc="  $SERVER_SVC:" '
+    $0 == svc { inside = 1; next }
+    inside && /^  [^ ]/ { exit }
+    inside && /^    image: / { sub(/^    image: /, ""); gsub(/"/, ""); print; exit }'
+}
+configured_image() { dc config "$SERVER_SVC" 2>/dev/null | service_image; }
+main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config "$SERVER_SVC" 2>/dev/null | service_image; }
+image_version() { # the Immich version an image is built from
+  docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"
+}
+is_fork_image() { docker run --rm --entrypoint sh "$1" -c 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
+version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+
+env_value() { # one plain KEY=value line of .env, without running the file
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+backup() {
+  [ "$BACKUP" = 1 ] || { echo "Database backup skipped (--no-backup)."; return 0; }
+  local db user name file
+  db=$(container "$DB_SVC") || true
+  [ -n "$db" ] || die "the database service $DB_SVC is not running; start it (docker compose up -d $DB_SVC)"
+  user=$(env_value DB_USERNAME)
+  name=$(env_value DB_DATABASE_NAME)
+  mkdir -p "$DIR/rufh-backups"
+  file=$DIR/rufh-backups/immich-before-rufh-$ACTION-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+  say "Backing up the database to $file"
+  docker exec "$db" pg_dump --clean --if-exists --dbname="${name:-immich}" --username="${user:-postgres}" | gzip > "$file"
+  gzip -t "$file" && [ "$(gzip -dc "$file" | head -c 100000 | grep -c 'PostgreSQL database dump')" -ge 1 ] \
+    || die "the backup in $file is not a database dump; nothing was changed"
+  echo "Backup written ($(du -h "$file" | cut -f1)). Restore it as Immich's documentation describes if you need to."
+}
+
+wait_healthy() {
+  local id status
+  for _ in $(seq 1 90); do
+    id=$(dc ps -q "$SERVER_SVC" | head -1)
+    if [ -n "$id" ]; then
+      status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
+      case "$status" in
+        healthy) echo "The server is up."; return 0 ;;
+        exited|dead) break ;;
+      esac
+    fi
+    sleep 5
+  done
+  echo "The server did not become healthy. Its last log lines:" >&2
+  dc logs --tail 40 "$SERVER_SVC" >&2 || true
+  return 1
+}
+
+refused_by_immich() {
+  dc logs "$SERVER_SVC" 2>&1 | grep -E "Migrations failed|Downgrades are not supported|previously executed migration"
+}
+
+do_status() {
+  local server image
+  image=$(configured_image)
+  server=$(container "$SERVER_SVC") || true
+  echo "Compose folder: $DIR"
+  echo "Server image:   $image"
+  if ours; then echo "Override:       $(basename "$OVERRIDE") (written by this script)"; fi
+  if [ -n "$server" ]; then
+    echo "Server:         running as $server"
+    if docker exec "$server" sh -c 'command -v immich-admin >/dev/null' && is_fork_image "$image"; then
+      docker exec "$server" immich-admin rufh-doctor || true
+    fi
+  else
+    echo "Server:         not running"
+  fi
+}
+
+do_install() {
+  local server current base
+  [ -n "$IMAGE" ] || {
+    if [ -z "$TAG" ] && [ "$YES" = 0 ]; then read -r -p "Fork release tag to install (for example rufh-v30): " TAG < /dev/tty; fi
+    [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give the release tag, for example --tag rufh-v30"
+    IMAGE=$REPOSITORY:$TAG
+  }
+  if [ -f "$OVERRIDE" ] && ! ours; then
+    die "$(basename "$OVERRIDE") already exists and was not written by this script. Set the server image in it to $IMAGE yourself, as the README describes."
+  fi
+  server=$(container "$SERVER_SVC") || true
+  [ -n "$server" ] || die "the Immich server is not running; start it first, so its version can be checked"
+
+  say "Fetching $IMAGE"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
+  is_fork_image "$IMAGE" || die "$IMAGE is not a build of the RUFH fork"
+  base=$(image_version "$IMAGE")
+  current=$(docker exec "$server" sh -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1")
+  echo "Running Immich: $current. The fork is based on Immich $base."
+  if version_gt "$current" "$base"; then
+    die "this server runs Immich $current, newer than the fork's base $base. Installing it would downgrade the database, which Immich refuses. Wait for a fork release based on $current or newer."
+  fi
+
+  echo
+  echo "Install will: back up the database, write $(basename "$OVERRIDE") so $SERVER_SVC uses $IMAGE,"
+  echo "and restart the server on it. It upgrades the database to Immich $base; going back to an older Immich"
+  echo "afterwards needs the backup."
+  confirm "Continue?"
+  backup
+
+  say "Switching the server to $IMAGE"
+  printf '%s points %s at the RUFH fork. Run rufh-setup.sh uninstall to go back.\nservices:\n  %s:\n    image: %s\n' \
+    "$MARKER" "$SERVER_SVC" "$SERVER_SVC" "$IMAGE" > "$OVERRIDE"
+  [ "$(configured_image)" = "$IMAGE" ] || { rm -f "$OVERRIDE"; die "Docker Compose did not pick up $(basename "$OVERRIDE"); nothing was changed"; }
+  dc up -d "$SERVER_SVC"
+  wait_healthy || die "the fork did not start. To go back: rufh/rufh-setup.sh uninstall (or restore the backup)."
+  server=$(container "$SERVER_SVC")
+  docker exec "$server" immich-admin rufh-doctor || true
+  say "Installed. Install the immich-RUFH Android app from the releases page to use resumable uploads."
+}
+
+do_uninstall() {
+  local server image stock base stock_tag db
+  image=$(configured_image)
+  if ours; then
+    stock=$(main_image)
+  elif [[ "$image" == *rufh* ]]; then
+    die "the server image ($image) is set in your own compose files, not by this script. Change it back to the standard Immich image there, then run uninstall again to clean the database."
+  else
+    stock=$image
+  fi
+  [[ "$stock" != *rufh* ]] || die "the standard image in $(basename "$MAIN") is still a fork image ($stock)"
+
+  if [[ "$image" == *rufh* ]]; then
+    docker image inspect "$image" >/dev/null 2>&1 && base=$(image_version "$image") || base=
+  fi
+  stock_tag=${stock##*:}
+  if [ -n "${base:-}" ] && [[ "$stock_tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] && version_gt "$base" "${stock_tag#v}"; then
+    die "the standard image $stock is older than the fork's base $base, so Immich would refuse the database. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
+  fi
+
+  echo "Uninstall will: back up the database, stop $SERVER_SVC, remove the fork's unfinished uploads, partial files"
+  echo "and database objects, then start standard Immich ($stock). Completed photos and videos are not touched."
+  echo "Stop backups in the immich-RUFH app first: an upload in progress starts again from the beginning."
+  confirm "Continue?"
+  backup
+
+  db=$(container "$DB_SVC") || die "the database service $DB_SVC is not running"
+  say "Stopping the server"
+  dc stop "$SERVER_SVC"
+  say "Removing the fork from the database"
+  "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db"
+  if ours; then
+    mv "$OVERRIDE" "$OVERRIDE.rufh-disabled-$(date -u +%Y%m%dT%H%M%SZ)"
+  fi
+  say "Starting standard Immich"
+  dc up -d "$SERVER_SVC"
+  if ! wait_healthy || refused_by_immich; then
+    die "standard Immich did not start cleanly; see the log above. Your backup is in $DIR/rufh-backups."
+  fi
+  say "Uninstalled. Standard Immich is running. Replace the immich-RUFH app with the official Immich app."
+}
+
+if [ -z "$ACTION" ]; then
+  echo "1) status   2) install the RUFH fork   3) uninstall it and go back to standard Immich"
+  read -r -p "Choose 1, 2 or 3: " choice < /dev/tty
+  case "$choice" in 1) ACTION=status ;; 2) ACTION=install ;; 3) ACTION=uninstall ;; *) die "no choice made" ;; esac
+fi
+
+case "$ACTION" in
+  status) do_status ;;
+  install) do_install ;;
+  uninstall) do_uninstall ;;
+esac
