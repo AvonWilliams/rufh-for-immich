@@ -1,6 +1,7 @@
 # Immich with Resumable Uploads (RUFH)
 
-An independently maintained Immich fork adding chunked, resumable uploads for large photos and videos.
+An independently maintained Immich fork adding chunked, RUFH resumable uploads for large photos and videos and for poor
+connections.
 
 [Server Releases](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/releases) · [Source Code](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw) · [Report an Issue](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/issues)
 
@@ -24,8 +25,8 @@ release** ▸ _next: iOS_ ▸ _next: upstream_
 
 Big videos did not upload reliably. One dropped connection and the whole file started again from zero. Behind a
 Cloudflare tunnel it was worse: anything over 100 MB in one request was refused, so a long video could never arrive at
-all. Rather than build something of our own, we took the resumable upload work already proposed to Immich, brought it up
-to date, tested it hard and fixed what we found, one small, testable step at a time.
+all. Rather than build something of our own, or rely on complicated private VPN setups, we took the resumable upload
+work already proposed to Immich, brought it up to date, tested it hard and fixed what we found, one small, testable step at a time.
 
 1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
    [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). Good work that had sat unmerged.
@@ -57,7 +58,7 @@ to date, tested it hard and fixed what we found, one small, testable step at a t
    commit and the upgrade and way-back checks have passed on that exact image.
 9. **First public release (December 2026).** This repository, with the documentation and the test descriptions.
 
-Next: an iOS build, final upload limits per user and per shared link, and, we hope, resumable uploads in Immich itself.
+Next: an iOS build tested on a real iPhone, not only the Simulator, final upload limits per user and per shared link, and, we hope, resumable uploads in Immich itself.
 See the [roadmap](rufh/ROADMAP.md) and the [changelog](rufh/CHANGELOG.md).
 
 ## Why this project exists
@@ -65,7 +66,7 @@ See the [roadmap](rufh/ROADMAP.md) and the [changelog](rufh/CHANGELOG.md).
 Immich is designed to manage large personal photo and video libraries. However, transferring large files reliably can
 become difficult when the server is accessed through restrictive network infrastructure.
 
-A common example is a self-hosted Immich installation behind a Cloudflare Tunnel.
+A common example is a self-hosted Immich installation, used by a family or an organisation, behind a Cloudflare Tunnel.
 
 Cloudflare's commonly encountered 100 MB request-body limit means that an individual request containing a larger video
 cannot pass through the proxy successfully. A long video may therefore fail to upload even though the Immich server
@@ -88,7 +89,7 @@ method is vulnerable to interruptions and infrastructure limitations encountered
 A conventional upload sends a file as one complete request. If that request fails near the end, the client may need to
 send the entire file again.
 
-RUFH divides the transfer into smaller parts.
+RUFH divides the transfer into smaller parts, called appends.
 
 The server maintains the upload's progress and the client can continue from the last confirmed offset. If a connection
 is interrupted, the client does not have to start from zero.
@@ -102,8 +103,12 @@ This provides several important benefits:
   upload.
 - **Large video support:** Files larger than the maximum permitted individual request can be transferred in multiple
   requests.
+- **Error checking:** After a cut, the application and the server agree on the confirmed offset before anything more is
+  sent, and the server checks the whole file's checksum when it completes. A mismatch can be recovered instead of
+  starting again. TCP and TLS already detect damage within one connection; this covers what happens between connections.
 
-The result is a more reliable way to transfer large media files into an existing Immich library.
+The result is a far more reliable way to transfer large media files into an existing Immich library, and the same
+benefits apply to every upload the RUFH application sends, small or large.
 
 ## Two independent upload pathways
 
@@ -214,7 +219,8 @@ The application is based on Immich's Android application, with the additional up
 iOS support is an area of development and testing, but it is not currently an officially supported application release.
 
 The resumable upload pathway has been exercised in an iPhone Simulator, including interrupted-upload recovery and Live
-Photo handling.
+Photo handling, against a real server through a real Cloudflare tunnel. Every function tested there worked as expected.
+The iOS application shares the Android application's upload code.
 
 However, simulator testing is not equivalent to testing on a physical iPhone.
 
@@ -247,7 +253,8 @@ This involves:
 The objective is to keep the implementation close to upstream Immich rather than allowing it to become an increasingly
 independent codebase.
 
-Maintaining this deployment is an ongoing commitment, not a one-off experiment.
+Maintaining this deployment is an ongoing commitment, not a one-off experiment. We use this exact build on our own family
+server and Android phones.
 
 The exact Immich base version and RUFH release tag are documented for every published release.
 
@@ -306,7 +313,7 @@ Additional checks include:
 - Private pre-release checks against historical database layouts.
 - Scanning published artifacts for private development information.
 - Manual code review and independent review.
-- Real-device Android upload testing.
+- Real-device Android upload testing, including deliberate failures and error injection.
 - Production deployment monitoring and upload reconciliation.
 - Experimental iOS simulator testing.
 
@@ -333,7 +340,8 @@ This table is intended to be updated as verified release records become availabl
 
 ## Installation
 
-**Back up your database before installing or upgrading.**
+**Back up your database before installing or upgrading.** If you can, back up your entire Immich setup, including the
+media library, before you consider this upgrade.
 
 Use Immich's documented backup procedure. For example:
 
@@ -400,7 +408,8 @@ It appears separately as immich-RUFH.
 
 Log in using your existing Immich server address and account.
 
-The official application can remain installed alongside it.
+The official application can remain installed alongside it. At a minimum, turn its backup off or force-stop it, and
+ideally archive it, so that the two applications do not back up the same photos at the same time.
 
 ### Reverse proxies
 
@@ -501,8 +510,8 @@ Your completed library remains on the server. Anything that had not yet been upl
 
 - Android is the currently supported application. iOS remains under development and is not yet supported for general
   deployment.
-- A proxy can still cut a long chunk mid-transfer. The application resumes from the server's offset and sends smaller
-  chunks after a cut.
+- A proxy can still cut a long chunk mid-transfer. If this happens, the application resumes from the server's offset and
+  sends smaller chunks after the cut.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72 hours
   of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
