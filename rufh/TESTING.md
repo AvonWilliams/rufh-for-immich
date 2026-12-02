@@ -155,7 +155,10 @@ The Android application has its own verification process.
 
 The check detects whether a `///` comment has ended up associated with a different declaration.
 
-**PASS:** All documentation comments remain correctly positioned.
+It compares the Dart files changed since the previous branch tip, so it runs on branch pushes. A release tag and a
+manual run have no previous tip, and the check reports itself as skipped there.
+
+**PASS:** All documentation comments in the changed files remain correctly positioned.
 
 **FAIL:** A comment has moved to a different declaration.
 
@@ -323,7 +326,8 @@ The image that users receive is therefore the same image that passed the automat
 ### 3.7 Running the checks yourself
 
 These commands create their own disposable containers and never touch an existing Immich installation. You need Docker,
-Python 3 and about 10 GB of free disk space on the disk that holds Docker's data (the script checks only `/`):
+Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on the disk that holds Docker's data (the
+script checks only `/`):
 
 ```sh
 export MIGTEST_FORK=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server MIGTEST_TARGET=<release tag>

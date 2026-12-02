@@ -54,7 +54,7 @@ at a time.
    [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). Good work that had sat unmerged.
 2. **Up to date (October 2026).** The proposal no longer merged cleanly and its checks failed, so before anything else
    we moved it onto current Immich, resolved the conflicts and got the checks passing again. We keep doing this. Since
-   November 2026 we rebase only onto Immich releases, never unreleased code; this release is on Immich v3.4.2.
+   November 2026 we rebase only onto Immich releases, never unreleased code; this build is on Immich v3.4.2.
 3. **Kept apart (October 2026).** Everything had to keep working for the standard apps, the website and the command line
    tool, which know nothing about resumable uploads. Testing showed it did not: a half-finished upload looked like a
    finished photo to them, and the command line tool could even delete the local copy of a file the server only had half
@@ -141,7 +141,7 @@ This provides several important benefits:
   protects a single connection, and resuming covers what happens when the connection is lost.
 
 The result is a far more reliable way to transfer large media files into an existing Immich library, and the same
-benefits apply to every upload the RUFH application sends, small or large.
+benefits apply to every upload the RUFH application sends through the resumable path, small or large.
 
 ## Two independent upload pathways
 
@@ -305,7 +305,7 @@ every release candidate:
 | Layer                  | Verification                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Server                 | Formatting, lint, types, unit tests, database tests, API generation and 58 upload end-to-end tests |
-| Android                | Doc-comment placement, formatting, static analysis and full unit test suite                        |
+| Android                | Formatting, static analysis and full unit test suite, plus doc-comment placement on branch pushes  |
 | Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility¹ |
 
 ¹ Upgrade from and rollback to the previous RUFH release run from the second release onwards; the first release has no
@@ -374,7 +374,8 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 ./rufh-setup.sh install --tag <release-tag>
 ```
 
-It checks that your Immich is not newer than the fork's base, backs up the database into `rufh-backups/`, writes a
+The Immich server must be running when you start it, so that its version can be read. It checks that your Immich is
+not newer than the fork's base, backs up the database into `rufh-backups/`, writes a
 `docker-compose.override.yml` that sets the server image, and restarts the server. Your own `docker-compose.yml` and
 `.env` are not changed. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
 do.
@@ -390,8 +391,8 @@ do.
    image: ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server:<release-tag>
    ```
 
-   Pin the release tag, for example `rufh-v30`. Do not use `release` or `latest`: they move to each new release, which
-   may be based on a newer Immich and will upgrade the database the next time you pull.
+   Pin the release tag, for example `rufh-v30`. Do not use `release`: it moves to each new release, which may be
+   based on a newer Immich and will upgrade the database the next time you pull.
 
 3. Stop the old server, then pull and start the new one:
 
@@ -415,9 +416,10 @@ immich-RUFH. Log in using your existing Immich server address and account.
 
 ### Reverse proxies
 
-Your reverse proxy or firewall must allow `PATCH`, `HEAD` and `OPTIONS` requests on `/api/upload` and pass the
-`Upload-*` headers. If they are blocked, the application falls back to the standard upload, and files larger than the
-proxy's request limit will still fail.
+Your reverse proxy or firewall must allow `POST`, `PATCH`, `DELETE`, `HEAD` and `OPTIONS` requests on `/api/upload` and
+the paths below it, and pass all of the application's request headers, including `Upload-*`, `Repr-Digest` and
+`X-Immich-*`. If they are blocked, resumable uploads fail or fall back to the standard upload, and files larger than
+the proxy's request limit will still fail.
 
 ### Upgrading to a new release
 
