@@ -156,8 +156,8 @@ The Android application has its own verification process.
 The check detects whether a `///` comment has ended up associated with a different declaration.
 
 On a branch push it compares the Dart files changed since the previous branch tip. On a release tag it compares every
-Dart file the fork changes with the Immich release the fork is based on. A manual run has no previous tip, and the check
-reports itself as skipped there.
+Immich Dart file the fork modifies with the Immich release the fork is based on. A manual run from a branch has no
+previous tip, and the check reports itself as skipped there.
 
 **PASS:** All documentation comments in the changed files remain correctly positioned.
 
@@ -420,7 +420,8 @@ connection is cut and resumed.
 
 **PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
 changed; every original file matches its stored checksum and downloads intact for every user; only the unfinished
-uploads and their files are removed on the way back; both applications finish their backups after each switch.
+uploads and their files are removed on the way back; after each switch, both applications upload new files and
+immich-RUFH finishes its backups.
 
 **FAIL:** Any of these is not met.
 

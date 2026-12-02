@@ -521,9 +521,8 @@ the server. Anything that had not yet been uploaded remains on your phone.
 - The application checks what the server supports when it starts. After the server is switched to the fork, restart
   the application once to start using resumable uploads.
 - If the connection drops during a backup, the uploads that were in progress are marked as failed and are retried the
-  next time the application starts, as in the official Immich application; immich-RUFH then resumes each one from the
-  server's offset instead of starting again. This follows the official application's behaviour, and the fork will
-  follow if Immich changes it.
+  next time the application starts. This is the official Immich application's behaviour, and the fork will follow if
+  Immich changes it. immich-RUFH then resumes each upload from the server's offset instead of starting again.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
