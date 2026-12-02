@@ -76,7 +76,7 @@ RUFH introduces separate endpoints using the `application/partial-upload` protoc
 | `POST /api/upload/{id}/truncate` | Shorten the upload to a given offset, the recovery step after a checksum mismatch |
 | `OPTIONS /api/upload`            | Capability check: the server's upload limits                                      |
 
-The server accepts IETF draft interop versions up to 8.
+The server is built for IETF draft interop versions 3 to 8. It does not reject a later version number.
 
 The client creates an upload, transfers data in parts and completes the upload.
 
@@ -217,12 +217,13 @@ Displays what would be removed.
 immich-admin rufh-purge --yes
 ```
 
-Removes unfinished uploads, their associated files and the RUFH database schema.
+Removes unfinished uploads, their files inside Immich's upload folder and the RUFH database schema. A file recorded
+outside the upload folder is listed and left untouched.
 
 These operations are designed to leave completed Immich media untouched.
 
-Purge must be performed while the RUFH server image is running and no application is uploading. Standard Immich should be
-started again immediately afterwards.
+Take a database backup first. Purge must be performed while the RUFH server image is running and no application is
+uploading, before switching back to standard Immich. Standard Immich should be started immediately afterwards.
 
 ## 8. Testing as an architectural safeguard
 

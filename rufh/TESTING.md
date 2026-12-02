@@ -43,7 +43,7 @@ These tests run against the exact source commit intended for release.
 
 **Purpose:** Ensure workflow dependencies are pinned to exact commits.
 
-Every GitHub Action used by the fork's workflows must reference a specific commit rather than a floating version or
+Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating version or
 branch.
 
 **PASS:** All actions are pinned to exact commits.
@@ -248,7 +248,7 @@ After each image switch, the harness compares the before-and-after state.
 
 **PASS if:** The data remains intact.
 
-The harness prints:
+The harness prints a line beginning:
 
 ```text
 VERDICT: PASS - no row, finished file or migration removed or changed
@@ -274,7 +274,7 @@ The startup check fails if the logs contain:
 
 ### 3.4 Migration integrity checks
 
-Before running the scenarios, a static check verifies:
+Alongside the scenarios, a separate static check verifies:
 
 - Each migration list is in the correct order.
 - Every migration has a corresponding file.
@@ -285,17 +285,17 @@ This is intended to prevent accidental database incompatibility from being intro
 
 ### 3.5 Upgrade and rollback scenarios
 
-| ID  | Scenario                                                  | What it verifies                                                                                                                                                                          |
-| --- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A   | Standard Immich → RUFH                                    | Standard Immich can upgrade to the fork without data loss, followed by a successful smoke test.                                                                                           |
-| B   | Previous RUFH → current RUFH                              | The previous release upgrades successfully and unfinished uploads resume.                                                                                                                 |
-| R2  | Current RUFH → previous RUFH                              | Rolling back by switching the image loses no data, provided neither release introduces a migration.                                                                                       |
-| P1  | RUFH → standard Immich → RUFH                             | Standard Immich starts cleanly and the unfinished upload can subsequently complete.                                                                                                       |
-| P2  | Old database layout → new layout → standard Immich → RUFH | The historical pre-release database layout is migrated and remains usable.                                                                                                                |
-| P3  | Interrupted layout migration                              | Killing the server during migration causes no data loss, and the next start completes the migration.                                                                                      |
-| P4  | Backup and restore                                        | Immich's documented backup and restore procedure works.                                                                                                                                   |
-| P5  | Doctor and purge                                          | `rufh-doctor` identifies unfinished uploads; `rufh-purge` removes only unfinished uploads, their files and the RUFH schema. Standard Immich then starts and RUFH can recreate its schema. |
-| P6  | Web interface restore                                     | Immich's web UI can restore a RUFH backup and a standard Immich backup.                                                                                                                   |
+| ID  | Scenario                                                  | What it verifies                                                                                                                                                                                               |
+| --- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A   | Standard Immich → RUFH                                    | Standard Immich can upgrade to the fork without data loss, followed by a successful smoke test.                                                                                                                |
+| B   | Previous RUFH → current RUFH                              | The previous release upgrades successfully and unfinished uploads resume.                                                                                                                                      |
+| R2  | Current RUFH → previous RUFH                              | Rolling back by switching the image loses no data, provided neither release introduces a migration.                                                                                                            |
+| P1  | RUFH → standard Immich → RUFH                             | Standard Immich starts cleanly and the unfinished upload can subsequently complete.                                                                                                                            |
+| P2  | Old database layout → new layout → standard Immich → RUFH | The historical pre-release database layout is migrated and remains usable.                                                                                                                                     |
+| P3  | Interrupted layout migration                              | Killing the server during migration causes no data loss, and the next start completes the migration.                                                                                                           |
+| P4  | Backup and restore                                        | Immich's documented backup and restore procedure works.                                                                                                                                                        |
+| P5  | Doctor and purge                                          | `rufh-doctor` identifies unfinished uploads; `rufh-purge` removes only unfinished uploads, their files in the upload folder and the RUFH schema. Standard Immich then starts and RUFH can recreate its schema. |
+| P6  | Web interface restore                                     | The steps of Immich's web restore work for a RUFH backup and a standard Immich backup.                                                                                                                         |
 
 These tests cover more than normal forward upgrades. They deliberately test switching between implementations,
 recovering unfinished uploads and returning to standard Immich.
@@ -321,7 +321,8 @@ The image that users receive is therefore the same image that passed the automat
 
 ### 3.7 Running the checks yourself
 
-You need Docker, Python 3 and about 10 GB of free disk space:
+These commands create their own disposable containers and never touch an existing Immich installation. You need Docker,
+Python 3 and about 10 GB of free disk space on the disk that holds Docker's data (the script checks only `/`):
 
 ```sh
 export MIGTEST_FORK=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server MIGTEST_TARGET=<release tag>
@@ -329,8 +330,12 @@ export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
 
-Replace `P1` with any scenario above. Every container, volume and network the checks create is named `rufh-migtest*`;
-`.github/migration-check/run.sh down` removes them.
+Replace `P1` with `A`, `P4`, `P5` or `P6`. `B` and `R2` take the previous release tag as an argument, for example
+`run.sh B rufh-v30`. `P2` and `P3` need the private pre-release image; without it they print `SKIPPED` and exit
+successfully.
+
+Every long-lived container, volume and network the checks create is named `rufh-migtest*`; short-lived helper containers
+remove themselves. `.github/migration-check/run.sh down` removes the rest.
 
 ---
 
@@ -394,7 +399,7 @@ During the test, the server endpoint was switched several times while uploads we
 - Every upload used the expected chunked pathway.
 - All assets became active.
 - Stored file sizes matched the sizes declared by the application.
-- Stored checksums matched the values declared by the application.
+- Stored checksums matched the values declared by the application (checked on two of the assets).
 - No unexplained errors appeared in the server or application logs.
 
 All criteria were met. The application stopped once during the test; on the next run it resumed all three open uploads

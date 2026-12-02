@@ -250,7 +250,10 @@ The first three testing layers run automatically for every release candidate:
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Server                 | Formatting, lint, types, unit tests, database tests, API generation and 58 upload end-to-end tests |
 | Android                | Doc-comment placement, formatting, static analysis and full unit test suite                        |
-| Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility  |
+| Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility¹ |
+
+¹ Upgrade from and rollback to the previous RUFH release run from the second release onwards; the first release has no
+earlier release to test against.
 
 Additional checks include:
 
@@ -261,8 +264,9 @@ Additional checks include:
 - Production deployment monitoring and upload reconciliation.
 - Experimental iOS simulator testing.
 
-The release workflow builds the server image once, tests that image, publishes it and verifies that the published image
-digest matches the tested image.
+The release workflow builds the server image once, runs the server and Android tests on the release commit, runs the
+migration checks against the built image, publishes that same image and verifies that the published image digest matches
+the tested image.
 
 A failed automated release gate prevents publication.
 
@@ -294,20 +298,39 @@ docker exec -t immich_postgres pg_dump --clean --if-exists --dbname=<DB_DATABASE
 
 ### Server installation
 
-Use the normal Immich Docker Compose deployment and change the server image to:
-
-```yaml
-image: ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server:<release-tag>
-```
-
 Each release identifies the Immich version on which it is based. Use it on a server running that Immich release or an
 older one. Never install it over a newer Immich release.
+
+Installing the fork upgrades your database to the Immich release the fork is based on. Changing the image back does not
+undo that upgrade: you cannot return to an Immich release older than the fork's base, including the one you came from,
+except by restoring the backup you took above.
+
+1. Start from the `docker-compose.yml` and `.env` of the Immich release the fork is based on, so the database, Redis and
+   machine-learning images match that release. Changing only the server image can leave a database image that the server
+   will not start against.
+2. Change the server image to the exact release tag:
+
+   ```yaml
+   image: ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server:<release-tag>
+   ```
+
+   Pin the release tag, for example `rufh-v30`. Do not use `release` or `latest`: they move to each new release, which may
+   be based on a newer Immich and will upgrade the database the next time you pull.
+
+3. Stop the old server, then pull and start the new one:
+
+   ```sh
+   docker compose pull && docker compose up -d
+   ```
+
+> **Important:** Never point two different server builds at the same database simultaneously. Stop one before starting
+> the other.
 
 ### Android installation
 
 Download the APK from the [RUFH releases page](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/releases).
 
-Allow installation from the relevant source and install the application.
+Allow your browser or file manager to install unknown apps, then open the downloaded APK.
 
 It appears separately as immich-RUFH.
 
@@ -315,14 +338,33 @@ Log in using your existing Immich server address and account.
 
 The official application can remain installed alongside it.
 
-> **Important:** Never point two different server builds at the same database simultaneously.
+### Reverse proxies
+
+Your reverse proxy or firewall must allow `PATCH`, `HEAD` and `OPTIONS` requests on `/api/upload` and pass the `Upload-*`
+headers. If they are blocked, the application falls back to the standard upload, and files larger than the proxy's
+request limit will still fail.
+
+### Upgrading to a new release
+
+1. Back up your database.
+2. Read the release notes for the new release's Immich base version, and update the other Compose images if the base has
+   changed.
+3. Change the server image to the new release tag, then pull and start it.
+
+A new release may apply Immich migrations. After that, the previous release may no longer start against the database;
+going back then means restoring the backup.
 
 ## Leaving the fork
 
 Returning to standard Immich is designed to be straightforward.
 
-1. Change the server image back to the standard Immich image of the same release or a newer compatible release.
-2. Restart the server.
+1. Back up your database.
+2. Stop backups in the immich-RUFH application. An upload still in progress when the server changes will start again
+   from the beginning with the standard upload.
+3. If you want to remove the fork's unfinished uploads, do it now, while the RUFH image is still running (see below).
+4. Change the server image back to the standard Immich image of the fork's base release or a newer release, never an
+   older one.
+5. Restart the server.
 
 The fork stores its additional database information in the separate `rufh` schema and does not add entries to Immich's
 own migration list.
@@ -331,12 +373,16 @@ Standard Immich can therefore start against the same database without requiring 
 
 Your completed photographs, videos and albums remain normal Immich data.
 
-Only unfinished RUFH uploads are left behind and become unused when switching to standard Immich.
+If you do not purge, the `rufh` schema, its unfinished upload records and their partial files stay behind unused.
+Standard Immich does not remove them, and may list the partial files as untracked files.
 
 ### Removing RUFH data completely
 
-If you want to remove the fork's unfinished uploads and database schema, use the following commands while the RUFH server
-image is still running and no application is uploading.
+Purge before you switch back. Once standard Immich has been upgraded to a newer release, the RUFH image may no longer
+start against that database, so you may not be able to come back to purge.
+
+Take a database backup first. Run the commands while the RUFH server image is still running and no application is
+uploading. `immich_server` is the default container name; use yours if you changed it.
 
 First, inspect what would be removed:
 
@@ -350,11 +396,13 @@ Then, if you are certain:
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-This removes unfinished uploads, their associated files and the RUFH database schema.
+This removes unfinished uploads, their files inside Immich's upload folder and the RUFH database schema. A file recorded
+outside the upload folder is listed and left untouched.
 
 It does not remove completed photographs or videos.
 
-Switch back to standard Immich immediately afterwards. The running RUFH server will no longer find its schema.
+Switch back to standard Immich immediately afterwards. Until you do, the running RUFH server cannot accept resumable
+uploads, and its storage-usage job and integrity check fail.
 
 To inspect the fork's current data at any time:
 
@@ -373,7 +421,9 @@ Your completed library remains on the server. Anything that had not yet been upl
 - A proxy can still cut a long chunk mid-transfer. The application resumes from the server's offset and sends smaller
   chunks after a cut.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72 hours
-  of inactivity.
+  of inactivity (the default, set by `backup.upload.maxAgeHours`).
+- Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
+  for your largest files.
 - A server process handles at most five concurrent resumable upload requests. Additional requests receive a
   try-again-later response. A small number of very slow transfers can therefore temporarily restrict other resumable
   uploads, although the rest of Immich continues working.
