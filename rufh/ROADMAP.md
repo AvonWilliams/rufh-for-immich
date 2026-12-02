@@ -4,7 +4,8 @@ No dates: each step ships when it has been tested.
 
 ## Now
 
-- Chunked, resumable uploads for the server and the Android app, rebased onto Immich releases.
+- RUFH, resumable uploads for the server and the Android app, rebased onto Immich releases.
+- Proxy limitation mitigations so that large uploads survive all environments and always remain resumable.
 - The way back to standard Immich, checked before every release.
 
 ## Next
