@@ -26,7 +26,7 @@
 #                             recognised from the recorded paths)
 #
 # Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 2 the database was changed
-# but the result could not be checked (run again without --yes to see the state); 3 the database was reverted but some
+# but the result could not be checked (the message says what to look at); 3 the database was reverted but some
 # partial files could not be deleted (they are listed).
 
 set -euo pipefail
@@ -134,7 +134,8 @@ upload_query() {
     && parts+=("SELECT u.id || ' ' || u.path FROM public.asset_upload u WHERE $unowned")
   if [ "${#parts[@]}" = 0 ]; then echo "SELECT NULL WHERE false"; return; fi
   local IFS=$'\n'
-  printf '%s' "${parts[0]}"; [ "${#parts[@]}" = 2 ] && printf ' UNION ALL %s' "${parts[1]}"
+  # UNION, not UNION ALL: an upload present in both layouts is listed once.
+  printf '%s' "${parts[0]}"; [ "${#parts[@]}" = 2 ] && printf ' UNION %s' "${parts[1]}"
   echo
 }
 
@@ -306,11 +307,18 @@ unowned_rows() {
     grep -qxF -- "${row#* }" <<< "$owned" || printf '%s\n' "$row"
   done <<< "$1"
 }
-removed_rows=$(unowned_rows "$removed_rows") || die_changed "the database was reverted, but the partial files could not be checked against the library; none was deleted"
+if ! checked=$(unowned_rows "$removed_rows"); then
+  echo "The fork's database objects are removed, but the partial files could not be checked against the library, so" >&2
+  echo "none was deleted. These were the fork's unfinished uploads; delete a file only if no photo in Immich uses it:" >&2
+  while IFS= read -r row; do [ -n "$row" ] && printf '    %s\n' "${row#* }" >&2; done <<< "$removed_rows"
+  exit 2
+fi
+removed_rows=$checked
 
 files=()
 PROBE_FAILED=0
 plan "$removed_rows" >/dev/null
+[ "$PROBE_FAILED" = 0 ] || echo "Could not look into the upload location again; trying to delete every listed file." >&2
 removed=0
 if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
   left_files=$(in_media "" 'for f; do rm -f -- "/media/$f"; [ -e "/media/$f" ] && echo "$f"; done; exit 0' "${files[@]}") \

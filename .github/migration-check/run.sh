@@ -635,6 +635,18 @@ revert_check() {
     && table=rufh.asset_upload
   files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT path FROM $table")
   [ -n "$files_before" ] || { echo "$name FAIL: no unfinished upload to revert" >&2; exit 3; }
+  # An upload row that names a finished photo's own file (as a completed upload's row would, had it survived). The
+  # revert must never delete that file; the compare below fails if it disappears.
+  local guarded gid
+  guarded=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT a.\"originalPath\" FROM asset a
+    WHERE a.\"originalPath\" ~ '^/data/upload/.*/[0-9a-f-]{36}\\.[^/]+$' LIMIT 1")
+  [ -n "$guarded" ] || { echo "$name FAIL: no finished photo with a UUID file name to guard" >&2; exit 3; }
+  gid=$(basename "$guarded"); gid=${gid%%.*}
+  docker exec "$DB" psql -U postgres -d immich -v ON_ERROR_STOP=1 -q -c "INSERT INTO $table
+    SELECT (jsonb_populate_record(NULL::$table, to_jsonb(u)
+      || jsonb_build_object('id', '$gid', 'path', '$guarded', 'checksum', '\\x01'))).*
+    FROM $table u LIMIT 1"
+  echo "guard row planted on $guarded"
   # A session of our own stands in for a connected server, so the refusal does not depend on the pool's idle timeout.
   log "the script refuses while something else is connected"
   local held=0 refused=0
@@ -653,11 +665,13 @@ revert_check() {
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
     WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" >/dev/null
   # Termination is asynchronous: wait until the session is really gone before the next step counts connections.
+  local gone=no
   for _ in $(seq 1 30); do
-    [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM pg_stat_activity
-      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" 2>/dev/null)" = 0 ] && break
+    if [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM pg_stat_activity
+      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" 2>/dev/null)" = 0 ]; then gone=yes; break; fi
     sleep 1
   done
+  [ "$gone" = yes ] || { echo "$name FAIL: the held session did not end" >&2; exit 3; }
   [ "${held:-0}" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
   [ "$refused" = 1 ] || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script did not refuse while another session was connected" >&2; exit 3; }
   docker rm -f "$SERVER" >/dev/null

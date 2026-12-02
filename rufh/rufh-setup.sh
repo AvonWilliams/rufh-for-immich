@@ -308,7 +308,9 @@ do_uninstall() {
     0) ;;
     3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
     2)
-      die "the database was changed but its state could not be checked. The server is stopped. Run $HERE/revert-to-immich.sh --db-container $db (without --yes) to see the state; your backup is in $DIR/rufh-backups."
+      echo "STOP: the database was changed but its state could not be checked (see the message above). The server is" >&2
+      echo "stopped and was not started again. Your backup is in $DIR/rufh-backups." >&2
+      exit 2
       ;;
     *)
       say "The clean-up stopped before changing the database (see its message above); starting the server again"
