@@ -155,8 +155,9 @@ The Android application has its own verification process.
 
 The check detects whether a `///` comment has ended up associated with a different declaration.
 
-It compares the Dart files changed since the previous branch tip, so it runs on branch pushes. A release tag and a
-manual run have no previous tip, and the check reports itself as skipped there.
+On a branch push it compares the Dart files changed since the previous branch tip. On a release tag it compares every
+Dart file the fork changes with the Immich release the fork is based on. A manual run has no previous tip, and the check
+reports itself as skipped there.
 
 **PASS:** All documentation comments in the changed files remain correctly positioned.
 
@@ -318,6 +319,10 @@ The release workflow:
 4. Runs the migration and way-back checks against that image.
 5. Publishes the image only after all required checks pass.
 6. Verifies that the published image digest matches the tested image.
+7. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
+   certificate.
+8. Prepares a draft release with the image, the APK, its SHA-256 and the release notes. The release is published by
+   hand.
 
 A failed check prevents publication.
 

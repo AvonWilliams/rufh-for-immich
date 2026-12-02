@@ -305,7 +305,7 @@ every release candidate:
 | Layer                  | Verification                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Server                 | Formatting, lint, types, unit tests, database tests, API generation and 58 upload end-to-end tests |
-| Android                | Formatting, static analysis and full unit test suite, plus doc-comment placement on branch pushes  |
+| Android                | Formatting, static analysis, full unit test suite, doc-comment placement and a signed release APK  |
 | Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility¹ |
 
 ¹ Upgrade from and rollback to the previous RUFH release run from the second release onwards; the first release has no
@@ -322,7 +322,9 @@ Additional checks include:
 
 The release workflow builds the server image once, runs the server and Android tests on the release commit, runs the
 migration checks against the built image, publishes that same image and verifies that the published image digest matches
-the tested image. A failed automated release gate prevents publication.
+the tested image. It builds the Android APK from the same commit, signs it with the fork's release key and checks the
+signing certificate, then prepares a draft release with the image, the APK, its SHA-256 and the release notes, which is
+published by hand. A failed automated release gate prevents publication.
 
 Manual and production testing provide additional evidence but are not represented as automated checks performed on every
 release.
