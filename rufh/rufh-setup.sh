@@ -91,14 +91,44 @@ service_image() {
 }
 configured_image() { dc config "$SERVER_SVC" 2>/dev/null | service_image; }
 main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config "$SERVER_SVC" 2>/dev/null | service_image; }
-# "<host folder>|<folder in the container>" of the server's media mount, from the resolved configuration.
+# The server's own container: the running one, else the service's stopped one. Never a one-off left by
+# `docker compose run`, which may mount different storage.
+server_container() {
+  local id
+  id=$(dc ps -q "$SERVER_SVC" 2>/dev/null | head -1)
+  if [ -z "$id" ]; then
+    for candidate in $(dc ps -aq "$SERVER_SVC" 2>/dev/null); do
+      if [ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate")" != True ]; then
+        id=$candidate; break
+      fi
+    done
+  fi
+  printf '%s' "$id"
+}
+
+# "<host folder or volume>|<folder in the container>" of the server's media mount. Read from the server's container
+# when there is one (it names a volume by its real name), otherwise from the resolved configuration.
 media_mount() {
+  local id media mount
+  id=$(server_container)
+  if [ -n "$id" ]; then
+    media=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n 's/^IMMICH_MEDIA_LOCATION=//p' | tail -1)
+    mount=$(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{println}}{{end}}' "$id" \
+      | awk -F'|' -v media="${media%/}" '
+          (media != "" && $1 == media) || (media == "" && ($1 == "/data" || $1 == "/usr/src/app/upload")) { print $2 "|" $1; exit }')
+    if [ -n "$mount" ]; then printf '%s\n' "$mount"; return; fi
+  fi
   dc config "$SERVER_SVC" 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
     $0 == svc { inside = 1; next }
-    inside && /^  [^ ]/ { exit }
+    inside && /^  [^ ]/ { inside = 0 }
+    inside && /^ +IMMICH_MEDIA_LOCATION: / { sub(/^ +IMMICH_MEDIA_LOCATION: /, ""); gsub(/"/, ""); media = $0 }
     inside && /^ +source: / { sub(/^ +source: /, ""); gsub(/"/, ""); source = $0 }
-    inside && /^ +target: / { sub(/^ +target: /, ""); gsub(/"/, "")
-      if ($0 == "/data" || $0 == "/usr/src/app/upload") { print source "|" $0; exit } }'
+    inside && /^ +target: / { sub(/^ +target: /, ""); gsub(/"/, ""); n++; src[n] = source; dst[n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) if ((media != "" && dst[i] == media) || (media == "" && (dst[i] == "/data" || dst[i] == "/usr/src/app/upload"))) {
+        print src[i] "|" dst[i]; exit
+      }
+    }'
 }
 image_version() { # the Immich version an image is built from
   docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"
@@ -137,7 +167,7 @@ backup() {
 wait_healthy() {
   local id status
   for _ in $(seq 1 90); do
-    id=$(dc ps -aq "$SERVER_SVC" | head -1)  # stopped ones too, so a crash is seen at once
+    id=$(server_container)  # a stopped one counts too, so a crash is seen at once
     if [ -n "$id" ]; then
       status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
       case "$status" in
@@ -239,7 +269,8 @@ do_uninstall() {
     docker image inspect "$image" >/dev/null 2>&1 && base=$(image_version "$image")
   fi
   say "Fetching $stock"
-  docker image inspect "$stock" >/dev/null 2>&1 || docker pull "$stock"
+  # Always pull: a moving tag such as release or v3 may be stale on this machine.
+  docker pull "$stock" || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
   stock_version=$(image_version "$stock")
   [ -n "$stock_version" ] || die "could not read the Immich version of $stock"
   if [ -n "$base" ] && version_gt "$base" "$stock_version"; then
@@ -259,12 +290,18 @@ do_uninstall() {
   say "Stopping the server"
   dc stop "$SERVER_SVC"
   say "Removing the fork from the database"
-  if ! "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db" \
-    --upload-location "${mount%%|*}" --media-location "${mount#*|}"; then
-    say "The clean-up did not finish (see its message above); starting the server again"
-    dc start "$SERVER_SVC" || true
-    die "uninstall stopped and the fork server was started again. Your backup is in $DIR/rufh-backups."
-  fi
+  local status=0
+  "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db" \
+    --upload-location "${mount%%|*}" --media-location "${mount#*|}" || status=$?
+  case "$status" in
+    0) ;;
+    3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
+    *)
+      say "The clean-up stopped before changing the database (see its message above); starting the server again"
+      dc start "$SERVER_SVC" || true
+      die "uninstall stopped and the fork server was started again. Your backup is in $DIR/rufh-backups."
+      ;;
+  esac
   if ours; then
     mv "$OVERRIDE" "$OVERRIDE.rufh-disabled-$(date -u +%Y%m%dT%H%M%SZ)"
   fi

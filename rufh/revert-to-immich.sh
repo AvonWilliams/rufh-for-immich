@@ -20,9 +20,13 @@
 #   --db-container NAME       the database container (default immich_postgres)
 #   --db-user NAME            overrides DB_USERNAME (default postgres)
 #   --db-name NAME            overrides DB_DATABASE_NAME (default immich)
-#   --upload-location DIR     overrides UPLOAD_LOCATION: the host folder mounted as the server's media folder
+#   --upload-location DIR     overrides UPLOAD_LOCATION: the host folder, or the Docker volume, mounted as the server's
+#                             media folder
 #   --media-location PATH     the media folder inside the server container (default: /data or /usr/src/app/upload,
 #                             recognised from the recorded paths)
+#
+# Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 3 the database was reverted
+# but some partial files could not be deleted (they are listed).
 
 set -euo pipefail
 
@@ -72,9 +76,14 @@ DB_USER=${DB_USER:-postgres}
 DB_NAME=${DB_NAME:-$(env_value DB_DATABASE_NAME)}
 DB_NAME=${DB_NAME:-immich}
 UPLOAD_LOCATION=${UPLOAD_LOCATION_ARG:-$(env_value UPLOAD_LOCATION)}
-if [ -n "$UPLOAD_LOCATION" ] && [ "${UPLOAD_LOCATION#/}" = "$UPLOAD_LOCATION" ] && [ -z "$UPLOAD_LOCATION_ARG" ]; then
-  # A relative UPLOAD_LOCATION in .env is relative to the folder of the .env file
-  UPLOAD_LOCATION="$(cd "$(dirname "$ENV_FILE")" && pwd)/$UPLOAD_LOCATION"
+if [ -n "$UPLOAD_LOCATION" ] && [ "${UPLOAD_LOCATION#/}" = "$UPLOAD_LOCATION" ]; then
+  if [ -z "$UPLOAD_LOCATION_ARG" ]; then
+    # A relative UPLOAD_LOCATION in .env is relative to the folder of the .env file
+    UPLOAD_LOCATION="$(cd "$(dirname "$ENV_FILE")" && pwd)/$UPLOAD_LOCATION"
+  elif [ -d "$UPLOAD_LOCATION" ] || [[ "$UPLOAD_LOCATION" == */* ]]; then
+    UPLOAD_LOCATION="$(pwd)/$UPLOAD_LOCATION"
+  fi
+  # Anything else is the name of a Docker volume.
 fi
 
 psql_() { docker exec -i "$DB_CONTAINER" psql -X -q -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 "$@"; }
@@ -125,9 +134,17 @@ upload_query() {
   echo
 }
 
-# Maps a path recorded inside the server container to the host, and only when it is an upload file named after its id
-# inside the upload folder. Prints nothing for any other path.
-host_path() {
+# The partial files are checked and deleted from a throwaway container with the media folder mounted (the database's
+# own image, already on this machine), so root-owned folders and Docker volumes work like plain folders.
+in_media() {
+  local script=$1; shift
+  docker run --rm -v "$UPLOAD_LOCATION":/media --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" \
+    -c "$script" _ "$@"
+}
+
+# The path of an upload file inside the media folder, and only when it is a file named after its id inside the upload
+# folder. Prints nothing for any other path.
+media_path() {
   local id=$1 path=$2 media rel medias=(/data /usr/src/app/upload)
   [ -n "$MEDIA_LOCATION" ] && medias=("$MEDIA_LOCATION")
   for media in "${medias[@]}"; do
@@ -135,33 +152,39 @@ host_path() {
     case "$path" in "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
     case "/$rel/" in */../*|*/./*) return 0 ;; esac
     case "$(basename "$rel")" in "$id"*) ;; *) return 0 ;; esac
-    printf '%s/%s\n' "${UPLOAD_LOCATION%/}" "$rel"
+    printf '%s\n' "$rel"
     return 0
   done
 }
 
-# Prints the plan for the given "<id> <path>" lines and fills `files` with the partial files to delete.
+# Prints the plan for the given "<id> <path>" lines and fills `files` with the partial files (inside the media folder)
+# that exist on disk.
 files=()
 plan() {
-  local row id path host count=0 outside=()
+  local row id path rel count=0 outside=() rels=() state action
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     count=$((count + 1))
     id=${row%% *}
     path=${row#* }
     if [ -z "$UPLOAD_LOCATION" ]; then echo "    $path"; continue; fi
-    host=$(host_path "$id" "$path")
-    if [ -z "$host" ]; then
-      outside+=("$path")
-    elif [ -e "$host" ]; then
-      files+=("$host")
-      echo "    $host (partial file, will be deleted)"
-    else
-      echo "    $host (no file on disk)"
-    fi
+    rel=$(media_path "$id" "$path")
+    if [ -z "$rel" ]; then outside+=("$path"); else rels+=("$rel"); fi
   done <<< "$1"
-  for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
   UPLOADS=$count
+  action="will be deleted"
+  [ "$KEEP_FILES" = 1 ] && action="kept (--keep-files)"
+  if [ "${#rels[@]}" -gt 0 ]; then
+    while read -r state rel; do
+      if [ "$state" = present ]; then
+        files+=("$rel")
+        echo "    $UPLOAD_LOCATION/$rel (partial file, $action)"
+      else
+        echo "    $UPLOAD_LOCATION/$rel (no file on disk)"
+      fi
+    done < <(in_media 'for f; do if [ -e "/media/$f" ]; then echo "present $f"; else echo "absent $f"; fi; done' "${rels[@]}")
+  fi
+  for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
 }
 
 rows=$(sql "$(upload_query)") || die "could not read the unfinished uploads; nothing was changed"
@@ -221,6 +244,15 @@ SQL
     continue
   fi
   cat "$err" >&2
+  # A connection lost after COMMIT reports an error for a change that was made: look before saying which.
+  left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
+    (to_regnamespace('rufh') IS NOT NULL)::int" 2>/dev/null) || left=unknown
+  if [ "$left" = 0 ]; then
+    echo "The database change was committed although psql reported an error; the uploads to remove are read again." >&2
+    removed_rows=$rows
+    break
+  fi
+  [ "$left" = unknown ] && die "the database change failed and its result could not be read; run the script again without --yes to see the state"
   die "the database change failed and was rolled back; nothing was changed"
 done
 
@@ -230,13 +262,19 @@ left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN 
 
 files=()
 plan "$removed_rows" >/dev/null
-if [ "$KEEP_FILES" = 0 ]; then
-  for file in "${files[@]}"; do
-    rm -f -- "$file"
-  done
+removed=0
+if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
+  left_files=$(in_media 'for f; do rm -f -- "/media/$f"; [ -e "/media/$f" ] && echo "$f"; done; exit 0' "${files[@]}") \
+    || left_files=$(printf '%s\n' "${files[@]}")
+  if [ -n "$left_files" ]; then
+    echo
+    echo "The fork's database objects are removed, but these partial files could not be deleted:" >&2
+    printf '    %s/%s\n' "$UPLOAD_LOCATION" $left_files >&2
+    echo "Delete them by hand. Standard Immich can start on this database." >&2
+    exit 3
+  fi
+  removed=${#files[@]}
 fi
-removed=${#files[@]}
-[ "$KEEP_FILES" = 1 ] && removed=0
 echo
 echo "Removed $UPLOADS unfinished upload(s), $removed partial file(s) and the fork's database objects."
 echo "Now change the server image to the standard Immich image of the fork's base release or newer, and start it."

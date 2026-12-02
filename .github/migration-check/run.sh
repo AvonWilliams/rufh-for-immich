@@ -622,12 +622,10 @@ scenario_p5() {
   log "P5 done: results under $OUT"
 }
 
-# The upload volume's folder on the host is readable by root only, as on a CI runner.
+# The script reaches the partial files through the volume itself, so no host path or root access is needed.
 revert() {
-  local sudo=()
-  [ "$(id -u)" = 0 ] || sudo=(sudo -n)
-  "${sudo[@]}" "$HERE/../../rufh/revert-to-immich.sh" --env-file /dev/null --db-container "$DB" --db-user postgres --db-name immich \
-    --upload-location "$(docker volume inspect -f '{{.Mountpoint}}' "$VOL_UPLOAD")" "$@"
+  "$HERE/../../rufh/revert-to-immich.sh" --env-file /dev/null --db-container "$DB" --db-user postgres --db-name immich \
+    --upload-location "$VOL_UPLOAD" "$@"
 }
 
 # rufh/revert-to-immich.sh takes a database back to standard Immich without the fork's image, on either layout.
@@ -639,15 +637,23 @@ revert_check() {
   [ -n "$files_before" ] || { echo "$name FAIL: no unfinished upload to revert" >&2; exit 3; }
   # A session of our own stands in for a connected server, so the refusal does not depend on the pool's idle timeout.
   log "the script refuses while something else is connected"
-  docker exec -d "$DB" psql -U postgres -d immich -c "SELECT pg_sleep(60) /* rufh-migtest-hold */"
-  sleep 2
-  if revert --yes > "$OUT/$name-refused.txt" 2>&1; then
-    cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script ran while another session was connected" >&2; exit 3
+  local held=0 refused=0
+  docker exec -d "$DB" psql -U postgres -d immich -c "SELECT pg_sleep(120) /* rufh-migtest-hold */"
+  for _ in $(seq 1 30); do
+    held=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM pg_stat_activity
+      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()")
+    [ "$held" -ge 1 ] && break
+    sleep 1
+  done
+  if [ "$held" -ge 1 ] && ! revert --yes > "$OUT/$name-refused.txt" 2>&1 \
+    && grep -q "Stop the Immich server first" "$OUT/$name-refused.txt"; then
+    refused=1
   fi
-  grep -q "Stop the Immich server first" "$OUT/$name-refused.txt" \
-    || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: no refusal message" >&2; exit 3; }
+  # End the held session on every path, before any verdict.
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
     WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" >/dev/null
+  [ "$held" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
+  [ "$refused" = 1 ] || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script did not refuse while another session was connected" >&2; exit 3; }
   docker rm -f "$SERVER" >/dev/null
   fp "$name-before"
   log "the dry run changes nothing"

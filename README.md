@@ -375,8 +375,9 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 ```
 
 The Immich server must be running when you start it, so that its version can be read. It checks that your Immich is
-not newer than the fork's base, backs up the database into `rufh-backups/`, writes a
-`docker-compose.override.yml` that sets the server image, and restarts the server. Your own `docker-compose.yml` and
+not newer than the fork's base, backs up the database into `rufh-backups/`, writes an
+override file beside your compose file (`docker-compose.override.yml`, or `compose.override.yaml` beside a
+`compose.yaml`) that sets the server image, and restarts the server. Your own `docker-compose.yml` and
 `.env` are not changed. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
 do.
 
