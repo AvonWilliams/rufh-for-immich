@@ -25,8 +25,9 @@
 #   --media-location PATH     the media folder inside the server container (default: /data or /usr/src/app/upload,
 #                             recognised from the recorded paths)
 #
-# Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 3 the database was reverted
-# but some partial files could not be deleted (they are listed).
+# Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 2 the database was changed
+# but the result could not be checked (run again without --yes to see the state); 3 the database was reverted but some
+# partial files could not be deleted (they are listed).
 
 set -euo pipefail
 
@@ -126,8 +127,11 @@ fi
 # The unfinished uploads, one "<id> <path>" per line, from whichever layout is present.
 upload_query() {
   local parts=()
-  [ "$fork_table" = true ] && parts+=("SELECT id || ' ' || path FROM rufh.asset_upload")
-  [ "$legacy" = 1 ] && [ "$legacy_table" = true ] && parts+=("SELECT id || ' ' || path FROM public.asset_upload")
+  # A path that a finished photo or video already owns is never listed, whatever the upload table says.
+  local unowned='NOT EXISTS (SELECT 1 FROM public.asset a WHERE a."originalPath" = u.path)'
+  [ "$fork_table" = true ] && parts+=("SELECT u.id || ' ' || u.path FROM rufh.asset_upload u WHERE $unowned")
+  [ "$legacy" = 1 ] && [ "$legacy_table" = true ] \
+    && parts+=("SELECT u.id || ' ' || u.path FROM public.asset_upload u WHERE $unowned")
   if [ "${#parts[@]}" = 0 ]; then echo "SELECT NULL WHERE false"; return; fi
   local IFS=$'\n'
   printf '%s' "${parts[0]}"; [ "${#parts[@]}" = 2 ] && printf ' UNION ALL %s' "${parts[1]}"
@@ -136,10 +140,21 @@ upload_query() {
 
 # The partial files are checked and deleted from a throwaway container with the media folder mounted (the database's
 # own image, already on this machine), so root-owned folders and Docker volumes work like plain folders.
+# The first argument is the mount option: ":ro" to look, "" to delete.
 in_media() {
-  local script=$1; shift
-  docker run --rm -v "$UPLOAD_LOCATION":/media --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" \
-    -c "$script" _ "$@"
+  local mode=$1 script=$2; shift 2
+  docker run --rm -v "$UPLOAD_LOCATION:/media$mode" --entrypoint sh \
+    "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
+}
+
+# Docker creates a missing folder or volume on mount, which would read as "no file on disk": refuse instead.
+check_upload_location() {
+  if [ "${UPLOAD_LOCATION#/}" != "$UPLOAD_LOCATION" ]; then
+    [ -d "$UPLOAD_LOCATION" ] || die "the upload location $UPLOAD_LOCATION is not a folder on this machine"
+  else
+    docker volume inspect "$UPLOAD_LOCATION" >/dev/null 2>&1 \
+      || die "no Docker volume named $UPLOAD_LOCATION (see docker volume ls; Compose prefixes the project name)"
+  fi
 }
 
 # The path of an upload file inside the media folder, and only when it is a file named after its id inside the upload
@@ -160,8 +175,9 @@ media_path() {
 # Prints the plan for the given "<id> <path>" lines and fills `files` with the partial files (inside the media folder)
 # that exist on disk.
 files=()
+PROBE_FAILED=0
 plan() {
-  local row id path rel count=0 outside=() rels=() state action
+  local row id path rel count=0 outside=() rels=() state action probe
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     count=$((count + 1))
@@ -175,18 +191,27 @@ plan() {
   action="will be deleted"
   [ "$KEEP_FILES" = 1 ] && action="kept (--keep-files)"
   if [ "${#rels[@]}" -gt 0 ]; then
-    while read -r state rel; do
-      if [ "$state" = present ]; then
-        files+=("$rel")
-        echo "    $UPLOAD_LOCATION/$rel (partial file, $action)"
-      else
-        echo "    $UPLOAD_LOCATION/$rel (no file on disk)"
-      fi
-    done < <(in_media 'for f; do if [ -e "/media/$f" ]; then echo "present $f"; else echo "absent $f"; fi; done' "${rels[@]}")
+    if probe=$(in_media :ro 'for f; do if [ -e "/media/$f" ]; then echo "present $f"; else echo "absent $f"; fi; done' \
+      "${rels[@]}"); then
+      while read -r state rel; do
+        if [ "$state" = present ]; then
+          files+=("$rel")
+          echo "    $UPLOAD_LOCATION/$rel (partial file, $action)"
+        else
+          echo "    $UPLOAD_LOCATION/$rel (no file on disk)"
+        fi
+      done <<< "$probe"
+    else
+      # Could not look: treat every file as present, so nothing is silently skipped.
+      PROBE_FAILED=1
+      files+=("${rels[@]}")
+      for rel in "${rels[@]}"; do echo "    $UPLOAD_LOCATION/$rel (could not be checked)"; done
+    fi
   fi
   for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
 }
 
+[ -z "$UPLOAD_LOCATION" ] || check_upload_location
 rows=$(sql "$(upload_query)") || die "could not read the unfinished uploads; nothing was changed"
 echo "Database: $DB_NAME in $DB_CONTAINER"
 [ "$fork_schema" = true ] && echo "- the fork's schema \"rufh\" (current layout): will be dropped"
@@ -198,6 +223,7 @@ echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
 
+[ "$PROBE_FAILED" = 0 ] || die "could not look into the upload location $UPLOAD_LOCATION; nothing was changed"
 if [ "$UPLOADS" -gt 0 ] && [ -z "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
   die "no UPLOAD_LOCATION: give --upload-location (or --env-file), or --keep-files to leave the partial files on disk"
 fi
@@ -256,20 +282,43 @@ SQL
   die "the database change failed and was rolled back; nothing was changed"
 done
 
+# From here on the database has been changed.
+die_changed() { echo "STOP: $*" >&2; exit 2; }
 left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-  (to_regnamespace('rufh') IS NOT NULL)::int")
-[ "$left" = 0 ] || die "something of the fork is still in the database"
+  (to_regnamespace('rufh') IS NOT NULL)::int") || die_changed "the database was changed but could not be checked"
+[ "$left" = 0 ] || die_changed "the database was changed but something of the fork is still in it"
+
+# Drops any listed upload whose path a finished photo or video owns by now (the list read before the transaction, in
+# the branch above, could be that old).
+unowned_rows() {
+  local row path esc values='' sep='' owned q="'"
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    path=${row#* }
+    esc=${path//$q/$q$q}
+    values+="$sep('$esc')"; sep=,
+  done <<< "$1"
+  [ -n "$values" ] || return 0
+  owned=$(sql "SELECT v.p FROM (VALUES $values) v(p) WHERE EXISTS
+    (SELECT 1 FROM public.asset a WHERE a.\"originalPath\" = v.p)") || return 1
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    grep -qxF -- "${row#* }" <<< "$owned" || printf '%s\n' "$row"
+  done <<< "$1"
+}
+removed_rows=$(unowned_rows "$removed_rows") || die_changed "the database was reverted, but the partial files could not be checked against the library; none was deleted"
 
 files=()
+PROBE_FAILED=0
 plan "$removed_rows" >/dev/null
 removed=0
 if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
-  left_files=$(in_media 'for f; do rm -f -- "/media/$f"; [ -e "/media/$f" ] && echo "$f"; done; exit 0' "${files[@]}") \
+  left_files=$(in_media "" 'for f; do rm -f -- "/media/$f"; [ -e "/media/$f" ] && echo "$f"; done; exit 0' "${files[@]}") \
     || left_files=$(printf '%s\n' "${files[@]}")
   if [ -n "$left_files" ]; then
     echo
     echo "The fork's database objects are removed, but these partial files could not be deleted:" >&2
-    printf '    %s/%s\n' "$UPLOAD_LOCATION" $left_files >&2
+    while IFS= read -r f; do printf '    %s/%s\n' "$UPLOAD_LOCATION" "$f" >&2; done <<< "$left_files"
     echo "Delete them by hand. Standard Immich can start on this database." >&2
     exit 3
   fi

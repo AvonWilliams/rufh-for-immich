@@ -641,8 +641,8 @@ revert_check() {
   docker exec -d "$DB" psql -U postgres -d immich -c "SELECT pg_sleep(120) /* rufh-migtest-hold */"
   for _ in $(seq 1 30); do
     held=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM pg_stat_activity
-      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()")
-    [ "$held" -ge 1 ] && break
+      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()") || held=0
+    [ "${held:-0}" -ge 1 ] && break
     sleep 1
   done
   if [ "$held" -ge 1 ] && ! revert --yes > "$OUT/$name-refused.txt" 2>&1 \
@@ -652,7 +652,13 @@ revert_check() {
   # End the held session on every path, before any verdict.
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
     WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" >/dev/null
-  [ "$held" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
+  # Termination is asynchronous: wait until the session is really gone before the next step counts connections.
+  for _ in $(seq 1 30); do
+    [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM pg_stat_activity
+      WHERE query LIKE '%rufh-migtest-hold%' AND pid <> pg_backend_pid()" 2>/dev/null)" = 0 ] && break
+    sleep 1
+  done
+  [ "${held:-0}" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
   [ "$refused" = 1 ] || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script did not refuse while another session was connected" >&2; exit 3; }
   docker rm -f "$SERVER" >/dev/null
   fp "$name-before"

@@ -94,16 +94,13 @@ main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config "$SER
 # The server's own container: the running one, else the service's stopped one. Never a one-off left by
 # `docker compose run`, which may mount different storage.
 server_container() {
-  local id
-  id=$(dc ps -q "$SERVER_SVC" 2>/dev/null | head -1)
-  if [ -z "$id" ]; then
-    for candidate in $(dc ps -aq "$SERVER_SVC" 2>/dev/null); do
-      if [ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate")" != True ]; then
-        id=$candidate; break
-      fi
-    done
-  fi
-  printf '%s' "$id"
+  local candidate
+  for candidate in $(dc ps -q "$SERVER_SVC" 2>/dev/null) $(dc ps -aq "$SERVER_SVC" 2>/dev/null); do
+    case "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate")" in
+      [Tt]rue) ;;
+      *) printf '%s' "$candidate"; return ;;
+    esac
+  done
 }
 
 # "<host folder or volume>|<folder in the container>" of the server's media mount. Read from the server's container
@@ -118,7 +115,8 @@ media_mount() {
           (media != "" && $1 == media) || (media == "" && ($1 == "/data" || $1 == "/usr/src/app/upload")) { print $2 "|" $1; exit }')
     if [ -n "$mount" ]; then printf '%s\n' "$mount"; return; fi
   fi
-  dc config "$SERVER_SVC" 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
+  # The configuration names a volume by its key; its real name is under the top-level volumes.
+  mount=$(dc config "$SERVER_SVC" 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
     $0 == svc { inside = 1; next }
     inside && /^  [^ ]/ { inside = 0 }
     inside && /^ +IMMICH_MEDIA_LOCATION: / { sub(/^ +IMMICH_MEDIA_LOCATION: /, ""); gsub(/"/, ""); media = $0 }
@@ -128,7 +126,19 @@ media_mount() {
       for (i = 1; i <= n; i++) if ((media != "" && dst[i] == media) || (media == "" && (dst[i] == "/data" || dst[i] == "/usr/src/app/upload"))) {
         print src[i] "|" dst[i]; exit
       }
-    }'
+    }')
+  [ -n "$mount" ] || return 0
+  local source=${mount%%|*} name
+  if [ "${source#/}" = "$source" ]; then
+    name=$(dc config 2>/dev/null | awk -v key="  $source:" '
+      /^volumes:/ { top = 1; next }
+      /^[^ ]/ { top = 0 }
+      top && $0 == key { found = 1; next }
+      top && found && /^  [^ ]/ { exit }
+      top && found && /^    name: / { sub(/^    name: /, ""); gsub(/"/, ""); print; exit }')
+    [ -n "$name" ] && source=$name
+  fi
+  printf '%s|%s\n' "$source" "${mount#*|}"
 }
 image_version() { # the Immich version an image is built from
   docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"
@@ -268,6 +278,7 @@ do_uninstall() {
   if [[ "$image" == *rufh* ]]; then
     docker image inspect "$image" >/dev/null 2>&1 && base=$(image_version "$image")
   fi
+  [ -n "$stock" ] || die "the server service has no image in $(basename "$MAIN"); set the standard Immich image there"
   say "Fetching $stock"
   # Always pull: a moving tag such as release or v3 may be stale on this machine.
   docker pull "$stock" || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
@@ -296,6 +307,9 @@ do_uninstall() {
   case "$status" in
     0) ;;
     3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
+    2)
+      die "the database was changed but its state could not be checked. The server is stopped. Run $HERE/revert-to-immich.sh --db-container $db (without --yes) to see the state; your backup is in $DIR/rufh-backups."
+      ;;
     *)
       say "The clean-up stopped before changing the database (see its message above); starting the server again"
       dc start "$SERVER_SVC" || true

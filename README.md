@@ -446,7 +446,8 @@ Stop backups in the immich-RUFH application first, then, in the folder with `doc
 
 It backs up the database into `rufh-backups/`, stops the server, removes the fork's unfinished uploads, their partial
 files and everything the fork added to the database, takes away the override that set the fork's image, and starts
-standard Immich again. Completed photographs and videos are not touched. If the standard image your compose file names
+standard Immich again. Completed photographs and videos are not touched. If some partial files cannot be deleted, it
+lists them for you to delete by hand and still starts standard Immich. If the standard image your compose file names
 is older than the fork's base, it stops and says so before changing anything.
 
 It does not need the fork's image to start, so it also works when the fork no longer starts on the database.
