@@ -110,8 +110,8 @@ Known differences from the latest draft, to be corrected in a later release:
   registered.
 - A 413 answer does not repeat the `Upload-Limit` header field, which the draft recommends.
 - An append that carries `Content-Encoding` is not refused with 415, which the draft recommends.
-- A refusal (400 for inconsistent lengths or a missing header, 409 for a mismatching offset) does not carry
-  `Upload-Complete: ?0`, which the draft recommends.
+- The 409 for a mismatching offset does not carry `Upload-Complete: ?0`, which the draft requires; nor does the 400 for
+  inconsistent lengths or a missing or invalid header, where the draft recommends it.
 
 The client creates an upload, transfers data in parts and completes the upload.
 
