@@ -57,10 +57,10 @@ Two things to keep in mind when reading the figures:
 | Source    | 26        | 6,633              | 32                   | +861 / −93                    | 88.5%                             |
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
-| CI        | 18        | 2,629              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 7         | 1,559              | 4                    | +644 / −274                   | 70.8%                             |
+| CI        | 18        | 2,630              | 0                    | +0 / −0                       | 100.0%                            |
+| Docs      | 7         | 1,559              | 4                    | +645 / −274                   | 70.7%                             |
 | Config    | 0         | 0                  | 11                   | +36 / −22                     | 0.0%                              |
-| **All**   | **78**    | **29,482**         | **72**               | **+4,056 / −443**             | **87.9%**                         |
+| **All**   | **78**    | **29,483**         | **72**               | **+4,057 / −443**             | **87.9%**                         |
 
 Hand-written code (source and tests together): **92.1%** of the added lines are in new files, and 49 Immich code files
 change. The full total is slightly lower than the source figure because generated and documentation files change
@@ -75,10 +75,10 @@ The same totals by area, to show that they add up:
 | Android application     | 16                                                           | 9,628                               | 22                   |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 1                                                            | 1,797                               | 2                    |
-| CI and scripts          | 20 (2 are the installation scripts, counted as source above) | 3,319 (690 counted as source above) | 0                    |
+| CI and scripts          | 20 (2 are the installation scripts, counted as source above) | 3,320 (690 counted as source above) | 0                    |
 | Documentation           | 7                                                            | 1,559                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **78**                                                       | **29,482**                          | **72**               |
+| **All**                 | **78**                                                       | **29,483**                          | **72**               |
 
 ## Server
 
@@ -131,7 +131,7 @@ Seventeen test files, 9,771 lines:
 | [`test/medium/specs/repositories/rufh-schema.repository.spec.ts`](../server/test/medium/specs/repositories/rufh-schema.repository.spec.ts)   | 247   |
 | [`test/medium/specs/utils/upload-lock.spec.ts`](../server/test/medium/specs/utils/upload-lock.spec.ts)                                       | 138   |
 
-Of the fork's own added server lines, **93%** are in these files.
+Of the server lines added since Immich v3.4.2, **93%** are in these files.
 
 ### Immich files changed: source (24)
 
@@ -239,10 +239,10 @@ Two generated schema snapshots (binary, no line count):
 [`drift_schema_v36.json`](../mobile/drift_schemas/main/drift_schema_v36.json) and
 [`drift_schema_v37.json`](../mobile/drift_schemas/main/drift_schema_v37.json).
 
-Of the fork's own added application lines, **88%** are in these files. The two largest new files import no Immich
-service, provider or generated API client. Besides the fork's own table, data-access object, model and protocol, they
-use only the stored server address and three Immich files: the local asset repository and the authenticated network
-client (both unchanged) and the upload result type (changed, below).
+Of the application lines added since Immich v3.4.2, **88%** are in these files. The two largest new files import no
+Immich service, provider or generated API client. Besides the fork's own files, they use Immich's settings store (for
+the server address) and four Immich files: the local asset repository, the authenticated network client and the asset
+metadata model (all unchanged), and the upload result type (changed, below).
 
 ### Immich files changed: source (8)
 
@@ -312,12 +312,12 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Eighteen new CI files, 2,629 lines, and no Immich workflow edited:
+Eighteen new CI files, 2,630 lines, and no Immich workflow edited:
 
 | Group                  | Files | Lines | Purpose                                                                                |
 | ---------------------- | ----- | ----- | -------------------------------------------------------------------------------------- |
 | Fork workflows         | 4     | 847   | Server and application tests, the migration and way-back checks, and the release gate. |
-| Migration harness      | 5     | 1,667 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.       |
+| Migration harness      | 5     | 1,668 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.       |
 | End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.    |
 | Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                 |
 | Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.            |
@@ -343,7 +343,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +609/−122 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +610/−122 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |

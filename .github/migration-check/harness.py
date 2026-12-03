@@ -479,15 +479,16 @@ def cmd_idle(args):
         return 0
     base = args.url.rstrip("/")
     try:
-        state = json.load(open(os.path.join(args.outdir, "state.json")))
+        with open(os.path.join(args.outdir, "state.json")) as fh:
+            state = json.load(fh)
         token = login(base, state["adminEmail"], state["adminPassword"])
         queues = request("GET", f"{base}/api/queues", token=token, expect=(200,))[2]
-    except (OSError, KeyError, RuntimeError) as error:
+        busy = sum(q["statistics"][k] for q in queues for k in ("active", "waiting", "delayed"))
+    except (OSError, KeyError, RuntimeError, ValueError, TypeError) as error:
         # The queues cannot be read (no seeded admin yet, or the server is still starting): the caller falls back to
         # waiting for unchanged tables only, as before this check existed.
         print(f"queues unknown: {error}", file=sys.stderr)
         return 0
-    busy = sum(q["statistics"][k] for q in queues for k in ("active", "waiting", "delayed"))
     print(busy)
     return 0 if busy == 0 else 1
 

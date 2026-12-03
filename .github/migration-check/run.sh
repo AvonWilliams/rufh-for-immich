@@ -221,8 +221,8 @@ seed() {
 }
 
 # Seeding queues thumbnail and probe jobs that rewrite asset and asset_file rows a few seconds later. A dump or a
-# fingerprint taken while they run captures a state that never existed; wait until the server's job queues are empty
-# and nothing changed for 15 seconds.
+# fingerprint taken while they run captures a state that never existed; wait until three checks in a row, 5 seconds
+# apart, find the job queues empty and the tables unchanged, or give up after three minutes.
 settle() {
   # Hashing every column of the tables the fingerprint compares. Watching only asset."updateId" was not enough:
   # the thumbnail and probe jobs write thumbhash, checksum and asset_file rows without touching it, so a slower

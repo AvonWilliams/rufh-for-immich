@@ -47,8 +47,9 @@ release** ▸ _next: iOS_ ▸ _next: upstream_
 We were deliberately cautious about how these changes would be reviewed and maintained. We did not want them mixed into
 Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
 forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
-could: usually a registration line, a short hook or a configuration value. The one larger change is in the Android
-application's upload service, where it chooses between the resumable and the standard upload.
+could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's
+database repository and in the Android application's upload service, where the app chooses between the resumable and the
+standard upload.
 
 Of Immich's own source files, 32 change: 24 on the server and 8 in the application. 88.5% of the source lines we added
 are in 26 new files that standard Immich does not have, and 92% once the tests are counted. Counting tests, generated
