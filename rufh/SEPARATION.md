@@ -34,7 +34,7 @@ from `v3.4.2` are counted as new; files present in both are counted as changed.
 | Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                         |
 | Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules, the lockfile and two schema snapshots. |
 | CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                     |
-| Docs      | Markdown documentation and the repository's issue and pull-request templates.                                                                              |
+| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the project logo.                                                           |
 | Config    | Build and identity files: the Android and iOS application identity, the server Dockerfile, and the server's package manifest.                              |
 
 Two things to keep in mind when reading the figures:
@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 18        | 2,630              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 7         | 1,563              | 4                    | +645 / −274                   | 70.8%                             |
+| Docs      | 8         | 1,633              | 4                    | +646 / −271                   | 71.7%                             |
 | Config    | 0         | 0                  | 11                   | +36 / −22                     | 0.0%                              |
-| **All**   | **78**    | **29,487**         | **72**               | **+4,057 / −443**             | **87.9%**                         |
+| **All**   | **79**    | **29,557**         | **72**               | **+4,058 / −440**             | **87.9%**                         |
 
 Hand-written code (source and tests together): about **92%** of the added lines are in new files, and about 49 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -79,9 +79,9 @@ The same totals by area, to show that they add up:
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 1                                                            | 1,797                               | 2                    |
 | CI and scripts          | 20 (2 are the installation scripts, counted as source above) | 3,320 (690 counted as source above) | 0                    |
-| Documentation           | 7                                                            | 1,563                               | 4                    |
+| Documentation           | 8                                                            | 1,633                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **78**                                                       | **29,487**                          | **72**               |
+| **All**                 | **79**                                                       | **29,557**                          | **72**               |
 
 ## Server
 
@@ -339,7 +339,7 @@ Two new installation scripts, about 700 lines, are counted as source in the tota
 
 ## Documentation
 
-Seven new files, about 1,600 lines in all: this report (422), [`UPSTREAM.md`](UPSTREAM.md) (359),
+Eight new files, about 1,600 lines in all: the [project logo](design/immich-logo-stacked-light-rufh.svg) (70), this report (422), [`UPSTREAM.md`](UPSTREAM.md) (359),
 [`TESTING.md`](TESTING.md) (618), [`CHANGELOG.md`](CHANGELOG.md) (65), [`RELEASE-NOTES.md`](RELEASE-NOTES.md) (68),
 [`ROADMAP.md`](ROADMAP.md) (19) and the [migration harness README](../.github/migration-check/README.md) (12).
 
@@ -347,7 +347,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +610/−122 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +611/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |
