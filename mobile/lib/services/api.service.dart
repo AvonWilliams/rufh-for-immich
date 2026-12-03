@@ -7,6 +7,7 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
+import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
 import 'package:logging/logging.dart';
@@ -84,11 +85,19 @@ class ApiService {
   }
 
   Future<String> resolveAndSetEndpoint(String serverUrl) async {
+    final previousEndpoint = Store.tryGet(StoreKey.serverEndpoint);
     final endpoint = await resolveEndpoint(serverUrl);
     setEndpoint(endpoint);
 
     // Save in local database for next startup
     await Store.put(StoreKey.serverEndpoint, endpoint);
+
+    // A new endpoint can be a server with another upload protocol, so re-probe, and keep the
+    // cached decision if the probe is inconclusive. An unchanged URL (every warm resume) costs
+    // nothing here; an upgraded server at the same URL is found by the startup probe.
+    if (previousEndpoint != endpoint) {
+      await UploadCapabilityService().revalidateAfterEndpointChange(previousEndpoint ?? '');
+    }
     return endpoint;
   }
 

@@ -8,6 +8,7 @@ import 'package:drift_sqlite_async/drift_sqlite_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/data/db/main/dao/ocr.dart';
 import 'package:immich_mobile/data/db/main/dao/person.dart';
+import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/dao/user_metadata.dart';
 import 'package:immich_mobile/data/db/main/database.drift.dart';
 import 'package:immich_mobile/data/db/main/database.steps.dart';
@@ -15,6 +16,7 @@ import 'package:immich_mobile/data/db/main/table/app/settings.dart';
 import 'package:immich_mobile/data/db/main/table/app/store.dart';
 import 'package:immich_mobile/data/db/main/table/asset/edit.dart';
 import 'package:immich_mobile/data/db/main/table/asset/ocr.dart';
+import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/table/local/album.dart';
 import 'package:immich_mobile/data/db/main/table/local/album_asset.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.dart';
@@ -85,6 +87,7 @@ import 'package:sqlite_async/sqlite_async.dart';
     AssetEditEntity,
     SettingsEntity,
     AssetOcrEntity,
+    RufhUploadEntity,
   ],
   include: {'package:immich_mobile/data/db/main/query/merged_asset.drift'},
   daos: [
@@ -100,6 +103,7 @@ import 'package:sqlite_async/sqlite_async.dart';
     RemoteAlbumRepository,
     RemoteAssetRepository,
     RemoteExifRepository,
+    RufhUploadRepository,
     StoreRepository,
     SyncMigrationRepository,
     SyncStreamRepository,
@@ -160,7 +164,7 @@ class Drift extends $Drift {
   }
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 37;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -379,6 +383,17 @@ class Drift extends $Drift {
                 await m.addColumn(v35.localAssetEntity, v35.localAssetEntity.groupDate);
                 await m.createIndex(v35.idxRemoteAssetGroup);
                 await m.createIndex(v35.idxLocalAssetGroup);
+              },
+              from35To36: (m, v36) async {
+                await m.createTable(v36.rufhUploadEntity);
+              },
+              from36To37: (m, v37) async {
+                // Drop the local_asset_entity foreign key on local_asset_id:
+                // share-intent uploads key the row on a path hash with no
+                // local_asset_entity row. SQLite cannot drop a FK via ALTER
+                // TABLE, so recreate the table.
+                await m.drop(v37.rufhUploadEntity);
+                await m.createTable(v37.rufhUploadEntity);
               },
             ),
           );

@@ -6,15 +6,16 @@
     <string>$(CUSTOM_GROUP_ID)</string>
     <key>BGTaskSchedulerPermittedIdentifiers</key>
     <array>
-      <string>app.alextran.immich.background.refreshUpload</string>
-      <string>app.alextran.immich.background.processingUpload</string>
+      <string>app.alextran.immich.rufh.background.refreshUpload</string>
+      <string>app.alextran.immich.rufh.background.processingUpload</string>
     </array>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true />
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>${PRODUCT_NAME}</string>
+    <!-- The fork's own launcher name, so both apps can be told apart on a device. -->
+    <string>RUFH for Immich</string>
     <key>CFBundleDocumentTypes</key>
     <array>
       <dict>

@@ -27,7 +27,7 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Where this stands
 
-MVP ▸ up to date ▸ kept apart ▸ error correction ▸ **hardening** ▸ _Android app_ ▸ _way back_ ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ **Android app** ▸ _way back_ ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
 
 This commit is one step in the project's development history, not a release. To install, use a tagged
 release from the releases page.
@@ -60,3 +60,16 @@ at a time.
    someone else tries to touch your upload, or when a file is not the size it claimed to be. Recovery from checksum
    mismatches, limits on unfinished uploads per user and per shared link, and upload metrics. Each is its own small fix
    with its own test.
+6. **Android app (October to November 2026).** The Immich Android app with a resumable upload path: it asks the server
+   first, falls back to the normal upload when the answer is no, makes its parts smaller after a cut, and picks up again
+   after the app is killed. Tested on a real phone, and in daily use on our own Immich server since November 2026.
+7. **iOS app (October to November 2026, in progress).** The same application code runs on iOS. We tested it in the
+   iPhone Simulator on a rented Mac, against a real server through a real Cloudflare tunnel:
+   - the app uses the resumable path, and an upload killed mid-transfer resumed from the server's offset;
+   - Live Photos upload as a linked photo and video, including when two pairs overlap;
+   - an upload whose temporary video copy was lost when the app was killed exports the video again and carries on, a fix
+     this testing found.
+
+   Still outstanding: a physical iPhone; uploads in the background, where the iOS app still uses the standard upload and
+   which the Simulator cannot test; originals that first have to download from iCloud Photos, which the Simulator does
+   not have; the current application version, which has not been run on iOS yet; and a signed build to publish.

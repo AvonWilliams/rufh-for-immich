@@ -9,6 +9,7 @@ import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/services/rufh_protocol.dart';
 import 'package:logging/logging.dart';
 
 final uploadRepositoryProvider = Provider((ref) => UploadRepository());
@@ -65,6 +66,9 @@ class UploadRepository {
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
     Client? httpClient,
+    // Set only when this POST is a real RUFH fallback, so the server can tell
+    // it apart from the stock path.
+    String? fallbackReason,
   }) async {
     final String savedEndpoint = Store.get(StoreKey.serverEndpoint);
 
@@ -75,6 +79,9 @@ class UploadRepository {
         abortTrigger: cancelToken?.future,
         onProgress: onProgress,
       );
+      if (fallbackReason != null) {
+        request.headers[hUploadFallback] = fallbackReason;
+      }
       request.fields.addAll(fields);
       request.files.add(MultipartFile("assetData", file.openRead(), file.lengthSync(), filename: originalFileName));
       return request;
@@ -163,6 +170,18 @@ class ProgressMultipartRequest extends MultipartRequest with Abortable {
 class UploadResult {
   final bool isSuccess;
   final bool isCancelled;
+  final bool isLegacyFallback;
+
+  /// The item was not uploaded and must not be treated as failed either: the
+  /// local reservation is kept and the next run retries it. Callers log it and
+  /// leave the item for the next backup run.
+  final bool isDeferred;
+
+  /// The server rejected the upload because the user's quota is full. Set from
+  /// the problem `type` or the legacy message, so old and new servers both
+  /// stop the backup run.
+  final bool isQuotaExceeded;
+
   final String? remoteAssetId;
   final String? errorMessage;
   final int? statusCode;
@@ -171,6 +190,9 @@ class UploadResult {
   const UploadResult({
     required this.isSuccess,
     required this.isCancelled,
+    this.isLegacyFallback = false,
+    this.isDeferred = false,
+    this.isQuotaExceeded = false,
     this.remoteAssetId,
     this.errorMessage,
     this.statusCode,
@@ -181,11 +203,30 @@ class UploadResult {
     return UploadResult(isSuccess: true, isCancelled: false, remoteAssetId: remoteAssetId);
   }
 
-  factory UploadResult.error({String? errorMessage, int? statusCode}) {
-    return UploadResult(isSuccess: false, isCancelled: false, errorMessage: errorMessage, statusCode: statusCode);
+  factory UploadResult.error({String? errorMessage, int? statusCode, bool isQuotaExceeded = false}) {
+    return UploadResult(
+      isSuccess: false,
+      isCancelled: false,
+      errorMessage: errorMessage,
+      statusCode: statusCode,
+      isQuotaExceeded: isQuotaExceeded,
+    );
   }
 
   factory UploadResult.cancelled() {
     return const UploadResult(isSuccess: false, isCancelled: true);
+  }
+
+  /// The item was left for the next run. Not an error and not a cancellation:
+  /// no reservation was released and no asset was created, so the caller must
+  /// not count it as a failure.
+  factory UploadResult.deferred({String? reason}) {
+    return UploadResult(isSuccess: false, isCancelled: false, isDeferred: true, errorMessage: reason);
+  }
+
+  /// The server does not support resumable upload (404 or 405); the caller should
+  /// retry via the legacy multipart path rather than fail the asset.
+  factory UploadResult.legacyFallback() {
+    return const UploadResult(isSuccess: false, isCancelled: false, isLegacyFallback: true);
   }
 }

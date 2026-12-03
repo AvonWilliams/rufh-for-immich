@@ -12,23 +12,24 @@ enum BackgroundTaskType { case refresh, processing }
  
  ## For background refresh (short-running sync):
  
- e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"app.alextran.immich.background.refreshUpload"]
+ e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"app.alextran.immich.rufh.background.refreshUpload"]
  
  ## For background processing (long-running upload):
  
- e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"app.alextran.immich.background.processingUpload"]
+ e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"app.alextran.immich.rufh.background.processingUpload"]
 
  * To simulate task expiration (useful for testing expiration handlers):
  
- e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateExpirationForTaskWithIdentifier:@"app.alextran.immich.background.refreshUpload"]
+ e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateExpirationForTaskWithIdentifier:@"app.alextran.immich.rufh.background.refreshUpload"]
  
- e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateExpirationForTaskWithIdentifier:@"app.alextran.immich.background.processingUpload"]
+ e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateExpirationForTaskWithIdentifier:@"app.alextran.immich.rufh.background.processingUpload"]
  
  * 3. Resume the application to see the background code execute
  * 
  * NOTE: This must be tested on a physical device, not in the simulator.
  * In testing, only the background processing task can be reliably simulated.
  * These commands submit the respective task to BGTaskScheduler for immediate processing.
+ * Identifiers follow the fork bundle id (see Runner/Info.plist).
  * Use the expiration commands to test how the app handles iOS terminating background tasks.
  */
 

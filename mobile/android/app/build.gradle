@@ -29,6 +29,13 @@ android {
 
   sourceSets {
     main.java.srcDirs += 'src/main/kotlin'
+    // The fork's launcher icon (RUFH for Immich): the same resource names as Immich's icon, in a folder of the fork's
+    // own that every build type layers over src/main/res, so Immich's icon files stay unchanged.
+    configureEach {
+      if (name in ['debug', 'profile', 'release']) {
+        res.srcDirs += 'src/rufh/res'
+      }
+    }
   }
 
   buildFeatures {
@@ -37,12 +44,15 @@ android {
   }
 
   defaultConfig {
-    applicationId "app.alextran.immich"
+    // Fork application id, so this build installs beside the official app. Revert to
+    // "app.alextran.immich" to ship as the official app; the Kotlin namespace stays unchanged either way.
+    applicationId "app.alextran.immich.rufh"
     minSdk = 26
     targetSdk = flutter.targetSdkVersion
     versionCode flutter.versionCode
     versionName flutter.versionName
-    resValue "string", "app_name", "Immich"
+    // Launcher/display name. The release build type overrides it when PR_NUMBER is set.
+    resValue "string", "app_name", "RUFH for Immich"
     buildConfigField "boolean", "PASSKEYS", "true"
   }
 
