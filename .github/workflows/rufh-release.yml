@@ -145,6 +145,21 @@ jobs:
     outputs:
       name: ${{ steps.apk.outputs.name }}
     steps:
+      # The standard runner has too little disk and memory for a release build of the app: remove preinstalled
+      # toolchains this job does not use, add swap, and let Gradle run one task at a time (set for the runner's user,
+      # so the app's own Gradle settings stay as they are).
+      - name: Make room for the build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+          sudo fallocate -l 8G /extra-swap
+          sudo chmod 600 /extra-swap
+          sudo mkswap /extra-swap > /dev/null
+          sudo swapon /extra-swap
+          mkdir -p ~/.gradle
+          printf 'org.gradle.parallel=false\norg.gradle.workers.max=1\n' >> ~/.gradle/gradle.properties
+          df -h /
+          free -m
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
