@@ -1,0 +1,101 @@
+name: RUFH App CI
+
+# Upstream's test.yml needs secrets of the immich-app organisation, so it cannot run in this repository. This is
+# upstream's mobile-unit-tests job with the default GITHUB_TOKEN.
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rufh-app-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile-unit-tests:
+    name: Unit Test Mobile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history, so the doc-comment check can read the previous tip.
+          fetch-depth: 0
+
+      # A doc comment must stay on the declaration it described. A branch push compares with the previous tip. A
+      # release tag compares with the Immich release the fork is based on (.github/rufh-upstream-base), fetched from
+      # Immich, so every Immich Dart file the fork modifies is checked.
+      # Skipped for a manual run from a branch, a new branch, or a previous tip that a force-push made unreachable.
+      - name: Check doc comments stay on their declarations
+        env:
+          BEFORE: ${{ github.event.before }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            base=$(cat .github/rufh-upstream-base)
+            git fetch --no-tags https://github.com/immich-app/immich.git "refs/tags/$base:refs/tags/$base"
+            BEFORE=$base
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "No previous tip to compare with; skipped."
+            exit 0
+          fi
+          python3 .github/scripts/rufh-doc-comment-targets.py "$BEFORE" HEAD
+
+      - name: Restore Rust Cache
+        id: cache-rust-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: mobile-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          restore-keys: |
+            mobile-rust-${{ runner.os }}-
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          working_directory: ./mobile
+
+      - name: Install dependencies
+        run: mise //mobile:install:ci
+
+      - name: Perform codegen
+        run: mise //mobile:codegen
+
+      # A format check that rewrites nothing, and the analyzer, before the long test step.
+      # Not upstream's `mise //mobile:format` (it rewrites files) or `mise //mobile:analyze` (it needs DCM, a paid tool).
+      - name: Check formatting
+        working-directory: ./mobile
+        run: mise exec -- dart format --output=none --set-exit-if-changed $(find lib -name '*.dart' -not \( -name '*.g.dart' -o -name '*.drift.dart' -o -name '*.gr.dart' \))
+
+      - name: Analyze
+        working-directory: ./mobile
+        run: mise exec -- flutter analyze
+
+      - name: Run tests
+        run: mise //mobile:test
+
+      - name: Save Rust Cache
+        id: cache-rust-save
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_name == github.event.repository.default_branch
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.cache-rust-restore.outputs.cache-primary-key }}

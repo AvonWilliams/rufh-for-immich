@@ -1,0 +1,186 @@
+name: RUFH CI
+
+# Upstream's test.yml needs secrets of the immich-app organisation, so it cannot run in this repository. This runs the
+# same server checks through upstream's own mise tasks.
+on:
+  push:
+    branches: ['main']
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rufh-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-unit-tests:
+    name: Test & Lint Server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every action of the fork's own workflows must be pinned to a full commit SHA, as upstream
+      # pins its own.
+      - name: Check that the fork workflows pin their actions
+        run: |
+          unpinned=$(grep -nE '^\s*(-\s*)?uses:\s' .github/workflows/rufh-*.yml | grep -vE 'uses:\s+(\./|[^@]+@[0-9a-f]{40}(\s|$))' || true)
+          if [ -n "$unpinned" ]; then
+            echo "Actions not pinned to a commit SHA:"
+            echo "$unpinned"
+            exit 1
+          fi
+
+      # The fork must never add to Immich's own migration track, or a stock server would refuse to
+      # start on a fork database again. Fork migrations belong in server/src/schema/rufh-migrations.
+      # .github/rufh-upstream-base names the upstream release the branch is rebased on; a rebase updates it.
+      - name: Check that Immich's migrations folder is upstream's
+        run: |
+          base=$(tr -d '[:space:]' < .github/rufh-upstream-base)
+          git fetch --no-tags --depth=1 https://github.com/immich-app/immich.git "refs/tags/$base:refs/tags/rufh-upstream-base"
+          if ! git diff --quiet rufh-upstream-base HEAD -- server/src/schema/migrations; then
+            echo "server/src/schema/migrations differs from upstream $base:"
+            git diff --stat rufh-upstream-base HEAD -- server/src/schema/migrations
+            exit 1
+          fi
+          echo "server/src/schema/migrations is identical to upstream $base"
+
+      # The code separation figures in rufh/SEPARATION.md and README.md must match the code. To refresh the report's
+      # tables after a change: python3 .github/scripts/rufh-separation-figures.py --write v3.4.2 (the upstream base).
+      - name: Check the code separation figures
+        run: python3 .github/scripts/rufh-separation-figures.py rufh-upstream-base
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-unit
+        run: mise run //server:ci-unit
+        # Type-aware eslint peaks at 3.46 GB RSS, which does not fit in the
+        # 2 GB default heap of the hosted runner.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+  server-medium-tests:
+    name: Medium Tests (Server)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./server
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: 'recursive'
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-medium
+        run: mise run ci-medium
+
+  server-e2e-upload:
+    name: E2E Upload (Server)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: 'recursive'
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Postgres and Redis only: the server runs on the host, so the job does not build an image.
+      # .github/e2e-ci-compose.yml adds the Redis port the host needs.
+      - name: Start e2e services
+        run: docker compose -f e2e/docker-compose.yml -f .github/e2e-ci-compose.yml up -d database redis
+
+      - name: Build server
+        run: |
+          mise run //:plugins
+          mise run //server:install
+          mise run //server:build
+
+      # The committed OpenAPI spec and TypeScript SDK must be what the built server generates, so a
+      # route or DTO change without a regenerated spec and SDK fails here.
+      - name: Check that the OpenAPI spec and the SDK are regenerated
+        run: |
+          (cd server && node ./dist/bin/sync-open-api.js)
+          npx -y oazapfts@7.5.0 --optimistic --argumentStyle=object --useEnumType --allSchemas open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
+          git diff --exit-code -- open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
+
+      # The server reads its geodata from IMMICH_BUILD_DATA at bootstrap and
+      # throws "Metadata service init failed" when it is absent. The image builds
+      # that folder in the base image; this job runs the host build, so it gets a
+      # tiny valid set instead (one country, one city). The upload spec does not
+      # depend on the map data, only on the server starting.
+      - name: Provide geodata
+        run: |
+          mkdir -p /tmp/rufh-build-data/geodata
+          cp -r .github/e2e-geodata/. /tmp/rufh-build-data/geodata/
+
+      - name: Start server
+        working-directory: ./server
+        env:
+          DB_HOSTNAME: 127.0.0.1
+          DB_PORT: 5435
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          DB_DATABASE_NAME: immich
+          REDIS_HOSTNAME: 127.0.0.1
+          IMMICH_MACHINE_LEARNING_ENABLED: 'false'
+          IMMICH_ENV: testing
+          IMMICH_PORT: '2285'
+          IMMICH_MEDIA_LOCATION: /tmp/rufh-e2e-media
+          IMMICH_BUILD_DATA: /tmp/rufh-build-data
+        run: |
+          mkdir -p /tmp/rufh-e2e-media /tmp/rufh-build-data
+          nohup node dist/main.js > /tmp/rufh-e2e-server.log 2>&1 &
+          for i in $(seq 1 120); do
+            if curl -sf http://127.0.0.1:2285/api/server/ping > /dev/null; then
+              echo "server answered after ${i} checks"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "server did not answer; last log lines:"
+          tail -n 100 /tmp/rufh-e2e-server.log
+          exit 1
+
+      - name: Install e2e dependencies
+        run: mise run //e2e:ci-setup
+
+      # The runner's prebuilt sharp has no JPEG-XL decoder, so the thumbnail
+      # job for that fixture never emits. The spec skips only the derivative
+      # checks for it when RUFH_E2E_SKIP_JXL_DERIVATIVES is set, after the
+      # upload itself has completed.
+      - name: Run asset-upload e2e
+        working-directory: ./e2e
+        env:
+          VITEST_DISABLE_DOCKER_SETUP: 'true'
+          RUFH_E2E_SKIP_JXL_DERIVATIVES: '1'
+        run: |
+          mise exec -- pnpm exec vitest run --config vitest.config.ts \
+            src/specs/server/api/asset-upload.e2e-spec.ts
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -n 200 /tmp/rufh-e2e-server.log
+
+      - name: Stop e2e services
+        if: always()
+        run: docker compose -f e2e/docker-compose.yml -f .github/e2e-ci-compose.yml down -v

@@ -1,0 +1,290 @@
+name: RUFH migration check
+
+# Checks an image of this fork against standard Immich and against the previous release: the upgrade, the rollback and
+# the way back to standard Immich by switching the image. rufh-release.yml runs it on every release before the image is
+# published. The scenarios are in .github/migration-check/run.sh.
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        description: 'Tag or sha256 digest of the image to check'
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Tag or sha256 digest of the image to check'
+        type: string
+        required: true
+      stock_image:
+        description: 'Standard Immich server image; must be at or newer than the release the fork is based on'
+        type: string
+        required: false
+      old_layout_tag:
+        description: 'Tag of a pre-release build with the old table layout, for P2, P3 and P5'
+        type: string
+        required: false
+
+# No workflow-wide token rights; each job asks for what it needs
+permissions: {}
+
+concurrency:
+  group: rufh-migration-${{ inputs.image_tag }}
+  cancel-in-progress: false
+
+jobs:
+  static:
+    name: Static checks (order, prefixes, destructive statements)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the previous release
+        id: t
+        run: |
+          prev=$(.github/migration-check/previous-release.sh "ghcr.io/${GITHUB_REPOSITORY,,}-server")
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Run the static checks
+        env:
+          PREV: ${{ steps.t.outputs.prev }}
+        run: |
+          python3 .github/migration-check/static_checks.py "$GITHUB_WORKSPACE" "$PREV" HEAD
+
+  scenario-a:
+    name: Standard Immich to this one
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check standard Immich to this one
+        env:
+          TAG: ${{ inputs.image_tag }}
+          STOCK: ${{ inputs.stock_image }}
+        run: |
+          set -o pipefail
+          base=$(tr -d '[:space:]' < .github/rufh-upstream-base)
+          export MIGTEST_FORK="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          STOCK=${STOCK:-ghcr.io/immich-app/immich-server:$base}
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" .github/migration-check/run.sh A 2>&1 | tee migration-a.log
+          echo "### A: stock -> \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-a
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            migration-a.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  scenario-b:
+    name: Previous release to this one
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the previous release
+        id: t
+        run: |
+          prev=$(.github/migration-check/previous-release.sh "ghcr.io/${GITHUB_REPOSITORY,,}-server")
+          if [ -z "$prev" ]; then echo "No earlier release to check against; skipped." >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Check the previous release to this one
+        if: steps.t.outputs.prev != ''
+        env:
+          TAG: ${{ inputs.image_tag }}
+          PREV: ${{ steps.t.outputs.prev }}
+        run: |
+          set -o pipefail
+          export MIGTEST_FORK="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" .github/migration-check/run.sh B "$PREV" 2>&1 | tee migration-b.log
+          echo "### B: \`$PREV\` -> \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+          if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+          else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-b
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            migration-b.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  scenario-r2:
+    name: Rollback by image swap
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve the previous release
+        id: t
+        run: |
+          prev=$(.github/migration-check/previous-release.sh "ghcr.io/${GITHUB_REPOSITORY,,}-server")
+          if [ -z "$prev" ]; then echo "No earlier release to check against; skipped." >> "$GITHUB_STEP_SUMMARY"; fi
+          echo "prev=$prev" >> "$GITHUB_OUTPUT"
+
+      - name: Check the image-swap rollback
+        if: steps.t.outputs.prev != ''
+        env:
+          TAG: ${{ inputs.image_tag }}
+          PREV: ${{ steps.t.outputs.prev }}
+        run: |
+          set -o pipefail
+          export MIGTEST_FORK="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" .github/migration-check/run.sh R2 "$PREV" 2>&1 | tee migration-r2.log
+          echo "### R2: \`$PREV\` <-> \`$TAG\`, image swap" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          if grep -q "R2 SKIPPED" migration-r2.log; then
+            grep "R2 SKIPPED" migration-r2.log >> "$GITHUB_STEP_SUMMARY"
+          else
+            f=$(ls -t "$MIGTEST_OUT"/compare-*.json 2>/dev/null | head -1 || true)
+            if [ -n "$f" ]; then python3 .github/migration-check/summary.py "$f" >> "$GITHUB_STEP_SUMMARY"
+            else echo "no compare output: the scenario stopped before comparing" >> "$GITHUB_STEP_SUMMARY"; fi
+          fi
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-r2
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            migration-r2.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt
+
+  # The fork keeps its table and migration records in its own schema, so a standard server starts on a fork database
+  # by switching the image alone, and rufh/revert-to-immich.sh removes the fork without its image (P7). P2 and P3 need a
+  # build with the old layout and are skipped without one.
+  scenario-p:
+    name: Way back to standard Immich (${{ matrix.scenario }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [P1, P2, P3, P4, P5, P6, P7]
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the way back to standard Immich
+        env:
+          TAG: ${{ inputs.image_tag }}
+          SCENARIO: ${{ matrix.scenario }}
+          MIGTEST_OLD: ${{ inputs.old_layout_tag }}
+          STOCK: ${{ inputs.stock_image }}
+        run: |
+          set -o pipefail
+          base=$(tr -d '[:space:]' < .github/rufh-upstream-base)
+          export MIGTEST_FORK="ghcr.io/${GITHUB_REPOSITORY,,}-server"
+          STOCK=${STOCK:-ghcr.io/immich-app/immich-server:$base}
+          export MIGTEST_OUT="$RUNNER_TEMP/migtest" MIGTEST_IMAGE_DIR="$RUNNER_TEMP/images"
+          MIGTEST_TARGET="$TAG" MIGTEST_STOCK="$STOCK" \
+            .github/migration-check/run.sh "$SCENARIO" 2>&1 | tee "migration-$SCENARIO.log"
+          echo "### $SCENARIO: \`$TAG\`" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "VERDICT|SKIPPED|layout |stock server started|offsetAfterUpgrade|\"patch\"" "migration-$SCENARIO.log" \
+            | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload the fingerprints
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migration-${{ matrix.scenario }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            migration-${{ matrix.scenario }}.log
+            ${{ runner.temp }}/migtest/*/fingerprint.json
+            ${{ runner.temp }}/migtest/*/*.rows
+            ${{ runner.temp }}/migtest/*/schema-check.txt

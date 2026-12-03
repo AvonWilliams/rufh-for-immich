@@ -27,7 +27,7 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Where this stands
 
-MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ **way back** ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ **release gates** ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
 
 This commit is one step in the project's development history, not a release. To install, use a tagged
 release from the releases page.
@@ -77,3 +77,5 @@ at a time.
 8. **Way back (November to December 2026).** The fork's data moved into its own database schema, so standard Immich
    starts on a fork database. Added `rufh-doctor`, `rufh-purge`, checks that prove the way back before every release,
    and the scripts that install and remove the fork.
+9. **Release gates (December 2026).** An image is published only after the server and app tests have passed on its
+   commit and the upgrade and way-back checks have passed on that exact image.
