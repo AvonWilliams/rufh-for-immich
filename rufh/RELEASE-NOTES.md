@@ -1,6 +1,6 @@
 <!-- The notes of the next release. The release workflow fills in the values in double braces. -->
 
-**Immich with chunked, resumable uploads (RUFH): the first public release, based on Immich v3.4.2.**
+**RUFH for Immich: chunked, resumable uploads for Immich. The first public release, based on Immich v3.4.2.**
 
 This is an unofficial fork, not affiliated with or supported by the Immich project. It adds resumable uploads for large
 photos and videos alongside Immich's normal upload, so a long video can get through a proxy such as a Cloudflare tunnel
@@ -9,8 +9,8 @@ immich-app/immich#22385; this fork brings it onto an Immich release, repairs and
 Its code is kept in files of its own as far as possible; the README's "Code separation" section gives the figures.
 
 **Back up your database before you install it.** Installing upgrades the database to Immich v3.4.2. Do not install it
-over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring that
-backup.
+over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring
+that backup.
 
 **Try it on a test installation first.** Before you install it on the server that holds your library, install it on a
 spare test installation (for example a copy of your setup with a few test photos), upload from the app, and try the
@@ -47,11 +47,11 @@ Automated release gate, on this commit and this image's digest ([the run]({{RUN_
 
 On our own test server, with the same server code:
 
-| Check                                                                                                                                                                                                                     | Result |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Install and uninstall with `rufh-setup.sh` on Immich's Compose setup                                                                                                                                                      | Passed |
-| A stocked library (photos, videos, RAW, live photos, albums, people, search, external library) from standard Immich to the fork, back, and to the fork again, with official-app and immich-RUFH uploads after each switch | Passed |
-| Earlier pre-release layouts (P2, P3, P5), and upgrade from and rollback to our last private build, run privately                                                                                                          | Passed |
+| Check                                                                                                                                                                                                                         | Result |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Install and uninstall with `rufh-setup.sh` on Immich's Compose setup                                                                                                                                                          | Passed |
+| A stocked library (photos, videos, RAW, live photos, albums, people, search, external library) from standard Immich to the fork, back, and to the fork again, with official-app and RUFH for Immich uploads after each switch | Passed |
+| Earlier pre-release layouts (P2, P3, P5), and upgrade from and rollback to our last private build, run privately                                                                                                              | Passed |
 
 The gate compares every core table and every finished file before and after each switch. B and R2 (upgrade from and
 rollback to the previous release) start with the next release. The Android app has been in daily use on our own server
@@ -64,10 +64,10 @@ shared link; an unfinished upload holds its disk space and storage quota until i
 up after 72 hours without activity; a proxy can still cut a long piece, and the app then resumes with smaller pieces.
 The app checks what the server supports when it starts, so restart it once after you install the fork. As in the
 official Immich app, uploads that failed because the connection dropped are retried the next time the app starts;
-immich-RUFH then resumes them from where the server stopped. Details are in the README.
+RUFH for Immich then resumes them from where the server stopped. Details are in the README.
 
 ## Leaving the fork
 
-Stop backups in immich-RUFH, then `./rufh-setup.sh uninstall`, or go by hand as the README describes. You return to
+Stop backups in RUFH for Immich, then `./rufh-setup.sh uninstall`, or go by hand as the README describes. You return to
 standard Immich v3.4.2 or newer, never older. Your photos, videos and albums are normal Immich data and stay where they
 are.

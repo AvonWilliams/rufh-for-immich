@@ -23,7 +23,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPOSITORY=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server
+REPOSITORY=ghcr.io/avonwilliams/rufh-for-immich-server
 MARKER='# rufh-setup:'
 ACTION=
 TAG=
@@ -263,7 +263,7 @@ do_install() {
   wait_healthy || die "the fork did not start. To go back: rufh/rufh-setup.sh uninstall (or restore the backup)."
   server=$(container "$SERVER_SVC")
   docker exec "$server" immich-admin rufh-doctor || true
-  say "Installed. Install the immich-RUFH Android app from the releases page to use resumable uploads."
+  say "Installed. Install the RUFH for Immich Android app from the releases page to use resumable uploads."
 }
 
 do_uninstall() {
@@ -298,7 +298,7 @@ do_uninstall() {
 
   echo "Uninstall will: back up the database, stop $SERVER_SVC, remove the fork's unfinished uploads, partial files"
   echo "and database objects, then start standard Immich ($stock). Completed photos and videos are not touched."
-  echo "Stop backups in the immich-RUFH app first: an upload in progress starts again from the beginning."
+  echo "Stop backups in the RUFH for Immich app first: an upload in progress starts again from the beginning."
   confirm "Continue?"
   backup
 
@@ -332,7 +332,7 @@ do_uninstall() {
   if ! wait_healthy || refused_by_immich; then
     die "standard Immich did not start cleanly; see the log above.$(backup_note)"
   fi
-  say "Uninstalled. Standard Immich is running. Replace the immich-RUFH app with the official Immich app."
+  say "Uninstalled. Standard Immich is running. Replace the RUFH for Immich app with the official Immich app."
 }
 
 if [ -z "$ACTION" ]; then

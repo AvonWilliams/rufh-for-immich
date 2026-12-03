@@ -4,7 +4,7 @@ name: RUFH CI
 # same server checks through upstream's own mise tasks.
 on:
   push:
-    branches: ['feat/server-chunked-uploads-rufh-aw']
+    branches: ['main']
   pull_request:
   workflow_call:
   workflow_dispatch:

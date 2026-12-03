@@ -4,7 +4,7 @@ name: RUFH App CI
 # upstream's mobile-unit-tests job with the default GITHUB_TOKEN.
 on:
   push:
-    branches: ['feat/server-chunked-uploads-rufh-aw']
+    branches: ['main']
   pull_request:
   workflow_call:
   workflow_dispatch:

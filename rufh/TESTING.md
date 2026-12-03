@@ -43,8 +43,8 @@ These tests run against the exact source commit intended for release.
 
 **Purpose:** Ensure workflow dependencies are pinned to exact commits.
 
-Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating version or
-branch.
+Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating
+version or branch.
 
 **PASS:** All actions are pinned to exact commits.
 
@@ -347,7 +347,7 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server MIGTEST_TARGET=<release tag>
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=<release tag>
 export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
@@ -368,8 +368,8 @@ Immich's own Docker Compose setup: standard Immich with a seeded library, `insta
 **PASS if:**
 
 - Install refuses without a release tag, writes a database backup and the override file, and the library is unchanged.
-- Uninstall writes a database backup, stops the server, leaves no fork database object or partial file, sets the override
-  aside, and standard Immich starts with no migration error and the same library.
+- Uninstall writes a database backup, stops the server, leaves no fork database object or partial file, sets the
+  override aside, and standard Immich starts with no migration error and the same library.
 
 **FAIL:** Any of these is not met.
 
@@ -427,13 +427,13 @@ a locked folder, tags, stacks, shared links, a partner share, a memory, people a
 then switched to the fork with `rufh-setup.sh install`, back with `rufh-setup.sh uninstall`, and to the fork again. A
 second run starts from an earlier pre-release build, upgrades to the release by changing the image, and goes back to
 standard Immich. Before each switch, uploads are left unfinished on purpose; after each switch, new files are uploaded
-from the official Immich application and from immich-RUFH on an Android device, including large videos whose
+from the official Immich application and from RUFH for Immich on an Android device, including large videos whose
 connection is cut and resumed.
 
 **PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
 changed; every original file matches its stored checksum and downloads intact for every user; only the unfinished
 uploads and their files are removed on the way back; after each switch, both applications upload new files and
-immich-RUFH finishes its backups.
+RUFH for Immich finishes its backups.
 
 **FAIL:** Any of these is not met.
 

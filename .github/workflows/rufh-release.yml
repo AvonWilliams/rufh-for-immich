@@ -17,7 +17,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   # Where the source and the releases are published
-  PUBLIC_REPOSITORY: AvonWilliams/immich-chunked-uploads-rufh-aw
+  PUBLIC_REPOSITORY: AvonWilliams/rufh-for-immich
   CANDIDATE: candidate-${{ github.run_id }}
 
 jobs:
@@ -69,7 +69,7 @@ jobs:
             BUILD_SOURCE_REF=${{ github.ref_name }}
             BUILD_SOURCE_COMMIT=${{ github.sha }}
           labels: |
-            org.opencontainers.image.title=immich-rufh-server
+            org.opencontainers.image.title=rufh-for-immich-server
             org.opencontainers.image.description=Unofficial Immich server with chunked, resumable uploads (RUFH)
             org.opencontainers.image.url=https://github.com/${{ env.PUBLIC_REPOSITORY }}
             org.opencontainers.image.source=https://github.com/${{ env.PUBLIC_REPOSITORY }}
@@ -205,7 +205,7 @@ jobs:
           mise exec -- flutter build apk --release
           df -h /
 
-      # Only an APK signed with the fork's release key installs over an existing immich-RUFH
+      # Only an APK signed with the fork's release key installs over an existing RUFH for Immich
       - name: Check the signing certificate and name the APK
         id: apk
         env:
@@ -220,7 +220,7 @@ jobs:
             exit 1
           fi
           version=$(sed -n 's/^version: *//p' mobile/pubspec.yaml | tr '+' '-')
-          name="immich-RUFH-$version-$GITHUB_REF_NAME.apk"
+          name="rufh-for-immich-$version-$GITHUB_REF_NAME.apk"
           mkdir dist
           cp "$apk" "dist/$name"
           (cd dist && sha256sum "$name" > "$name.sha256")
