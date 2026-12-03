@@ -28,14 +28,14 @@ The comparison is Immich `v3.4.2` against this release's commit, including this 
 refers to it. Each file that differs was counted from the diff (`git diff --numstat`) and read by area. Files absent
 from `v3.4.2` are counted as new; files present in both are counted as changed.
 
-| Kind      | What it covers                                                                                                                                             |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source    | Hand-written code: server TypeScript, Android application Dart, and the two installation shell scripts.                                                    |
-| Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                         |
-| Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules, the lockfile and two schema snapshots. |
-| CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                     |
-| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the project logo.                                                           |
-| Config    | Build and identity files: the Android and iOS application identity, the server Dockerfile, and the server's package manifest.                              |
+| Kind      | What it covers                                                                                                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source    | Hand-written code: server TypeScript, Android application Dart, and the two installation shell scripts.                                                                                   |
+| Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                        |
+| Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules, the lockfile and two schema snapshots.                                |
+| CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                    |
+| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmark, the icon sources and the web UI icons the server image copies in). |
+| Config    | Build and identity files: the Android and iOS application identity (name, ids and the Android launcher icon), the server Dockerfile, and the server's package manifest.                   |
 
 Two things to keep in mind when reading the figures:
 
@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 19        | 2,849              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 8         | 1,653              | 4                    | +650 / −271                   | 71.8%                             |
-| Config    | 0         | 0                  | 11                   | +36 / −22                     | 0.0%                              |
-| **All**   | **80**    | **29,796**         | **72**               | **+4,062 / −440**             | **88.0%**                         |
+| Docs      | 22        | 1,775              | 4                    | +653 / −271                   | 73.1%                             |
+| Config    | 7         | 20                 | 11                   | +45 / −22                     | 30.8%                             |
+| **All**   | **101**   | **29,938**         | **72**               | **+4,074 / −440**             | **88.0%**                         |
 
 Hand-written code (source and tests together): about **92%** of the added lines are in new files, and about 49 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -75,13 +75,13 @@ The same totals by area, to show that they add up:
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
 | Server                  | 34                                                           | 13,179                              | 41                   |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 16                                                           | 9,628                               | 22                   |
+| Android application     | 23                                                           | 9,648                               | 22                   |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 1                                                            | 1,797                               | 2                    |
 | CI and scripts          | 21 (2 are the installation scripts, counted as source above) | 3,539 (690 counted as source above) | 0                    |
-| Documentation           | 8                                                            | 1,653                               | 4                    |
+| Documentation           | 22                                                           | 1,775                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **80**                                                       | **29,796**                          | **72**               |
+| **All**                 | **101**                                                      | **29,938**                          | **72**               |
 
 ## Server
 
@@ -183,14 +183,14 @@ Of the server lines added since Immich v3.4.2, about **93%** are in these files.
 
 ### Immich files changed: generated and config (6)
 
-| File                                                                                     | +/−   | Kind      | Why it changes                                     |
-| ---------------------------------------------------------------------------------------- | ----- | --------- | -------------------------------------------------- |
-| [`src/queries/integrity.repository.sql`](../server/src/queries/integrity.repository.sql) | +15   | generated | Regenerated after the integrity query changed.     |
-| [`src/queries/asset.repository.sql`](../server/src/queries/asset.repository.sql)         | +14   | generated | Regenerated after the asset query changed.         |
-| [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql)           | +7    | generated | Regenerated after the quota query changed.         |
-| [`src/queries/database.repository.sql`](../server/src/queries/database.repository.sql)   | +4    | generated | Regenerated after the database repository changed. |
-| [`Dockerfile`](../server/Dockerfile)                                                     | +8/−5 | config    | Build-metadata arguments; no upload logic.         |
-| [`package.json`](../server/package.json)                                                 | +1    | config    | One dependency, `structured-headers`.              |
+| File                                                                                     | +/−    | Kind      | Why it changes                                                                     |
+| ---------------------------------------------------------------------------------------- | ------ | --------- | ---------------------------------------------------------------------------------- |
+| [`src/queries/integrity.repository.sql`](../server/src/queries/integrity.repository.sql) | +15    | generated | Regenerated after the integrity query changed.                                     |
+| [`src/queries/asset.repository.sql`](../server/src/queries/asset.repository.sql)         | +14    | generated | Regenerated after the asset query changed.                                         |
+| [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql)           | +7     | generated | Regenerated after the quota query changed.                                         |
+| [`src/queries/database.repository.sql`](../server/src/queries/database.repository.sql)   | +4     | generated | Regenerated after the database repository changed.                                 |
+| [`Dockerfile`](../server/Dockerfile)                                                     | +10/−5 | config    | Build-metadata arguments and the copy of the fork's web UI icons; no upload logic. |
+| [`package.json`](../server/package.json)                                                 | +1     | config    | One dependency, `structured-headers`.                                              |
 
 ## Database
 
@@ -243,6 +243,10 @@ Two generated schema snapshots (binary, no line count):
 [`drift_schema_v36.json`](../mobile/drift_schemas/main/drift_schema_v36.json) and
 [`drift_schema_v37.json`](../mobile/drift_schemas/main/drift_schema_v37.json).
 
+Seven launcher icon files in [`android/app/src/rufh/res`](../mobile/android/app/src/rufh/res): the adaptive icon's
+foreground and background (each with a dark version) and its monochrome layer for themed icons. They have the same names
+as Immich's icon, which they override in every build without changing Immich's files.
+
 Of the application lines added since Immich v3.4.2, about **88%** are in these files. The two largest new files import
 no Immich service, provider or generated API client. Besides the fork's own files, they use Immich's settings store (for
 the server address) and four Immich files: the local asset repository, the authenticated network client and the asset
@@ -263,22 +267,22 @@ metadata model (all unchanged), and the upload result type (changed, below).
 
 ### Immich files changed: tests, config and generated (14)
 
-| File                                                                                                               | +/−     | Kind      | Why it changes                                         |
-| ------------------------------------------------------------------------------------------------------------------ | ------- | --------- | ------------------------------------------------------ |
-| [`test/services/foreground_upload.service_test.dart`](../mobile/test/services/foreground_upload.service_test.dart) | +779    | tests     | The extra constructor argument and the resumable path. |
-| [`test/providers/app_life_cycle_provider_test.dart`](../mobile/test/providers/app_life_cycle_provider_test.dart)   | +69/−20 | tests     | Adapts to the once-only resume.                        |
-| [`test/repositories/upload_repository_test.dart`](../mobile/test/repositories/upload_repository_test.dart)         | +39     | tests     | The new result fields.                                 |
-| [`test/providers/backup/backup_provider_test.dart`](../mobile/test/providers/backup/backup_provider_test.dart)     | +21     | tests     | The double-completion guard.                           |
-| [`android/app/build.gradle`](../mobile/android/app/build.gradle)                                                   | +5/−2   | config    | The fork's application id and name.                    |
-| [`ios/Signing.xcconfig`](../mobile/ios/Signing.xcconfig)                                                           | +6/−3   | config    | The fork's bundle id and app group.                    |
-| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                         | +4/−3   | config    | Background task identifiers and display name.          |
-| [`ios/Runner/Background/BackgroundWorker.swift`](../mobile/ios/Runner/Background/BackgroundWorker.swift)           | +5/−4   | config    | Debug strings carrying the bundle id.                  |
-| [`ios/Runner/Core/URLSessionManager.swift`](../mobile/ios/Runner/Core/URLSessionManager.swift)                     | +2/−1   | config    | Keychain label under the fork's identity.              |
-| [`ios/fastlane/Fastfile`](../mobile/ios/fastlane/Fastfile)                                                         | +2/−1   | config    | The bundle id base.                                    |
-| [`android/app/src/debug/AndroidManifest.xml`](../mobile/android/app/src/debug/AndroidManifest.xml)                 | +1/−1   | config    | The debug label.                                       |
-| [`android/fastlane/Appfile`](../mobile/android/fastlane/Appfile)                                                   | +1/−1   | config    | The package name.                                      |
-| [`ios/fastlane/Appfile`](../mobile/ios/fastlane/Appfile)                                                           | +1/−1   | config    | The bundle id.                                         |
-| [`mise.lock`](../mobile/mise.lock)                                                                                 | +27/−29 | generated | Toolchain pins changed by the fork's build.            |
+| File                                                                                                               | +/−     | Kind      | Why it changes                                                                              |
+| ------------------------------------------------------------------------------------------------------------------ | ------- | --------- | ------------------------------------------------------------------------------------------- |
+| [`test/services/foreground_upload.service_test.dart`](../mobile/test/services/foreground_upload.service_test.dart) | +779    | tests     | The extra constructor argument and the resumable path.                                      |
+| [`test/providers/app_life_cycle_provider_test.dart`](../mobile/test/providers/app_life_cycle_provider_test.dart)   | +69/−20 | tests     | Adapts to the once-only resume.                                                             |
+| [`test/repositories/upload_repository_test.dart`](../mobile/test/repositories/upload_repository_test.dart)         | +39     | tests     | The new result fields.                                                                      |
+| [`test/providers/backup/backup_provider_test.dart`](../mobile/test/providers/backup/backup_provider_test.dart)     | +21     | tests     | The double-completion guard.                                                                |
+| [`android/app/build.gradle`](../mobile/android/app/build.gradle)                                                   | +12/−2  | config    | The fork's application id and name, and the launcher icon folder added to every build type. |
+| [`ios/Signing.xcconfig`](../mobile/ios/Signing.xcconfig)                                                           | +6/−3   | config    | The fork's bundle id and app group.                                                         |
+| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                         | +4/−3   | config    | Background task identifiers and display name.                                               |
+| [`ios/Runner/Background/BackgroundWorker.swift`](../mobile/ios/Runner/Background/BackgroundWorker.swift)           | +5/−4   | config    | Debug strings carrying the bundle id.                                                       |
+| [`ios/Runner/Core/URLSessionManager.swift`](../mobile/ios/Runner/Core/URLSessionManager.swift)                     | +2/−1   | config    | Keychain label under the fork's identity.                                                   |
+| [`ios/fastlane/Fastfile`](../mobile/ios/fastlane/Fastfile)                                                         | +2/−1   | config    | The bundle id base.                                                                         |
+| [`android/app/src/debug/AndroidManifest.xml`](../mobile/android/app/src/debug/AndroidManifest.xml)                 | +1/−1   | config    | The debug label.                                                                            |
+| [`android/fastlane/Appfile`](../mobile/android/fastlane/Appfile)                                                   | +1/−1   | config    | The package name.                                                                           |
+| [`ios/fastlane/Appfile`](../mobile/ios/fastlane/Appfile)                                                           | +1/−1   | config    | The bundle id.                                                                              |
+| [`mise.lock`](../mobile/mise.lock)                                                                                 | +27/−29 | generated | Toolchain pins changed by the fork's build.                                                 |
 
 The fork touches no route table, settings page or entry point. Three providers change, as listed above.
 
@@ -339,9 +343,11 @@ Two new installation scripts, about 700 lines, are counted as source in the tota
 
 ## Documentation
 
-Eight new files, about 1,600 lines in all: the [project logo](design/immich-logo-stacked-light-rufh.svg) (70), this report (422), [`UPSTREAM.md`](UPSTREAM.md) (359),
-[`TESTING.md`](TESTING.md) (618), [`CHANGELOG.md`](CHANGELOG.md) (65), [`RELEASE-NOTES.md`](RELEASE-NOTES.md) (68),
-[`ROADMAP.md`](ROADMAP.md) (19) and the [migration harness README](../.github/migration-check/README.md) (12).
+New files: this report, [`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md), [`CHANGELOG.md`](CHANGELOG.md),
+[`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md), the
+[migration harness README](../.github/migration-check/README.md), and the [design folder](design): the README
+wordmark (light and dark), the app icon sources, the derived icon layers and the web UI icons
+([`design/web-static`](design/web-static), copied over Immich's `web/static` when the server image is built).
 
 Four Immich files change:
 
@@ -356,15 +362,15 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 
 ## Removing the fork's code
 
-| Area                    | What removal takes                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Server                  | Delete the 34 new files; revert the 24 source edits (most of them registration lines), the 11 changed test files, the Dockerfile and the package manifest; untangle the files listed in the next section; regenerate the four query files.                                                                                                                                           |
-| Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                                                        |
-| Android application     | Delete 8 source files, 6 test files and 2 schema snapshots; restore 8 Dart files, 4 test files and 9 identity files to upstream and regenerate `mise.lock`. The application database is at schema version 37 with no downgrade, so a fork-free build that reused the fork's application id could not open that data; the official application installs separately with its own data. |
-| API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                                               |
-| End-to-end tests        | Delete the new specification; revert the two helper lines.                                                                                                                                                                                                                                                                                                                           |
-| CI                      | Delete the fork's CI files. No Immich workflow was edited.                                                                                                                                                                                                                                                                                                                           |
-| Documentation           | Restore Immich's README and templates; delete `rufh/` (including the two scripts) and the migration harness folder.                                                                                                                                                                                                                                                                  |
+| Area                    | What removal takes                                                                                                                                                                                                                                                                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server                  | Delete the 34 new files; revert the 24 source edits (most of them registration lines), the 11 changed test files, the Dockerfile and the package manifest; untangle the files listed in the next section; regenerate the four query files.                                                                                                                                                                     |
+| Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                                                                                  |
+| Android application     | Delete 8 source files, 6 test files, 2 schema snapshots and the launcher icon folder; restore 8 Dart files, 4 test files and 9 identity files to upstream and regenerate `mise.lock`. The application database is at schema version 37 with no downgrade, so a fork-free build that reused the fork's application id could not open that data; the official application installs separately with its own data. |
+| API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                                                                         |
+| End-to-end tests        | Delete the new specification; revert the two helper lines.                                                                                                                                                                                                                                                                                                                                                     |
+| CI                      | Delete the fork's CI files. No Immich workflow was edited.                                                                                                                                                                                                                                                                                                                                                     |
+| Documentation           | Restore Immich's README and templates; delete `rufh/` (including the two scripts) and the migration harness folder.                                                                                                                                                                                                                                                                                            |
 
 Returning a running server to standard Immich is a separate, documented operation and does not require any of this:
 the fork's data is in its own schema, and standard Immich starts against the same database without it.
