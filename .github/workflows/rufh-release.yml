@@ -145,20 +145,19 @@ jobs:
     outputs:
       name: ${{ steps.apk.outputs.name }}
     steps:
-      # A release build of the app once lost the standard runner without leaving a log, which is how running out of
-      # memory or disk shows. Give it headroom: remove preinstalled toolchains this job does not use, add swap on the
-      # runner's temporary disk, and let Gradle run one task at a time (set for the runner's user, so the app's own
-      # Gradle settings stay as they are).
+      # The release build of the app needs more disk than the standard runner has free: a run stopped with "No space left
+      # on device". Remove preinstalled toolchains, tools and images this job does not use (the Android SDK and Java
+      # stay), and let Gradle run one task at a time (set for the runner's user, so the app's own Gradle settings stay
+      # as they are).
       - name: Make room for the build
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
-          sudo fallocate -l 8G /mnt/extra-swap
-          sudo chmod 600 /mnt/extra-swap
-          sudo mkswap /mnt/extra-swap > /dev/null
-          sudo swapon /mnt/extra-swap
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /opt/hostedtoolcache/go /opt/hostedtoolcache/PyPy /opt/hostedtoolcache/Ruby \
+            /usr/local/share/powershell /usr/local/share/chromium /opt/microsoft /opt/google /opt/az /usr/local/julia*
+          docker image prune --all --force > /dev/null
           mkdir -p ~/.gradle
           printf 'org.gradle.parallel=false\norg.gradle.workers.max=1\n' >> ~/.gradle/gradle.properties
-          df -h / /mnt
+          df -h /
           free -m
 
       - name: Checkout
@@ -202,7 +201,9 @@ jobs:
           ALIAS: ${{ secrets.RUFH_ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.RUFH_ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.RUFH_ANDROID_KEYSTORE_PASSWORD }}
-        run: mise exec -- flutter build apk --release
+        run: |
+          mise exec -- flutter build apk --release
+          df -h /
 
       # Only an APK signed with the fork's release key installs over an existing immich-RUFH
       - name: Check the signing certificate and name the APK
