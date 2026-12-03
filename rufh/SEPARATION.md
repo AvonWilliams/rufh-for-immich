@@ -52,19 +52,22 @@ Two things to keep in mind when reading the figures:
 
 ## The numbers
 
+All figures are approximate. They are counted from the diff of this release and move a little whenever the code or
+the documentation changes, this report included.
+
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
 | Source    | 26        | 6,633              | 32                   | +861 / −93                    | 88.5%                             |
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 18        | 2,630              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 7         | 1,559              | 4                    | +645 / −274                   | 70.7%                             |
+| Docs      | 7         | 1,563              | 4                    | +645 / −274                   | 70.8%                             |
 | Config    | 0         | 0                  | 11                   | +36 / −22                     | 0.0%                              |
-| **All**   | **78**    | **29,483**         | **72**               | **+4,057 / −443**             | **87.9%**                         |
+| **All**   | **78**    | **29,487**         | **72**               | **+4,057 / −443**             | **87.9%**                         |
 
-Hand-written code (source and tests together): **92.1%** of the added lines are in new files, and 49 Immich code files
-change. The full total is slightly lower than the source figure because generated and documentation files change
-inside Immich's own files more than the code does.
+Hand-written code (source and tests together): about **92%** of the added lines are in new files, and about 49 Immich
+code files change. The full total is slightly lower than the source figure because generated and documentation files
+change inside Immich's own files more than the code does.
 
 The same totals by area, to show that they add up:
 
@@ -76,15 +79,15 @@ The same totals by area, to show that they add up:
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 1                                                            | 1,797                               | 2                    |
 | CI and scripts          | 20 (2 are the installation scripts, counted as source above) | 3,320 (690 counted as source above) | 0                    |
-| Documentation           | 7                                                            | 1,559                               | 4                    |
+| Documentation           | 7                                                            | 1,563                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **78**                                                       | **29,483**                          | **72**               |
+| **All**                 | **78**                                                       | **29,487**                          | **72**               |
 
 ## Server
 
 ### New files
 
-Sixteen hand-written source files, 3,209 lines:
+Sixteen hand-written source files, about 3,200 lines:
 
 | File                                                                                                                     | Lines | Purpose                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------- |
@@ -105,11 +108,11 @@ Sixteen hand-written source files, 3,209 lines:
 | [`src/utils/upload-retry.ts`](../server/src/utils/upload-retry.ts)                                                       | 76    | Retry and back-off headers, with telemetry.                                            |
 | [`src/utils/upload-timer.ts`](../server/src/utils/upload-timer.ts)                                                       | 36    | Idle timer on request bodies.                                                          |
 
-One generated file, 199 lines:
+One generated file, about 200 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
 the upload repository. The build writes it afresh each time; it is never edited by hand.
 
-Seventeen test files, 9,771 lines:
+Seventeen test files, about 9,800 lines:
 
 | File                                                                                                                                         | Lines |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
@@ -131,7 +134,7 @@ Seventeen test files, 9,771 lines:
 | [`test/medium/specs/repositories/rufh-schema.repository.spec.ts`](../server/test/medium/specs/repositories/rufh-schema.repository.spec.ts)   | 247   |
 | [`test/medium/specs/utils/upload-lock.spec.ts`](../server/test/medium/specs/utils/upload-lock.spec.ts)                                       | 138   |
 
-Of the server lines added since Immich v3.4.2, **93%** are in these files.
+Of the server lines added since Immich v3.4.2, about **93%** are in these files.
 
 ### Immich files changed: source (24)
 
@@ -191,8 +194,8 @@ Of the server lines added since Immich v3.4.2, **93%** are in these files.
 
 ## Database
 
-The database side is kept in a schema of its own. The fork's only table lives in the `rufh` schema, and its migration records
-live in `rufh.rufh_migrations`, not in Immich's `kysely_migrations`.
+The database side is kept in a schema of its own. The fork's only table lives in the `rufh` schema, and its migration
+records live in `rufh.rufh_migrations`, not in Immich's `kysely_migrations`.
 
 - New files: the migration that creates the table
   ([`0001-CreateAssetUpload.ts`](../server/src/schema/rufh-migrations/0001-CreateAssetUpload.ts)), the
@@ -215,7 +218,7 @@ Immich assets and are not touched.
 
 ### New files
 
-Eight application source files, 2,734 lines:
+Eight application source files, about 2,700 lines:
 
 | File                                                                                                         | Lines | Purpose                                                                             |
 | ------------------------------------------------------------------------------------------------------------ | ----- | ----------------------------------------------------------------------------------- |
@@ -228,8 +231,9 @@ Eight application source files, 2,734 lines:
 | [`lib/data/db/main/dao/rufh_upload.dart`](../mobile/lib/data/db/main/dao/rufh_upload.dart)                   | 28    | The data-access object for that table.                                              |
 | [`lib/services/asset_metadata_builder.dart`](../mobile/lib/services/asset_metadata_builder.dart)             | 27    | The stock metadata builder, extracted so both upload paths share it.                |
 
-Six test files, 6,894 lines: [`rufh_upload_worker_test.dart`](../mobile/test/services/rufh_upload_worker_test.dart)
-(4,956), [`rufh_client_test.dart`](../mobile/test/repositories/rufh_client_test.dart) (1,051),
+Six test files, about 6,900 lines:
+[`rufh_upload_worker_test.dart`](../mobile/test/services/rufh_upload_worker_test.dart) (4,956),
+[`rufh_client_test.dart`](../mobile/test/repositories/rufh_client_test.dart) (1,051),
 [`upload_capability.service_test.dart`](../mobile/test/services/upload_capability.service_test.dart) (389),
 [`rufh_protocol_test.dart`](../mobile/test/services/rufh_protocol_test.dart) (289),
 [`auth_provider_test.dart`](../mobile/test/providers/auth_provider_test.dart) (120) and
@@ -239,8 +243,8 @@ Two generated schema snapshots (binary, no line count):
 [`drift_schema_v36.json`](../mobile/drift_schemas/main/drift_schema_v36.json) and
 [`drift_schema_v37.json`](../mobile/drift_schemas/main/drift_schema_v37.json).
 
-Of the application lines added since Immich v3.4.2, **88%** are in these files. The two largest new files import no
-Immich service, provider or generated API client. Besides the fork's own files, they use Immich's settings store (for
+Of the application lines added since Immich v3.4.2, about **88%** are in these files. The two largest new files import
+no Immich service, provider or generated API client. Besides the fork's own files, they use Immich's settings store (for
 the server address) and four Immich files: the local asset repository, the authenticated network client and the asset
 metadata model (all unchanged), and the upload result type (changed, below).
 
@@ -312,7 +316,7 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Eighteen new CI files, 2,630 lines, and no Immich workflow edited:
+Eighteen new CI files, about 2,600 lines, and no Immich workflow edited:
 
 | Group                  | Files | Lines | Purpose                                                                                |
 | ---------------------- | ----- | ----- | -------------------------------------------------------------------------------------- |
@@ -326,7 +330,7 @@ The fork's workflows are self-contained: pinned action commits and scoped permis
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
 than duplicating them.
 
-Two new installation scripts, 690 lines, are counted as source in the totals above:
+Two new installation scripts, about 700 lines, are counted as source in the totals above:
 
 | File                                         | Lines | Purpose                                                            |
 | -------------------------------------------- | ----- | ------------------------------------------------------------------ |
@@ -335,9 +339,9 @@ Two new installation scripts, 690 lines, are counted as source in the totals abo
 
 ## Documentation
 
-Seven new files, 1,559 lines: this report (418), [`UPSTREAM.md`](UPSTREAM.md) (359), [`TESTING.md`](TESTING.md) (618),
-[`CHANGELOG.md`](CHANGELOG.md) (65), [`RELEASE-NOTES.md`](RELEASE-NOTES.md) (68), [`ROADMAP.md`](ROADMAP.md) (19) and
-the [migration harness README](../.github/migration-check/README.md) (12).
+Seven new files, about 1,600 lines in all: this report (422), [`UPSTREAM.md`](UPSTREAM.md) (359),
+[`TESTING.md`](TESTING.md) (618), [`CHANGELOG.md`](CHANGELOG.md) (65), [`RELEASE-NOTES.md`](RELEASE-NOTES.md) (68),
+[`ROADMAP.md`](ROADMAP.md) (19) and the [migration harness README](../.github/migration-check/README.md) (12).
 
 Four Immich files change:
 
