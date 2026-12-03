@@ -282,8 +282,10 @@ release number, for example `rufh-v30`. Each release's notes identify both:
 - The Immich base version it is derived from.
 - The RUFH release tag identifying this project's implementation.
 
-When relevant Immich updates are released, the implementation will be rebased onto the new upstream codebase. This
-involves:
+When relevant Immich updates are released, the implementation will be rebased onto the new upstream codebase. At least
+until this feature is implemented into the official Immich releases.
+
+This involves:
 
 1. Reviewing changes in the new Immich release.
 2. Rebasing the RUFH implementation.

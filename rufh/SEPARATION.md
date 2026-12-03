@@ -58,9 +58,9 @@ Two things to keep in mind when reading the figures:
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 18        | 2,629              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 7         | 1,559              | 4                    | +642 / −274                   | 70.8%                             |
+| Docs      | 7         | 1,559              | 4                    | +644 / −274                   | 70.8%                             |
 | Config    | 0         | 0                  | 11                   | +36 / −22                     | 0.0%                              |
-| **All**   | **78**    | **29,482**         | **72**               | **+4,054 / −443**             | **87.9%**                         |
+| **All**   | **78**    | **29,482**         | **72**               | **+4,056 / −443**             | **87.9%**                         |
 
 Hand-written code (source and tests together): **92.1%** of the added lines are in new files, and 49 Immich code files
 change. The full total is slightly lower than the source figure because generated and documentation files change
@@ -343,7 +343,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +607/−122 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +609/−122 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |
