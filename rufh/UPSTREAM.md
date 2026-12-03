@@ -80,8 +80,8 @@ RUFH introduces separate endpoints using the `application/partial-upload` protoc
 
 The resumable path follows the IETF draft "Resumable Uploads for HTTP" (`draft-ietf-httpbis-resumable-upload`). The
 server is built for draft interop versions 3 to 8: its end-to-end tests use versions 3 and 8, and the Android
-application sends version 6, the version that iOS's own resumable uploads use. It does not reject a later version
-number.
+application sends version 6, the version recent iOS releases use for their own resumable uploads. It does not reject a
+later version number.
 
 These parts are used as the draft defines them: the `Upload-Draft-Interop-Version`, `Upload-Complete`, `Upload-Offset`,
 `Upload-Length` and `Upload-Limit` header fields; the 104 interim response that gives the upload's location; appends by
@@ -91,15 +91,16 @@ problem types, for a mismatching offset and for inconsistent lengths.
 Two things are Immich's own:
 
 - Creating an upload needs `x-immich-asset-data` (the file name, its dates and the device identifiers) and a
-  `Repr-Digest` with the file's SHA-1, as Immich's standard upload needs the same details. Everything after creation
-  (appending, resuming, reading the offset, cancelling) follows the draft, but a generic RUFH client cannot create an
-  Immich asset without these details.
+  `Repr-Digest` with the file's SHA-1, as Immich's standard upload needs the same details. A generic RUFH client cannot
+  create an Immich asset without them. Appending, resuming, reading the offset and cancelling then follow the draft,
+  apart from the checksum answer below and the differences listed at the end of this section.
 - A checksum mismatch at completion is answered with status 460.
 
 The fork's additions are optional; a client that does not know them never needs them: the `resume-recover` and `peek`
 members of `Upload-Limit` (the draft has clients ignore members they do not know), the `x-immich-upload-resume`,
 `x-immich-upload-expected-offset` and `x-rufh-peek` request header fields, the `X-Immich-Asset-Id` response header
-field, the truncate route, and problem types for the size, quota and unfinished-upload limits.
+field, the truncate route, and the fork's own problem types for the size, quota and unfinished-upload limits, for a
+repeated creation and for an out-of-range truncate.
 
 Known differences from the latest draft, to be corrected in a later release:
 
@@ -109,6 +110,8 @@ Known differences from the latest draft, to be corrected in a later release:
   registered.
 - A 413 answer does not repeat the `Upload-Limit` header field, which the draft recommends.
 - An append that carries `Content-Encoding` is not refused with 415, which the draft recommends.
+- A refusal (400 for inconsistent lengths or a missing header, 409 for a mismatching offset) does not carry
+  `Upload-Complete: ?0`, which the draft recommends.
 
 The client creates an upload, transfers data in parts and completes the upload.
 

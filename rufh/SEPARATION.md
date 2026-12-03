@@ -322,14 +322,14 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 Nineteen new CI files, about 2,850 lines, and no Immich workflow edited:
 
-| Group                  | Files | Lines | Purpose                                                                                |
-| ---------------------- | ----- | ----- | -------------------------------------------------------------------------------------- |
-| Fork workflows         | 4     | 853   | Server and application tests, the migration and way-back checks, and the release gate. |
-| Migration harness      | 5     | 1,668 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.       |
-| End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.    |
-| Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                 |
-| Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.            |
-| Figures check          | 1     | 213   | Fails when a figure in this report or in the README no longer matches the code.        |
+| Group                  | Files | Lines | Purpose                                                                                         |
+| ---------------------- | ----- | ----- | ----------------------------------------------------------------------------------------------- |
+| Fork workflows         | 4     | 853   | Server and application tests, the migration and way-back checks, and the release gate.          |
+| Migration harness      | 5     | 1,668 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.                |
+| End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.             |
+| Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                          |
+| Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.                     |
+| Figures check          | 1     | 213   | Fails when the report's totals tables or the README's rounded figures no longer match the code. |
 
 The fork's workflows are self-contained: pinned action commits and scoped permissions. They need no organisation
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
