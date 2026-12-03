@@ -20,8 +20,8 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Contents
 
-- **About:** [Where this release stands](#where-this-release-stands) · [How we got here](#how-we-got-here) ·
-  [Why this project exists](#why-this-project-exists) ·
+- **About:** [Where this release stands](#where-this-release-stands) · [Code separation](#code-separation) ·
+  [How we got here](#how-we-got-here) · [Why this project exists](#why-this-project-exists) ·
   [Why resumable uploads are different](#why-resumable-uploads-are-different) ·
   [Two independent upload pathways](#two-independent-upload-pathways) · [Compatibility](#compatibility) ·
   [What this project adds](#what-this-project-adds)
@@ -35,12 +35,31 @@ applications continue to work normally, without needing to know that RUFH exists
 - **Community:** [A contribution to the Immich community](#a-contribution-to-the-immich-community) ·
   [Reporting problems and contributing feedback](#reporting-problems-and-contributing-feedback) · [Licence](#licence)
 - **More documents:** [Testing](rufh/TESTING.md) · [Upstream notes](rufh/UPSTREAM.md) · [Changelog](rufh/CHANGELOG.md) ·
-  [Roadmap](rufh/ROADMAP.md)
+  [Roadmap](rufh/ROADMAP.md) · [Code separation report](rufh/SEPARATION.md)
 
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
 release** ▸ _next: iOS_ ▸ _next: upstream_
+
+## Code separation
+
+We were deliberately cautious about how these changes would be reviewed and maintained. We did not want them mixed into
+Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
+forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
+could: usually a registration line, a short hook or a configuration value. The one larger change is in the Android
+application's upload service, where it chooses between the resumable and the standard upload.
+
+Of Immich's own source files, 32 change: 24 on the server and 8 in the application. 88.5% of the source lines we added
+are in 26 new files that standard Immich does not have, and 92% once the tests are counted. Counting tests, generated
+files, configuration and documentation as well, {ALLCHANGED} of Immich's files change and {ALLNEW} files are new. The
+database side is kept in a schema of its own: our table and our migration records live in the `rufh` schema, and
+Immich's tables and migrations are unchanged.
+
+These counts include the changes that came with the original pull request, not only our work since. The [code separation
+report](rufh/SEPARATION.md) lists every changed Immich file and why it changes, the few places where our code still sits
+inside Immich's files, and what moving each one would take. [UPSTREAM.md](rufh/UPSTREAM.md) describes how each Immich
+release is followed.
 
 ## How we got here
 
@@ -275,9 +294,12 @@ involves:
 7. Publishing only after the release gates have passed.
 
 The objective is to keep the implementation close to upstream Immich rather than allowing it to become an increasingly
-independent codebase. Maintaining this deployment is an ongoing commitment, not a one-off experiment. We use this exact
-build on our own family server, with Android phones on the immich-RUFH application and an iPhone on the official Immich
-application. The exact Immich base version and RUFH release tag are documented for every published release.
+independent codebase. A second objective is to keep our code in files of our own and to touch Immich's files only where
+the two must meet, so that each rebase stays small and the fork can be removed cleanly; the [code separation
+report](rufh/SEPARATION.md) measures how well that holds. Maintaining this deployment is an ongoing commitment, not a
+one-off experiment. We use this exact build on our own family server, with Android phones on the immich-RUFH application
+and an iPhone on the official Immich application. The exact Immich base version and RUFH release tag are documented for
+every published release.
 
 ## A contribution to the Immich community
 

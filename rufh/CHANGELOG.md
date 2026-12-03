@@ -61,4 +61,5 @@ and the server half of the way back arrived together in one server commit.
 
 ### First public release: `docs: README, changelog, roadmap, testing and issue forms`
 
-- the README, this changelog, the roadmap, the test descriptions, the upstream notes and the issue forms.
+- the README, this changelog, the roadmap, the test descriptions, the upstream notes, the code separation report and
+  the issue forms.
