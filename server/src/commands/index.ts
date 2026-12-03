@@ -9,6 +9,7 @@ import {
 import { DisableOAuthLogin, EnableOAuthLogin } from 'src/commands/oauth-login.js';
 import { DisablePasswordLoginCommand, EnablePasswordLoginCommand } from 'src/commands/password-login.js';
 import { PromptPasswordResetQuestions, ResetAdminPasswordCommand } from 'src/commands/reset-admin-password.command.js';
+import { RufhDoctorCommand, RufhPurgeCommand } from 'src/commands/rufh.command.js';
 import { SchemaCheck } from 'src/commands/schema-check.js';
 import { VersionCommand } from 'src/commands/version.command.js';
 
@@ -30,4 +31,7 @@ export const commandsAndQuestions = [
   PromptMediaLocationQuestions,
   PromptConfirmMoveQuestions,
   SchemaCheck,
+  // Admin commands that report and remove the resumable-upload state.
+  RufhDoctorCommand,
+  RufhPurgeCommand,
 ];

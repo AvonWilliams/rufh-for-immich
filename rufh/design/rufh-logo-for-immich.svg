@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+	 viewBox="0 0 600 240" xml:space="preserve">
+  <!-- Safe fallback: RUFH + plain-text "for Immich" (no Immich logo or stylised marks) -->
+  <style type="text/css">
+    .rufh {
+      fill: #B11D17;
+      font-family: Arial, Helvetica, sans-serif;
+      font-weight: 700;
+      font-size: 88px;
+      letter-spacing: 8px;
+    }
+    .for-immich {
+      fill: #444444;
+      font-family: Arial, Helvetica, sans-serif;
+      font-weight: 400;
+      font-size: 28px;
+      letter-spacing: 1px;
+    }
+  </style>
+  <text x="300" y="110" text-anchor="middle" class="rufh">RUFH</text>
+  <text x="300" y="175" text-anchor="middle" class="for-immich">for Immich</text>
+</svg>

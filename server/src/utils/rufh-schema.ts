@@ -1,0 +1,138 @@
+import { Kysely, sql } from 'kysely';
+import { FileMigrationProvider, Migrator } from 'kysely/migration';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+
+// The fork keeps its database objects and its migration bookkeeping in its own schema `rufh`, out of Immich's
+// `kysely_migrations` and `ORDER`:
+// - a stock server starts on a fork database unchanged (it refuses to start when `kysely_migrations` lists a
+//   migration it does not ship), so going back to stock is just switching the image;
+// - the fork's migrations never interleave with upstream's, whose order is enforced outside dev;
+// - no upstream table can ever collide with the fork's.
+
+export const RUFH_SCHEMA = 'rufh';
+
+// The four migrations that pre-release builds of the fork added to Immich's own track.
+export const LEGACY_RUFH_MIGRATIONS = [
+  '1792998482788-AddAssetUploadTable',
+  '1793045122648-AddAssetUploadVisibility',
+  '1794048433474-AddAssetUploadSharedLink',
+  '1794700000000-AddAssetUploadMetadata',
+];
+const LEGACY_RUFH_OVERRIDE = 'trigger_asset_upload_updatedAt';
+
+// Moves the layout of a pre-release build out of Immich's track, before Immich's migrator runs (it would otherwise
+// stop on the four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole
+// and the next start tries again. Acts only when the fork's own rows are present, so a `public.asset_upload` that is
+// not the fork's (an upstream table of the same name, one day) is never touched.
+export const moveLegacyRufhLayout = async (db: Kysely<any>, logger: LoggingRepository): Promise<boolean> => {
+  return db.transaction().execute(async (tx) => {
+    const { rows: tracked } = await sql<{
+      found: string | null;
+    }>`SELECT to_regclass('public.kysely_migrations')::text AS "found"`.execute(tx);
+    if (tracked[0].found === null) {
+      return false;
+    }
+
+    const { rows } = await sql<{ name: string }>`SELECT "name" FROM "public"."kysely_migrations"
+      WHERE "name" IN (${sql.join(LEGACY_RUFH_MIGRATIONS)})`.execute(tx);
+    if (rows.length === 0) {
+      return false;
+    }
+    // Only the last pre-release builds have the table in its final shape. An earlier one is refused before anything is
+    // moved, because the fork's first migration does not add columns to an existing table.
+    if (rows.length < LEGACY_RUFH_MIGRATIONS.length) {
+      throw new Error(
+        `This database was last used by an early pre-release build of the fork (${rows.length} of ` +
+          `${LEGACY_RUFH_MIGRATIONS.length} fork migrations). Start the last pre-release build once, then this one.`,
+      );
+    }
+
+    await sql`CREATE SCHEMA IF NOT EXISTS ${sql.id(RUFH_SCHEMA)}`.execute(tx);
+    // Both tables exist after a backup with the old layout was restored, or after an old-layout build ran in between.
+    // The old-layout table is the one in use; the uploads in the other are given up.
+    const { rows: both } = await sql<{ found: boolean }>`SELECT to_regclass('public.asset_upload') IS NOT NULL
+      AND to_regclass('rufh.asset_upload') IS NOT NULL AS "found"`.execute(tx);
+    if (both[0].found) {
+      const { rows: lost } = await sql<{ count: number }>`
+        SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"`.execute(tx);
+      logger.warn(`Replacing the fork's table; ${lost[0].count} unfinished upload(s) in it have to start again`);
+    }
+    await sql`DO $$ BEGIN
+      IF to_regclass('public.asset_upload') IS NOT NULL THEN
+        DROP TABLE IF EXISTS "rufh"."asset_upload";
+        ALTER TABLE "public"."asset_upload" SET SCHEMA "rufh";
+      END IF;
+    END $$`.execute(tx);
+    await sql`DELETE FROM "public"."kysely_migrations" WHERE "name" IN (${sql.join(LEGACY_RUFH_MIGRATIONS)})`.execute(
+      tx,
+    );
+    await sql`DELETE FROM "public"."migration_overrides" WHERE "name" = ${LEGACY_RUFH_OVERRIDE}`.execute(tx);
+
+    logger.log(`Moved the fork's table and ${rows.length} migration record(s) out of Immich's migration track`);
+    return true;
+  });
+};
+
+// Immich's restore from the web UI recreates the `public` schema with DROP SCHEMA ... CASCADE. The fork's schema stays,
+// but its table loses everything that depends on `public`: a column, the foreign keys, defaults and the trigger. Such a
+// table is removed with its migration records, so that the migrations below create it again. Its unfinished uploads
+// belong to the database from before the restore; a client starts them again.
+const dropDamagedTable = async (db: Kysely<any>, logger: LoggingRepository) => {
+  await db.transaction().execute(async (tx) => {
+    const { rows } = await sql<{ present: boolean; column: boolean; foreignKeys: number }>`SELECT
+      to_regclass('rufh.asset_upload') IS NOT NULL AS "present",
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('rufh.asset_upload')
+        AND attname = 'visibility' AND NOT attisdropped) AS "column",
+      (SELECT count(*)::int FROM pg_constraint WHERE conrelid = to_regclass('rufh.asset_upload') AND contype = 'f')
+        AS "foreignKeys"`.execute(tx);
+    const { present, column, foreignKeys } = rows[0];
+    if (!present || (column && foreignKeys >= 2)) {
+      return;
+    }
+
+    const { rows: uploads } = await sql<{ count: number }>`
+      SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"`.execute(tx);
+    await sql`DROP TABLE "rufh"."asset_upload"`.execute(tx);
+    await sql`DROP TABLE IF EXISTS "rufh"."rufh_migrations", "rufh"."rufh_migrations_lock"`.execute(tx);
+    logger.warn(
+      `The database was restored without the fork's table. Creating it again; ${uploads[0].count} unfinished upload(s) ` +
+        'have to start again',
+    );
+  });
+};
+
+// Runs the fork's own migrations, after Immich's. Returns how many ran.
+export const runRufhMigrations = async (db: Kysely<any>, logger: LoggingRepository): Promise<number> => {
+  await sql`CREATE SCHEMA IF NOT EXISTS ${sql.id(RUFH_SCHEMA)}`.execute(db);
+  await dropDamagedTable(db, logger);
+
+  const migrator = new Migrator({
+    db,
+    migrationTableSchema: RUFH_SCHEMA,
+    migrationTableName: 'rufh_migrations',
+    migrationLockTableName: 'rufh_migrations_lock',
+    provider: new FileMigrationProvider({
+      fs: { readdir },
+      path: { join },
+      import: (filePath) => import(filePath),
+      migrationFolder: join(import.meta.dirname, '..', 'schema/rufh-migrations'),
+    }),
+  });
+
+  const { error, results = [] } = await migrator.migrateToLatest();
+  for (const result of results) {
+    if (result.status === 'Success') {
+      logger.log(`Fork migration "${result.migrationName}" succeeded`);
+    } else if (result.status === 'Error') {
+      logger.warn(`Fork migration "${result.migrationName}" failed`);
+    }
+  }
+  if (error) {
+    logger.error(`Fork migrations failed: ${error}`);
+    throw error;
+  }
+
+  return results.length;
+};

@@ -399,6 +399,13 @@ set
     where
       "asset"."libraryId" is null
       and "asset"."ownerId" = "user"."id"
+  ) + (
+    select
+      coalesce(sum("asset_upload"."size"), 0) as "reserved"
+    from
+      "rufh"."asset_upload" as "asset_upload"
+    where
+      "asset_upload"."ownerId" = "user"."id"
   ),
   "updatedAt" = $1
 where

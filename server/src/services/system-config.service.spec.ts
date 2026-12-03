@@ -55,6 +55,10 @@ const updatedConfig = Object.freeze<SystemConfig>({
     },
     upload: {
       maxAgeHours: 72,
+      maxAppendSize: 104_857_600,
+      requestIdleTimeoutMs: 30_000,
+      // The checksum-recovery flag is part of the default config.
+      resumeRecover: true,
     },
   },
   ffmpeg: {

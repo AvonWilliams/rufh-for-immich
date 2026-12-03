@@ -17102,10 +17102,51 @@
     "/upload": {
       "options": {
         "operationId": "getUploadOptions",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
+          "200": {
+            "description": "The supported upload options and limits, when the request carries an interop version.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "204": {
-            "description": ""
+            "description": "The supported upload options and limits.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -17168,9 +17209,27 @@
             }
           },
           {
+            "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "x-immich-asset-data",
             "in": "header",
-            "description": "RFC 9651 structured dictionary containing asset metadata with the following keys:\n- device-asset-id (string, required): Unique device asset identifier\n- device-id (string, required): Device identifier\n- file-created-at (string/date, required): ISO 8601 date string or Unix timestamp\n- file-modified-at (string/date, required): ISO 8601 date string or Unix timestamp\n- filename (string, required): Original filename\n- is-favorite (boolean, optional): Favorite status\n- live-photo-video-id (string, optional): Live photo ID for assets from iOS devices\n- icloud-id (string, optional): iCloud identifier for assets from iOS devices",
+            "description": "RFC 9651 structured dictionary containing asset metadata with the following keys:\n- device-asset-id (string, required): Unique device asset identifier\n- device-id (string, required): Device identifier\n- file-created-at (string/date, required): ISO 8601 date string or Unix timestamp\n- file-modified-at (string/date, required): ISO 8601 date string or Unix timestamp\n- filename (string, required): Original filename\n- is-favorite (boolean, optional): Favorite status\n- live-photo-video-id (string, optional): Live photo ID for assets from iOS devices\n- icloud-id (string, optional): iCloud identifier for assets from iOS devices\n- visibility (string, optional): Asset visibility (archive, timeline, hidden or locked), timeline if absent\n- metadata (string, optional): JSON array of asset metadata items, the same shape the legacy upload's metadata field takes; ASCII only, non-ASCII escaped as \\uXXXX, at most 50 items and 4096 bytes. Applied when the upload completes",
             "required": true,
             "schema": {
               "type": "string",
@@ -17178,6 +17237,18 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file bytes to upload",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17187,7 +17258,84 @@
                 }
               }
             },
-            "description": ""
+            "description": "The upload completed and the asset was created.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The upload was created but the file is not complete yet; continue with PATCH.",
+            "headers": {
+              "Location": {
+                "description": "URL of the upload resource",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Inconsistent length values, or the upload is already completed. A quota refusal carries the quota-exceeded problem body."
+          },
+          "409": {
+            "description": "An unfinished upload already exists for this file. Through a shared link that did not start that upload, the answer has no Location and no Upload-Offset.",
+            "headers": {
+              "Location": {
+                "description": "URL of the upload resource",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the advertised max-append-size, or the declared Upload-Length is larger than the largest upload the server takes (problem type max-size-exceeded)."
+          },
+          "429": {
+            "description": "The user or the shared link already holds the maximum number of unfinished uploads or reserved bytes; the problem body has the type too-many-unfinished-uploads. Nothing was written."
+          },
+          "460": {
+            "description": "The file on the server does not match the provided checksum."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17239,8 +17387,25 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "204": {
+            "description": "The upload was cancelled."
+          },
+          "400": {
+            "description": "The upload is already completed."
+          },
+          "404": {
+            "description": "No unfinished upload with this id exists."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17296,11 +17461,69 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-rufh-peek",
+            "in": "header",
+            "description": "Structured boolean. When `?1` the answer is read-only: it does not wait for or abort a request in flight for this upload, and `Upload-Offset` is the bytes on disk at that moment, not a committed offset. A HEAD without it behaves as before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "204": {
+            "description": "The current state of the upload.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache control directive",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Length": {
+                "description": "Total length of the upload in bytes",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The upload is already completed."
+          },
+          "404": {
+            "description": "No upload or asset with this id exists."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -17318,6 +17541,69 @@
           "Upload"
         ],
         "x-immich-permission": "asset.upload"
+      },
+      "options": {
+        "operationId": "getUploadItemOptions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The supported upload options and limits for this upload, when the request carries an interop version.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The supported upload options and limits for this upload.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Upload"
+        ]
       },
       "patch": {
         "operationId": "resumeUpload",
@@ -17376,6 +17662,24 @@
             }
           },
           {
+            "name": "upload-incomplete",
+            "in": "header",
+            "description": "Structured boolean indicating whether this request does NOT complete the file. Use instead of Upload-Complete for interop version <= 3.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-length",
+            "in": "header",
+            "description": "Total length of the upload in bytes. Required for a new upload unless the request completes the file.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "upload-offset",
             "in": "header",
             "description": "Non-negative byte offset indicating the starting position of the data in the request body within the entire file.",
@@ -17383,8 +17687,29 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-immich-upload-resume",
+            "in": "header",
+            "description": "Structured boolean. When `?1` and the request completes the upload, a checksum mismatch keeps the upload instead of discarding it and the `Upload-Limit` answer carries `resume-recover=?1`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/partial-upload": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The file bytes to append at the given offset",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17394,7 +17719,248 @@
                 }
               }
             },
-            "description": ""
+            "description": "The upload completed and the asset was created.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The part was received; the upload is not complete yet.",
+            "headers": {
+              "Upload-Complete": {
+                "description": "Structured boolean, whether the upload is complete",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Inconsistent length values, or the upload is already completed."
+          },
+          "404": {
+            "description": "No unfinished upload with this id exists."
+          },
+          "409": {
+            "description": "The offset does not match the offset of the upload.",
+            "headers": {
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the advertised max-append-size."
+          },
+          "460": {
+            "description": "The file on the server does not match the provided checksum."
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "tags": [
+          "Upload"
+        ],
+        "x-immich-permission": "asset.upload"
+      }
+    },
+    "/upload/{id}/truncate": {
+      "options": {
+        "operationId": "getUploadTruncateOptions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-draft-interop-version",
+            "in": "header",
+            "description": "When present, the options answer is 200.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The supported upload options and limits for this upload, when the request carries an interop version.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The supported upload options and limits for this upload.",
+            "headers": {
+              "Accept-Patch": {
+                "description": "The patch media type accepted by the server",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Upload"
+        ]
+      },
+      "post": {
+        "operationId": "truncateUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "slug",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upload-offset",
+            "in": "header",
+            "description": "The byte offset to shorten the upload to.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-immich-upload-expected-offset",
+            "in": "header",
+            "description": "The offset the client believes the upload is currently at.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload was shortened to the requested offset.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Cache control directive",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Limit": {
+                "description": "Server upload limits (min-size, max-age, max-append-size), with an optional resume-recover token when the server allows recovery and a peek token when HEAD can be read-only",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The target is outside the upload, or the upload is already completed."
+          },
+          "404": {
+            "description": "No unfinished upload with this id exists."
+          },
+          "409": {
+            "description": "The expected offset does not match the offset of the upload.",
+            "headers": {
+              "Upload-Offset": {
+                "description": "Current byte offset of the upload",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The upload is busy or too many uploads are running.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the request should be retried",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -19238,8 +19804,7 @@
           }
         },
         "required": [
-          "database",
-          "upload"
+          "database"
         ],
         "type": "object"
       },
@@ -20062,7 +20627,6 @@
           "databaseCleanup",
           "generateMemories",
           "missingThumbnails",
-          "removeStaleUploads",
           "startTime",
           "syncQuotaUsage"
         ],
@@ -20472,10 +21036,28 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "maxAppendSize": {
+            "description": "Max append size in bytes",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "requestIdleTimeoutMs": {
+            "description": "Max time between body chunks in ms",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "resumeRecover": {
+            "description": "Keep the upload on a checksum mismatch so the client can re-send the tail",
+            "type": "boolean"
           }
         },
         "required": [
-          "maxAgeHours"
+          "maxAgeHours",
+          "maxAppendSize",
+          "requestIdleTimeoutMs"
         ],
         "type": "object"
       },
@@ -23553,6 +24135,7 @@
           "AssetGenerateThumbnails",
           "PartialAssetCleanup",
           "PartialAssetCleanupQueueAll",
+          "PartialAssetFinalise",
           "AuditTableCleanup",
           "AuthChallengeCleanup",
           "DatabaseBackup",

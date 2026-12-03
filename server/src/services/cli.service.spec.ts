@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import { MaintenanceAction, SystemMetadataKey } from 'src/enum.js';
 import { CliService } from 'src/services/cli.service.js';
 import { UserFactory } from 'test/factories/user.factory.js';
+import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
 describe(CliService.name, () => {
@@ -11,6 +12,105 @@ describe(CliService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(CliService));
+  });
+
+  // The `immich-admin rufh-doctor` and `rufh-purge` commands.
+  describe('rufh', () => {
+    const inUploads = '/media/upload/u1/ab/cd/upload-1.jpg';
+    const state = (overrides = {}) => ({
+      legacyRecords: 0,
+      legacyTable: false,
+      forkSchema: true,
+      forkTable: true,
+      migrations: ['0001-CreateAssetUpload'],
+      uploads: [
+        { id: 'upload-1', ownerId: 'u1', path: inUploads, size: 10, createdAt: new Date('2026-11-20') },
+        { id: 'upload-2', ownerId: 'u1', path: '/etc/passwd', size: 20, createdAt: new Date('2026-11-21') },
+      ],
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      mocks.config.getEnv.mockReturnValue(
+        mockEnvData({ storage: { ...mockEnvData({}).storage, mediaLocation: '/media' } }),
+      );
+    });
+
+    it('should count the unfinished files that are on disk', async () => {
+      mocks.database.getRufhState.mockResolvedValue(state());
+      mocks.storage.checkFileExists.mockImplementation((path: string) => Promise.resolve(path === inUploads));
+
+      await expect(sut.rufhReport()).resolves.toEqual(expect.objectContaining({ presentFiles: 1, legacyRecords: 0 }));
+    });
+
+    it('should refuse to purge the old layout', async () => {
+      mocks.database.getRufhState.mockResolvedValue(state({ legacyRecords: 4, legacyTable: true, forkSchema: false }));
+
+      await expect(sut.rufhPurge()).rejects.toThrow(/old layout/);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
+    });
+
+    describe('purge', () => {
+      const uploads = state().uploads;
+      let rows: typeof uploads;
+
+      beforeEach(() => {
+        rows = [...uploads];
+        mocks.database.getRufhState.mockImplementation(() => Promise.resolve(state({ uploads: [...rows] })));
+        mocks.database.withUuidLock.mockImplementation((_, callback) => callback());
+        mocks.assetUpload.get.mockImplementation((id) => Promise.resolve(rows.find((row) => row.id === id) as any));
+        mocks.assetUpload.remove.mockImplementation((id) => {
+          rows = rows.filter((row) => row.id !== id);
+          return Promise.resolve();
+        });
+        mocks.storage.checkFileExists.mockResolvedValue(true);
+        mocks.database.dropRufhSchema.mockResolvedValue(true);
+      });
+
+      it('should delete only files inside the upload folder, then drop the schema', async () => {
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 2, filesRemoved: 1, skipped: ['/etc/passwd'] });
+        expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(inUploads);
+        expect(mocks.database.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
+      });
+
+      it('should keep the file of an upload that completes before its turn', async () => {
+        mocks.database.withUuidLock.mockImplementation((id, callback) => {
+          rows = rows.filter((row) => row.id !== id);
+          return callback();
+        });
+
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 0, filesRemoved: 0, skipped: [] });
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      });
+
+      it('should stop and remove nothing when an upload is locked', async () => {
+        mocks.database.withUuidLock.mockRejectedValue(new Error('Upload is busy'));
+
+        await expect(sut.rufhPurge()).rejects.toThrow('Upload is busy');
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+        expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
+      });
+
+      it('should also remove an upload that starts during the purge', async () => {
+        const late = { ...uploads[0], id: 'upload-3', path: '/media/upload/u1/ab/cd/upload-3.jpg' };
+        mocks.database.dropRufhSchema.mockImplementationOnce(() => {
+          rows.push(late);
+          return Promise.resolve(false);
+        });
+
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 3, filesRemoved: 2, skipped: ['/etc/passwd'] });
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(late.path);
+      });
+
+      it('should not count a file that is not on disk', async () => {
+        mocks.storage.checkFileExists.mockResolvedValue(false);
+
+        await expect(sut.rufhPurge()).resolves.toEqual(expect.objectContaining({ filesRemoved: 0 }));
+      });
+    });
   });
 
   describe('listUsers', () => {

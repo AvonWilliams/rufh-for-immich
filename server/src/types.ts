@@ -415,8 +415,10 @@ export type JobItem =
   | { name: JobName.PersonCleanup; data?: IBaseJob }
   | { name: JobName.AssetDelete; data: IAssetDeleteJob }
   | { name: JobName.AssetDeleteCheck; data?: IBaseJob }
-  | { name: JobName.PartialAssetCleanup; data: IEntityJob }
+  // The cleanup job carries the owner, so the stale-upload query is scoped to that owner.
+  | { name: JobName.PartialAssetCleanup; data: IEntityJob & { ownerId: string } }
   | { name: JobName.PartialAssetCleanupQueueAll; data?: IBaseJob }
+  | { name: JobName.PartialAssetFinalise; data: IEntityJob & { ownerId: string } }
 
   // Library Management
   | { name: JobName.LibrarySyncFiles; data: ILibraryFileJob }

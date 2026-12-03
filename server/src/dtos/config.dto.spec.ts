@@ -118,3 +118,32 @@ describe('passkey config', () => {
     ).toEqual(['The passkey domain is always allowed and must not be listed as an additional domain']);
   });
 });
+
+// The checksum-recovery flag is optional with a default, so a stored config row written before the field existed
+// still loads.
+describe('backup.upload.resumeRecover', () => {
+  it('should default to true', () => {
+    expect(defaults.backup.upload.resumeRecover).toBe(true);
+  });
+
+  it('should fall back to true when an existing config row has no such field', () => {
+    const config = {
+      ...defaults,
+      backup: {
+        ...defaults.backup,
+        upload: { maxAgeHours: 72, maxAppendSize: 104_857_600, requestIdleTimeoutMs: 30_000 },
+      },
+    };
+
+    expect(AdminConfigDto.schema.parse(config).backup.upload?.resumeRecover).toBe(true);
+  });
+
+  it('should keep an explicit false', () => {
+    const config = {
+      ...defaults,
+      backup: { ...defaults.backup, upload: { ...defaults.backup.upload, resumeRecover: false } },
+    };
+
+    expect(AdminConfigDto.schema.parse(config).backup.upload?.resumeRecover).toBe(false);
+  });
+});

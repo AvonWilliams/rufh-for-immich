@@ -171,11 +171,34 @@ const AdminConfigSchemaWithVisibility = z
             keepLastAmount: z.int().min(1).describe('Keep last amount'),
           })
           .meta({ id: 'AdminConfigDatabaseBackupDto' }),
+        // Optional with a default (the same values as the defaults object further down) so the new field is not a
+        // required request property: a required addition to PUT /system-config and /admin/config is a breaking change,
+        // flagged by check-openapi (oasdiff) and by the mobile test openapi_patches_coverage.dart.
         upload: z
           .object({
             maxAgeHours: z.int().min(1).describe('Max age in hours'),
+            // The largest single PATCH the server accepts, advertised as max-append-size. The app sends at most
+            // min(85 MiB, max-append-size), which stays below the 100 MB body cap of a proxy such as Cloudflare.
+            maxAppendSize: z.int().min(1).describe('Max append size in bytes'),
+            // Request timer, on by default. The idle timeout bounds the silence between two chunks and stops once the
+            // body has arrived, so a request that keeps sending data is never cut however long it takes. Resumable
+            // upload routes only.
+            requestIdleTimeoutMs: z.int().min(1).describe('Max time between body chunks in ms'),
+            // Opt-in recovery on a checksum mismatch at completion. Optional with a default so a stored config row
+            // written before the field existed still loads.
+            resumeRecover: configBool
+              .optional()
+              .default(true)
+              .describe('Keep the upload on a checksum mismatch so the client can re-send the tail'),
           })
-          .meta({ id: 'AdminConfigUploadBackupDto' }),
+          .meta({ id: 'AdminConfigUploadBackupDto' })
+          .optional()
+          .default({
+            maxAgeHours: 72,
+            maxAppendSize: 104_857_600,
+            requestIdleTimeoutMs: 30_000,
+            resumeRecover: true,
+          }),
       })
       .meta({ id: 'AdminConfigBackupsDto' }),
     ffmpeg: AdminConfigFFmpegSchema,
@@ -406,7 +429,8 @@ const AdminConfigSchemaWithVisibility = z
         clusterNewFaces: configBool.describe('Cluster new faces'),
         generateMemories: configBool.describe('Generate memories'),
         syncQuotaUsage: configBool.describe('Sync quota usage'),
-        removeStaleUploads: configBool.describe('Remove stale uploads'),
+        // Optional with a default; see `backup.upload` above.
+        removeStaleUploads: configBool.describe('Remove stale uploads').optional().default(true),
       })
       .meta({ id: 'AdminConfigNightlyTasksDto' }),
     trash: z
@@ -599,6 +623,10 @@ export const defaults = Object.freeze<SystemConfig>({
     },
     upload: {
       maxAgeHours: 72,
+      maxAppendSize: 104_857_600,
+      requestIdleTimeoutMs: 30_000,
+      // Checksum-mismatch recovery is on unless an administrator turns it off.
+      resumeRecover: true,
     },
   },
   ffmpeg: {

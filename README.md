@@ -1,126 +1,62 @@
-<p align="center"> 
-  <br/>
-  <a href="https://opensource.org/license/agpl-v3"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg?color=3F51B5&style=for-the-badge&label=License&logoColor=000000&labelColor=ececec" alt="License: AGPLv3"></a>
-  <a href="https://discord.immich.app">
-    <img src="https://img.shields.io/discord/979116623879368755.svg?label=Discord&logo=Discord&style=for-the-badge&logoColor=000000&labelColor=ececec" alt="Discord"/>
-  </a>
-  <br/>
-  <br/>
-</p>
-
 <p align="center">
-<img src="design/immich-logo-stacked-light.svg" width="300" title="Login With Custom URL">
-</p>
-<h3 align="center">High performance self-hosted photo and video management solution</h3>
-<br/>
-<a href="https://immich.app">
-<img src="design/immich-screenshots.png" title="Main Screenshot">
-</a>
-<br/>
-
-<p align="center">
-  <a href="readme_i18n/README_ca_ES.md">Català</a>
-  <a href="readme_i18n/README_es_ES.md">Español</a>
-  <a href="readme_i18n/README_fr_FR.md">Français</a>
-  <a href="readme_i18n/README_it_IT.md">Italiano</a>
-  <a href="readme_i18n/README_ja_JP.md">日本語</a>
-  <a href="readme_i18n/README_ko_KR.md">한국어</a>
-  <a href="readme_i18n/README_de_DE.md">Deutsch</a>
-  <a href="readme_i18n/README_nl_NL.md">Nederlands</a>
-  <a href="readme_i18n/README_tr_TR.md">Türkçe</a>
-  <a href="readme_i18n/README_zh_CN.md">简体中文</a>
-  <a href="readme_i18n/README_zh_TW.md">正體中文</a>
-  <a href="readme_i18n/README_uk_UA.md">Українська</a>
-  <a href="readme_i18n/README_ru_RU.md">Русский</a>
-  <a href="readme_i18n/README_bg_BG.md">Български</a>
-  <a href="readme_i18n/README_pl_PL.md">Polski</a>
-  <a href="readme_i18n/README_pt_BR.md">Português Brasileiro</a>
-  <a href="readme_i18n/README_sv_SE.md">Svenska</a>
-  <a href="readme_i18n/README_ar_JO.md">العربية</a>
-  <a href="readme_i18n/README_vi_VN.md">Tiếng Việt</a>
-  <a href="readme_i18n/README_th_TH.md">ภาษาไทย</a>
-  <a href="readme_i18n/README_ml_IN.md">മലയാളം</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rufh/design/rufh-logo-for-immich-dark.svg">
+  <img src="rufh/design/rufh-logo-for-immich.svg" width="300" title="RUFH for Immich" alt="RUFH for Immich">
+</picture>
 </p>
 
+# RUFH for Immich
 
-> [!WARNING]
-> ⚠️ Always follow [3-2-1](https://www.backblaze.com/blog/the-3-2-1-backup-strategy/) backup plan for your precious photos and videos!
-> 
- 
+An independently maintained Immich fork adding chunked, RUFH resumable uploads for large photos and videos and for poor
+connections.
+
+[Server Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
+[Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
+[Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues)
+
+RUFH stands for Resumable Uploads for HTTP, the IETF draft protocol implemented by this project.
+
+This project extends Immich with an additional upload capability. Large files are transferred in smaller parts, and
+interrupted uploads can resume from the last confirmed server offset instead of starting again. The implementation adds
+a separate resumable upload pathway while preserving Immich's existing upload functionality. Existing Immich
+applications continue to work normally, without needing to know that RUFH exists.
 
 > [!NOTE]
-> You can find the main documentation, including installation guides, at https://immich.app/.
+> This is an unofficial, independently maintained fork. It is not affiliated with, endorsed by or supported by the
+> Immich project. For Immich itself, see [immich.app](https://immich.app).
 
-## Links
+## Where this stands
 
-- [Documentation](https://docs.immich.app/)
-- [About](https://docs.immich.app/overview/introduction)
-- [Installation](https://docs.immich.app/install/requirements)
-- [Roadmap](https://immich.app/roadmap)
-- [Demo](#demo)
-- [Features](#features)
-- [Translations](https://docs.immich.app/developer/translations)
-- [Contributing](https://docs.immich.app/overview/support-the-project)
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ **hardening** ▸ _Android app_ ▸ _way back_ ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
 
-## Demo
+This commit is one step in the project's development history, not a release. To install, use a tagged
+release from the releases page.
 
-Access the demo [here](https://demo.immich.app). For the mobile app, you can use `https://demo.immich.app` for the `Server Endpoint URL`.
+## How we got here
 
-### Login credentials
+Big videos did not upload reliably. One dropped connection and the whole file started again from zero. Behind a
+Cloudflare tunnel it was worse: anything over 100 MB in one request was refused, so a long video could never arrive at
+all. Rather than build something of our own, or rely on complicated private VPN setups, we took the resumable upload
+work already proposed to Immich, brought it up to date, tested it hard and fixed what we found, one small, testable step
+at a time.
 
-| Email           | Password |
-| --------------- | -------- |
-| demo@immich.app | demo     |
-
-## Features
-
-| Features                                     | Mobile | Web |
-| :------------------------------------------- | ------ | --- |
-| Upload and view videos and photos            | Yes    | Yes |
-| Auto backup when the app is opened           | Yes    | N/A |
-| Prevent duplication of assets                | Yes    | Yes |
-| Selective album(s) for backup                | Yes    | N/A |
-| Download photos and videos to local device   | Yes    | Yes |
-| Multi-user support                           | Yes    | Yes |
-| Album and Shared albums                      | Yes    | Yes |
-| Scrubbable/draggable scrollbar               | Yes    | Yes |
-| Support raw formats                          | Yes    | Yes |
-| Metadata view (EXIF, map)                    | Yes    | Yes |
-| Search by metadata, objects, faces, and CLIP | Yes    | Yes |
-| Administrative functions (user management)   | No     | Yes |
-| Background backup                            | Yes    | N/A |
-| Virtual scroll                               | Yes    | Yes |
-| OAuth support                                | Yes    | Yes |
-| API Keys                                     | N/A    | Yes |
-| LivePhoto/MotionPhoto backup and playback    | Yes    | Yes |
-| Support 360 degree image display             | No     | Yes |
-| User-defined storage structure               | Yes    | Yes |
-| Public Sharing                               | Yes    | Yes |
-| Archive and Favorites                        | Yes    | Yes |
-| Global Map                                   | Yes    | Yes |
-| Partner Sharing                              | Yes    | Yes |
-| Facial recognition and clustering            | Yes    | Yes |
-| Memories (x years ago)                       | Yes    | Yes |
-| Offline support                              | Yes    | No  |
-| Read-only gallery                            | Yes    | Yes |
-| Stacked Photos                               | Yes    | Yes |
-| Tags                                         | No     | Yes |
-| Folder View                                  | Yes    | Yes |
-
-## Translations
-
-Read more about translations [here](https://docs.immich.app/developer/translations).
-
-<a href="https://hosted.weblate.org/engage/immich/">
-<img src="https://hosted.weblate.org/widget/immich/immich/multi-auto.svg" alt="Translation status" />
-</a>
-
-## Repository activity
-
-![Activities](https://repobeats.axiom.co/api/embed/9e86d9dc3ddd137161f2f6d2e758d7863b1789cb.svg "Repobeats analytics image")
-
-## Contributors
-
-<a href="https://github.com/immich-app/immich/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=immich-app/immich" width="100%"/>
-</a>
+1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
+   [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385). Good work that had sat unmerged.
+2. **Up to date (October 2026).** The proposal no longer merged cleanly and its checks failed, so before anything else
+   we moved it onto current Immich, resolved the conflicts and got the checks passing again. We keep doing this. Since
+   November 2026 we rebase only onto Immich releases, never unreleased code; this build is on Immich v3.4.2.
+3. **Kept apart (October 2026).** Everything had to keep working for the standard apps, the website and the command line
+   tool, which know nothing about resumable uploads. Testing showed it did not: a half-finished upload looked like a
+   finished photo to them, and the command line tool could even delete the local copy of a file the server only had half
+   of. Unfinished uploads now live in a table of their own and become normal photos only when they are complete. We
+   considered filtering them out of every query instead, but a separate table was the only way that nothing else in
+   Immich needs to know unfinished uploads exist.
+4. **Error correction (October 2026).** First a plain upload working from start to finish on a real server: start it,
+   cut it off, resume it, finish it and check the file is identical byte for byte. Then the tunnel, measured rather than
+   guessed: a 150 MB request was refused, a 1 GB file in 20 MB parts arrived intact, and a request running for about two
+   minutes was cut. Then the repairs testing found: locks, writing to disk, sizes, duplicates, Live Photos, shared
+   links, storage quota and server clocks.
+5. **Hardening (November 2026).** What happens when the power goes out mid-upload, when two requests collide, when
+   someone else tries to touch your upload, or when a file is not the size it claimed to be. Recovery from checksum
+   mismatches, limits on unfinished uploads per user and per shared link, and upload metrics. Each is its own small fix
+   with its own test.

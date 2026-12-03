@@ -311,13 +311,22 @@ export class UserRepository {
     const query = this.db
       .updateTable('user')
       .set({
+        // The usage also holds the reservations of unfinished resumable uploads (charged at start, released by
+        // `remove`), so the sync must count them or it erases them.
         quotaUsageInBytes: (eb) =>
-          eb
-            .selectFrom('asset')
-            .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
-            .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
-            .where('asset.libraryId', 'is', null)
-            .where('asset.ownerId', '=', eb.ref('user.id')),
+          eb(
+            eb
+              .selectFrom('asset')
+              .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
+              .where('asset.libraryId', 'is', null)
+              .where('asset.ownerId', '=', eb.ref('user.id')),
+            '+',
+            eb
+              .selectFrom('rufh.asset_upload as asset_upload')
+              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_upload.size'), eb.lit(0)).as('reserved'))
+              .where('asset_upload.ownerId', '=', eb.ref('user.id')),
+          ).$notNull(),
         updatedAt: new Date(),
       })
       .where('user.deletedAt', 'is', null)

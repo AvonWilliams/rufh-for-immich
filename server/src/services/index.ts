@@ -4,6 +4,7 @@ import { ApiKeyService } from 'src/services/api-key.service.js';
 import { ApiService } from 'src/services/api.service.js';
 import { AssetFileService } from 'src/services/asset-file.service.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
+import { AssetUploadBootstrapService } from 'src/services/asset-upload-bootstrap.service.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { AuthAdminService } from 'src/services/auth-admin.service.js';
@@ -63,6 +64,7 @@ export const services = [
   AssetFileService,
   AssetMediaService,
   AssetUploadService,
+  AssetUploadBootstrapService,
   AssetService,
   AuthService,
   AuthAdminService,

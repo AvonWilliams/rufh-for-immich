@@ -34,6 +34,14 @@ export enum ImmichHeader {
   HlsInitSegment = 'x-immich-hls-msn',
   HlsPosition = 'x-immich-hls-pos',
   AssetData = 'x-immich-asset-data',
+  // Opt-in checksum-mismatch recovery on the completing PATCH.
+  UploadResume = 'x-immich-upload-resume',
+  // Sent by the client on a legacy upload it made because the resumable one could not be used.
+  UploadFallback = 'x-immich-upload-fallback',
+  // The client's expected offset, sent on the truncate route.
+  UploadExpectedOffset = 'x-immich-upload-expected-offset',
+  // Opt-in read-only status request on HEAD.
+  Peek = 'x-rufh-peek',
 }
 
 export enum ImmichQuery {
@@ -450,7 +458,6 @@ export enum AssetStatus {
   Active = 'active',
   Trashed = 'trashed',
   Deleted = 'deleted',
-  Partial = 'partial',
 }
 
 export enum SourceType {
@@ -906,6 +913,7 @@ export enum JobName {
   AssetGenerateThumbnails = 'AssetGenerateThumbnails',
   PartialAssetCleanup = 'PartialAssetCleanup',
   PartialAssetCleanupQueueAll = 'PartialAssetCleanupQueueAll',
+  PartialAssetFinalise = 'PartialAssetFinalise',
 
   AuditTableCleanup = 'AuditTableCleanup',
 

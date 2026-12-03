@@ -65,12 +65,18 @@ export type AdminConfigDatabaseBackupDto = {
 export type AdminConfigUploadBackupDto = {
     /** Max age in hours */
     maxAgeHours: number;
+    /** Max append size in bytes */
+    maxAppendSize: number;
+    /** Max time between body chunks in ms */
+    requestIdleTimeoutMs: number;
+    /** Keep the upload on a checksum mismatch so the client can re-send the tail */
+    resumeRecover?: boolean;
 };
 export type AdminConfigBackupsDto = {
     /** Whether the backups feature is enabled */
     beta?: boolean;
     database: AdminConfigDatabaseBackupDto;
-    upload: AdminConfigUploadBackupDto;
+    upload?: AdminConfigUploadBackupDto;
 };
 export type AdminConfigFFmpegRealtimeDto = {
     /** Enable real-time HLS transcoding (alpha) */
@@ -289,7 +295,7 @@ export type AdminConfigNightlyTasksDto = {
     /** Missing thumbnails */
     missingThumbnails: boolean;
     /** Remove stale uploads */
-    removeStaleUploads: boolean;
+    removeStaleUploads?: boolean;
     /** Start time (HH:MM) */
     startTime: string;
     /** Sync quota usage */
@@ -7808,35 +7814,60 @@ export function restoreAssets({ bulkIdsDto }: {
         body: bulkIdsDto
     })));
 }
-export function getUploadOptions(opts?: Oazapfts.RequestOpts) {
+export function getUploadOptions({ uploadDraftInteropVersion }: {
+    uploadDraftInteropVersion?: string;
+}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText("/upload", {
         ...opts,
-        method: "OPTIONS"
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion
+        })
     }));
 }
-export function startUpload({ contentLength, key, reprDigest, slug, uploadComplete, uploadDraftInteropVersion, xImmichAssetData }: {
+export function startUpload({ contentLength, key, reprDigest, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, xImmichAssetData, body }: {
     contentLength: string;
     key?: string;
     reprDigest: string;
     slug?: string;
     uploadComplete?: string;
     uploadDraftInteropVersion?: string;
+    uploadIncomplete?: string;
+    uploadLength?: string;
     xImmichAssetData: string;
+    body: Blob;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UploadOkDto;
+    } | {
+        status: 201;
+    } | {
+        status: 400;
+    } | {
+        status: 409;
+    } | {
+        status: 413;
+    } | {
+        status: 429;
+    } | {
+        status: 460;
+    } | {
+        status: 503;
     }>(`/upload${QS.query(QS.explode({
         key,
         slug
     }))}`, {
         ...opts,
         method: "POST",
+        body,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             "content-length": contentLength,
             "repr-digest": reprDigest,
             "upload-complete": uploadComplete,
             "upload-draft-interop-version": uploadDraftInteropVersion,
+            "upload-incomplete": uploadIncomplete,
+            "upload-length": uploadLength,
             "x-immich-asset-data": xImmichAssetData
         })
     }));
@@ -7854,11 +7885,12 @@ export function cancelUpload({ id, key, slug }: {
         method: "DELETE"
     }));
 }
-export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
+export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion, xRufhPeek }: {
     id: string;
     key?: string;
     slug?: string;
     uploadDraftInteropVersion: string;
+    xRufhPeek?: string;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}${QS.query(QS.explode({
         key,
@@ -7867,33 +7899,99 @@ export function getUploadStatus({ id, key, slug, uploadDraftInteropVersion }: {
         ...opts,
         method: "HEAD",
         headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion,
+            "x-rufh-peek": xRufhPeek
+        })
+    }));
+}
+export function getUploadItemOptions({ id, uploadDraftInteropVersion }: {
+    id: string;
+    uploadDraftInteropVersion?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}`, {
+        ...opts,
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
             "upload-draft-interop-version": uploadDraftInteropVersion
         })
     }));
 }
-export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadOffset }: {
+export function resumeUpload({ contentLength, id, key, slug, uploadComplete, uploadDraftInteropVersion, uploadIncomplete, uploadLength, uploadOffset, xImmichUploadResume, body }: {
     contentLength: string;
     id: string;
     key?: string;
     slug?: string;
     uploadComplete: string;
     uploadDraftInteropVersion: string;
+    uploadIncomplete?: string;
+    uploadLength?: string;
     uploadOffset: string;
+    xImmichUploadResume?: string;
+    body: Blob;
 }, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
         status: 200;
         data: UploadOkDto;
+    } | {
+        status: 204;
+    } | {
+        status: 400;
+    } | {
+        status: 404;
+    } | {
+        status: 409;
+    } | {
+        status: 413;
+    } | {
+        status: 460;
+    } | {
+        status: 503;
     }>(`/upload/${encodeURIComponent(id)}${QS.query(QS.explode({
         key,
         slug
     }))}`, {
         ...opts,
         method: "PATCH",
+        body,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             "content-length": contentLength,
             "upload-complete": uploadComplete,
             "upload-draft-interop-version": uploadDraftInteropVersion,
-            "upload-offset": uploadOffset
+            "upload-incomplete": uploadIncomplete,
+            "upload-length": uploadLength,
+            "upload-offset": uploadOffset,
+            "x-immich-upload-resume": xImmichUploadResume
+        })
+    }));
+}
+export function getUploadTruncateOptions({ id, uploadDraftInteropVersion }: {
+    id: string;
+    uploadDraftInteropVersion?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}/truncate`, {
+        ...opts,
+        method: "OPTIONS",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-draft-interop-version": uploadDraftInteropVersion
+        })
+    }));
+}
+export function truncateUpload({ id, key, slug, uploadOffset, xImmichUploadExpectedOffset }: {
+    id: string;
+    key?: string;
+    slug?: string;
+    uploadOffset: string;
+    xImmichUploadExpectedOffset: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/upload/${encodeURIComponent(id)}/truncate${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-offset": uploadOffset,
+            "x-immich-upload-expected-offset": xImmichUploadExpectedOffset
         })
     }));
 }
@@ -8744,6 +8842,7 @@ export enum JobName {
     AssetGenerateThumbnails = "AssetGenerateThumbnails",
     PartialAssetCleanup = "PartialAssetCleanup",
     PartialAssetCleanupQueueAll = "PartialAssetCleanupQueueAll",
+    PartialAssetFinalise = "PartialAssetFinalise",
     AuditTableCleanup = "AuditTableCleanup",
     AuthChallengeCleanup = "AuthChallengeCleanup",
     DatabaseBackup = "DatabaseBackup",

@@ -13,6 +13,23 @@ import {
 
 export const IMMICH_SERVER_START = 'Immich Server is listening';
 
+// One span, used twice. An append request starts an fsync when it crosses a multiple of this size, unless one is still
+// running; the startup pass truncates an unfinished file down to a multiple. That discards a tail that was not synced,
+// when the syncs kept up with the data. When they did not, bytes that never reached the disk can be kept, and the
+// completion checksum fails (460). A rollback smaller than the sync interval would make that the usual case.
+export const UPLOAD_ROLLBACK_BYTES = 1024 * 1024; // 1 MiB
+
+// Caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes. The per-user caps
+// apply once to the uploads the owner started and once to the uploads guests started through all of the owner's
+// shared links; the per-link caps apply to the uploads one link started.
+export const UPLOAD_MAX_OPEN_PER_USER = 50; // provisional
+export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional
+export const UPLOAD_MAX_OPEN_PER_LINK = 10; // provisional
+export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional
+// The largest declared Upload-Length a resumable start may claim: the per-user reservation cap, since a larger file
+// could never be reserved anyway. Refused with 413 before anything is reserved.
+export const UPLOAD_MAX_SIZE = UPLOAD_MAX_RESERVED_BYTES_PER_USER;
+
 export const ErrorMessages = {
   InconsistentMediaLocation:
     'Detected an inconsistent media location. For more information, see https://docs.immich.app/errors#inconsistent-media-location',
