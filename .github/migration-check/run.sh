@@ -221,13 +221,15 @@ seed() {
 }
 
 # Seeding queues thumbnail and probe jobs that rewrite asset and asset_file rows a few seconds later. A dump or a
-# fingerprint taken while they run captures a state that never existed; wait until nothing changed for 10 seconds.
+# fingerprint taken while they run captures a state that never existed; wait until the server's job queues are empty
+# and nothing changed for 15 seconds.
 settle() {
   # Hashing every column of the tables the fingerprint compares. Watching only asset."updateId" was not enough:
   # the thumbnail and probe jobs write thumbhash, checksum and asset_file rows without touching it, so a slower
-  # machine took a dump or a fingerprint while they were still running.
+  # machine took a dump or a fingerprint while they were still running. Unchanged tables alone were not enough
+  # either: when the job worker starts late, the tables stay unchanged before any job has run.
   local last="" now stable=0
-  for _ in $(seq 1 24); do
+  for _ in $(seq 1 36); do
     now=$(docker exec "$DB" psql -U postgres -d immich -At -c \
       "SELECT md5(coalesce(string_agg(t, '|' ORDER BY t), '')) FROM (
          SELECT 'a:'||x::text AS t FROM asset x
@@ -235,7 +237,7 @@ settle() {
          UNION ALL SELECT 'f:'||x::text FROM asset_file x
          UNION ALL SELECT 'al:'||x::text FROM album x
        ) s")
-    if [ -n "$now" ] && [ "$now" = "$last" ]; then
+    if [ -n "$now" ] && [ "$now" = "$last" ] && $PY idle --url "$BASE" > /dev/null; then
       stable=$((stable + 1))
       if [ "$stable" -ge 3 ]; then echo "jobs settled ($now)"; return 0; fi
     else
