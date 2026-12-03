@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 19        | 2,849              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 22        | 1,781              | 4                    | +653 / −271                   | 73.2%                             |
+| Docs      | 22        | 1,782              | 4                    | +653 / −271                   | 73.2%                             |
 | Config    | 7         | 20                 | 11                   | +45 / −22                     | 30.8%                             |
-| **All**   | **101**   | **29,944**         | **72**               | **+4,074 / −440**             | **88.0%**                         |
+| **All**   | **101**   | **29,945**         | **72**               | **+4,074 / −440**             | **88.0%**                         |
 
 Hand-written code (source and tests together): about **92%** of the added lines are in new files, and about 49 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -79,9 +79,9 @@ The same totals by area, to show that they add up:
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 1                                                            | 1,797                               | 2                    |
 | CI and scripts          | 21 (2 are the installation scripts, counted as source above) | 3,539 (690 counted as source above) | 0                    |
-| Documentation           | 22                                                           | 1,781                               | 4                    |
+| Documentation           | 22                                                           | 1,782                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **101**                                                      | **29,944**                          | **72**               |
+| **All**                 | **101**                                                      | **29,945**                          | **72**               |
 
 ## Server
 
@@ -354,7 +354,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +618/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +625/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |

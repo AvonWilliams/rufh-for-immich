@@ -234,6 +234,13 @@ The client chooses its upload method based on the capabilities advertised by the
 An important distinction is that older applications do not need to detect RUFH. They continue uploading normally. The
 RUFH server accepts either method. It does not require every client to support resumable uploads.
 
+The resumable path follows the IETF draft "Resumable Uploads for HTTP": the server is built for draft interop versions 3
+to 8, and the Android application uses version 6, the version iOS's own resumable uploads use. It is Immich's endpoint
+speaking that protocol. Creating an upload needs Immich's asset details, as Immich's standard upload does, so a generic
+RUFH client cannot create an asset on its own; everything after creation follows the draft. The fork's own additions
+are optional.
+[What is standard, what is Immich's own and the known differences from the latest draft](rufh/UPSTREAM.md#how-closely-it-follows-the-rufh-draft).
+
 ## What this project adds
 
 ### Server
