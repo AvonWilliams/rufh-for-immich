@@ -143,8 +143,6 @@ Coverage includes:
 This suite is particularly important because it exercises actual HTTP interactions rather than relying solely on
 isolated unit tests.
 
----
-
 ### 1.7 Code separation figures
 
 **Purpose:** Keep the published figures about how the fork's code is kept apart from Immich's true to the code.
@@ -156,6 +154,8 @@ difference between the Immich release the fork is based on and the commit under 
 
 **FAIL:** A figure has drifted. `python3 .github/scripts/rufh-separation-figures.py --write <base>` rewrites the
 report's tables; the README's figures are corrected by hand.
+
+---
 
 ## 2. Android application tests
 

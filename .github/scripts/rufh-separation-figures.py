@@ -8,8 +8,8 @@ Usage: rufh-separation-figures.py [--write] [BASE]
 
 BASE defaults to the tag named in .github/rufh-upstream-base. Without --write, it exits 1 when the numbers table in
 rufh/SEPARATION.md differs from the code, or when a figure in README.md's "Code separation" section is further from
-it than the tolerance below. With --write, it rewrites the numbers table (the README's figures are prose, written by
-hand) and then checks.
+it than the tolerance below. With --write, it rewrites both tables of rufh/SEPARATION.md instead of failing on them, and
+still checks the README (its figures are prose, corrected by hand).
 """
 
 import re
@@ -98,7 +98,7 @@ def cells(name, row):
 
 
 def table_rows(text):
-    """The rows of the numbers table: the section from "## The numbers" to the per-area table."""
+    """Where the numbers table is: from "## The numbers" to the per-area table."""
     start = text.index("## The numbers")
     end = text.index("The same totals by area", start)
     return start, end

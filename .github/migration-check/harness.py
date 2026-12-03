@@ -485,8 +485,8 @@ def cmd_idle(args):
         queues = request("GET", f"{base}/api/queues", token=token, expect=(200,))[2]
         busy = sum(q["statistics"][k] for q in queues for k in ("active", "waiting", "delayed"))
     except (OSError, KeyError, RuntimeError, ValueError, TypeError) as error:
-        # The queues cannot be read (no seeded admin yet, or the server is still starting): the caller falls back to
-        # waiting for unchanged tables only, as before this check existed.
+        # The queues cannot be read (no seeded admin yet, the server is still starting, or an answer of another shape):
+        # the caller falls back to waiting for unchanged tables only, as before this check existed.
         print(f"queues unknown: {error}", file=sys.stderr)
         return 0
     print(busy)

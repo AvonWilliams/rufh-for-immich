@@ -320,15 +320,16 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Eighteen new CI files, about 2,600 lines, and no Immich workflow edited:
+Nineteen new CI files, about 2,850 lines, and no Immich workflow edited:
 
 | Group                  | Files | Lines | Purpose                                                                                |
 | ---------------------- | ----- | ----- | -------------------------------------------------------------------------------------- |
-| Fork workflows         | 4     | 847   | Server and application tests, the migration and way-back checks, and the release gate. |
+| Fork workflows         | 4     | 853   | Server and application tests, the migration and way-back checks, and the release gate. |
 | Migration harness      | 5     | 1,668 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.       |
 | End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.    |
 | Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                 |
 | Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.            |
+| Figures check          | 1     | 213   | Fails when a figure in this report or in the README no longer matches the code.        |
 
 The fork's workflows are self-contained: pinned action commits and scoped permissions. They need no organisation
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
@@ -353,7 +354,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +611/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +618/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |
