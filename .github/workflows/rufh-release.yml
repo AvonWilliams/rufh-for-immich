@@ -213,7 +213,8 @@ jobs:
         run: |
           apk=mobile/build/app/outputs/flutter-apk/app-release.apk
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          got=$("$apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest/ {print toupper($2); exit}' | tr -d ':')
+          # The digest line's prefix differs between build-tools versions; take the 64 hex digits after it
+          got=$("$apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: *\([0-9A-Fa-f:]*\).*/\1/p' | head -1 | tr -d ':' | tr 'a-f' 'A-F')
           if [ "$got" != "$EXPECTED" ]; then
             echo "The APK is signed with $got, not with the fork's release key"
             exit 1
