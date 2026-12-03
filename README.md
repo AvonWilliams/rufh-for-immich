@@ -27,7 +27,7 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Where this stands
 
-MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ **Android app** ▸ _way back_ ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ **way back** ▸ _release gates_ ▸ _first public release_ ▸ _next: iOS_ ▸ _next: upstream_
 
 This commit is one step in the project's development history, not a release. To install, use a tagged
 release from the releases page.
@@ -73,3 +73,7 @@ at a time.
    Still outstanding: a physical iPhone; uploads in the background, where the iOS app still uses the standard upload and
    which the Simulator cannot test; originals that first have to download from iCloud Photos, which the Simulator does
    not have; the current application version, which has not been run on iOS yet; and a signed build to publish.
+
+8. **Way back (November to December 2026).** The fork's data moved into its own database schema, so standard Immich
+   starts on a fork database. Added `rufh-doctor`, `rufh-purge`, checks that prove the way back before every release,
+   and the scripts that install and remove the fork.
