@@ -378,6 +378,10 @@ This table is intended to be updated as verified release records become availabl
 > [!WARNING]
 > **Back up your database before installing or upgrading.** If you can, also back up the whole machine Immich runs on,
 > for example a snapshot of the Proxmox container or virtual machine, before you consider this upgrade.
+>
+> **Try it on a test installation first.** Before you install it on the server that holds your library, install it on a
+> spare test installation (for example a copy of your setup with a few test photos), upload from the app, and try the
+> way back too, so you know the steps work on your system.
 
 Use Immich's documented backup procedure. For example:
 

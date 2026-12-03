@@ -6,10 +6,15 @@ This is an unofficial fork, not affiliated with or supported by the Immich proje
 photos and videos alongside Immich's normal upload, so a long video can get through a proxy such as a Cloudflare tunnel
 and an interrupted upload carries on instead of starting again. The resumable server is mertalev's work, from
 immich-app/immich#22385; this fork brings it onto an Immich release, repairs and hardens it, and adds an Android app.
+Its code is kept in files of its own as far as possible; the README's "Code separation" section gives the figures.
 
 **Back up your database before you install it.** Installing upgrades the database to Immich v3.4.2. Do not install it
 over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring that
 backup.
+
+**Try it on a test installation first.** Before you install it on the server that holds your library, install it on a
+spare test installation (for example a copy of your setup with a few test photos), upload from the app, and try the
+way back too, so you know the steps work on your system.
 
 ## What is in this release
 

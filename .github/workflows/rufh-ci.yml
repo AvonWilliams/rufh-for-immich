@@ -51,6 +51,11 @@ jobs:
           fi
           echo "server/src/schema/migrations is identical to upstream $base"
 
+      # The code separation figures in rufh/SEPARATION.md and README.md must match the code. To refresh the report's
+      # tables after a change: python3 .github/scripts/rufh-separation-figures.py --write v3.4.2 (the upstream base).
+      - name: Check the code separation figures
+        run: python3 .github/scripts/rufh-separation-figures.py rufh-upstream-base
+
       - name: Setup Mise
         uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
         with:

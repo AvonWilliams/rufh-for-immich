@@ -145,6 +145,18 @@ isolated unit tests.
 
 ---
 
+### 1.7 Code separation figures
+
+**Purpose:** Keep the published figures about how the fork's code is kept apart from Immich's true to the code.
+
+The figures in [SEPARATION.md](SEPARATION.md) and in the README's "Code separation" section are recounted from the
+difference between the Immich release the fork is based on and the commit under test.
+
+**PASS:** The report's tables match exactly, and the README's rounded figures are within a small margin.
+
+**FAIL:** A figure has drifted. `python3 .github/scripts/rufh-separation-figures.py --write <base>` rewrites the
+report's tables; the README's figures are corrected by hand.
+
 ## 2. Android application tests
 
 The Android application has its own verification process.
