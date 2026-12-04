@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 24        | 18,462             | 17                   | +1,302 / −25                  | 93.4%                             |
 | Generated | 3         | 199                | 8                    | +1,213 / −29                  | 14.1%                             |
 | CI        | 20        | 3,074              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 23        | 1,862              | 4                    | +664 / −271                   | 73.7%                             |
+| Docs      | 23        | 1,862              | 4                    | +665 / −271                   | 73.7%                             |
 | Config    | 11        | 58                 | 12                   | +48 / −25                     | 54.7%                             |
-| **All**   | **107**   | **30,288**         | **73**               | **+4,088 / −443**             | **88.1%**                         |
+| **All**   | **107**   | **30,288**         | **73**               | **+4,089 / −443**             | **88.1%**                         |
 
 Hand-written code (source and tests together): about **92%** of the added lines are in new files, and about 49 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
