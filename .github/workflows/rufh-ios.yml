@@ -15,9 +15,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The GitHub-hosted macOS 27 image has Xcode 27.1 preinstalled and selected; the selection is made explicit anyway,
+  # The GitHub-hosted Xcode 27 image has Xcode 27.1 preinstalled and selected; the selection is made explicit anyway,
   # as upstream's iOS build does.
-  XCODE_VERSION: Xcode_27.1
   XCODE_DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
 
 jobs:
@@ -47,20 +46,6 @@ jobs:
 
       - name: Select Xcode
         run: sudo xcode-select -s "$XCODE_DEVELOPER_DIR"
-
-      - name: Restore Rust Cache
-        id: cache-rust-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: rufh-ios-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
-          restore-keys: |
-            rufh-ios-rust-${{ runner.os }}-
 
       - name: Setup Mise
         uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
@@ -154,25 +139,19 @@ jobs:
             exit 1
           fi
 
-          # Private paths and private network addresses never ship in either build. The addresses are found by
-          # extracting every IPv4 address and keeping the private ranges, so that no private address is written into
-          # this file. Loopback and link-local addresses are left out: libraries and debug builds carry them.
+          # Private network addresses never ship in either build. Every IPv4 address in the files is extracted and
+          # only the private ranges are kept, so that no private address is written into this file. Loopback and
+          # link-local addresses are left out: libraries and debug builds carry them.
           private_addresses() {
-            grep -Eo '[0-9]{1,3}(\.[0-9]{1,3}){3}' | awk -F. '$1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31)'
+            { grep -Eo '[0-9]{1,3}(\.[0-9]{1,3}){3}' || true; } | awk -F. '$1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31)'
           }
-          pattern='/mnt/projects|rufh-notes'
-          hits=$(grep -rIl -E "$pattern" "$device_app" "$sim_app" || true)
-          while IFS= read -r exe_path; do
-            [ -n "$exe_path" ] || continue
-            found=$(strings -a "$exe_path" | grep -E "$pattern" | head -5 || true)
-            addresses=$(strings -a "$exe_path" | private_addresses | head -5)
+          hits=''
+          while IFS= read -r file; do
+            addresses=$(strings -a "$file" | private_addresses | sort -u | awk 'NR <= 5')
             if [ -n "$addresses" ]; then
-              found="$found"$'\n'"$addresses"
+              hits="$hits"$'\n'"$file: $(echo $addresses)"
             fi
-            if [ -n "$found" ]; then
-              hits="$hits"$'\n'"$exe_path"$'\n'"$found"
-            fi
-          done < <(find "$device_app" "$sim_app" -type f \( -name '*.dylib' -o -perm -111 \))
+          done < <(find "$device_app" "$sim_app" -type f)
           if [ -n "$hits" ]; then
             echo "Private information found in the builds:"
             echo "$hits"

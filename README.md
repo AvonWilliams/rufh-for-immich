@@ -60,7 +60,7 @@ standard upload.
 
 Of Immich's own source files, about 32 change: around 24 on the server and 8 in the application. About 88% of the source
 lines we added are in some 26 new files that standard Immich does not have, and about 92% once the tests are counted.
-Counting tests, generated files, configuration and documentation as well, about 72 of Immich's files change and about 107
+Counting tests, generated files, configuration and documentation as well, about 73 of Immich's files change and about 107
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
 
