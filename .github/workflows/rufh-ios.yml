@@ -1,0 +1,262 @@
+name: RUFH iOS build
+
+# An ios-rufh-* tag builds the iOS app into a draft pre-release. A manual run builds the same files and keeps them as
+# workflow artifacts, without a release. Server release tags (rufh-*) never start this workflow.
+on:
+  push:
+    tags: ['ios-rufh-*']
+  workflow_dispatch:
+
+# No workflow-wide token rights; each job asks for what it needs
+permissions: {}
+
+concurrency:
+  group: rufh-ios-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The GitHub-hosted macOS 27 image has Xcode 27.1 preinstalled and selected; the selection is made explicit anyway,
+  # as upstream's iOS build does.
+  XCODE_VERSION: Xcode_27.1
+  XCODE_DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+
+jobs:
+  # The gate: the app's own checks run on this exact commit before anything is built.
+  app-ci:
+    name: App tests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rufh-app-ci.yml
+
+  build:
+    name: Build the iOS app
+    needs: app-ci
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    outputs:
+      ipa: ${{ steps.package.outputs.ipa }}
+      ipa_sha256: ${{ steps.package.outputs.ipa_sha256 }}
+      simulator: ${{ steps.package.outputs.simulator }}
+      simulator_sha256: ${{ steps.package.outputs.simulator_sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$XCODE_DEVELOPER_DIR"
+
+      - name: Restore Rust Cache
+        id: cache-rust-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rufh-ios-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          restore-keys: |
+            rufh-ios-rust-${{ runner.os }}-
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          working_directory: ./mobile
+
+      - name: Install Ruby gems
+        working-directory: ./mobile/ios
+        run: bundle install
+
+      - name: Install dependencies
+        run: mise //mobile:install:ci
+
+      - name: Perform codegen
+        run: mise //mobile:codegen
+
+      # Writes the generated iOS configuration and resolves the Swift packages before the real builds.
+      - name: Resolve iOS packages
+        run: mise exec -- flutter build ios --config-only --no-codesign
+
+      - name: Build the device app
+        run: mise exec -- flutter build ios --release --no-codesign
+
+      # Flutter builds a simulator app in debug mode only, so this output is a debug build.
+      - name: Build the simulator app
+        run: mise exec -- flutter build ios --simulator
+
+      - name: Check the builds
+        run: |
+          set -euo pipefail
+
+          version_line=$(sed -n 's/^version: *//p' mobile/pubspec.yaml | head -1)
+          version_name=${version_line%%+*}
+
+          device_app=$(find mobile/build/ios/iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          sim_app=$(find mobile/build/ios/iphonesimulator -maxdepth 1 -name '*.app' -type d | head -1)
+          if [ -z "$device_app" ] || [ -z "$sim_app" ]; then
+            echo "A build produced no .app bundle"
+            exit 1
+          fi
+          echo "Device app: $device_app"
+          echo "Simulator app: $sim_app"
+
+          plist="$device_app/Info.plist"
+          plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null || true; }
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "$1 is '$2', expected '$3'"
+              exit 1
+            fi
+          }
+
+          expect "The bundle id" "$(plist_get CFBundleIdentifier)" "app.alextran.immich.rufh"
+          expect "The display name" "$(plist_get CFBundleDisplayName)" "RUFH for Immich"
+          expect "The version" "$(plist_get CFBundleShortVersionString)" "$version_name"
+          # Flutter does not rewrite the build number here; the project's own value stands. Require one that exists,
+          # so an empty or broken value fails the build.
+          build_number=$(plist_get CFBundleVersion)
+          case "$build_number" in
+            '' | *[!0-9]*)
+              echo "The build number is '$build_number', expected a number"
+              exit 1
+              ;;
+          esac
+
+          icon=$(plist_get CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)
+          if [ -z "$icon" ]; then
+            icon=$(plist_get CFBundleIconName)
+          fi
+          expect "The launcher icon" "$icon" "RufhAppIcon"
+          if ! xcrun assetutil --info "$device_app/Assets.car" | grep -q '"Name" : "RufhAppIcon"'; then
+            echo "The compiled asset catalogue does not list RufhAppIcon"
+            exit 1
+          fi
+
+          for ext in WidgetExtension.appex ShareExtension.appex; do
+            if [ ! -d "$device_app/PlugIns/$ext" ]; then
+              echo "$ext is missing from PlugIns"
+              exit 1
+            fi
+          done
+
+          exe=$(plist_get CFBundleExecutable)
+          archs=$(lipo -archs "$device_app/$exe")
+          expect "The device binary's architectures" "$archs" "arm64"
+
+          # The device build is deliberately unsigned, so that testers can re-sign it with their own account.
+          if codesign -d "$device_app" > /dev/null 2>&1 || [ -d "$device_app/_CodeSignature" ]; then
+            echo "The device build is signed, but it must be unsigned"
+            exit 1
+          fi
+
+          # Private paths and private network addresses never ship in either build. The addresses are found by
+          # extracting every IPv4 address and keeping the private, loopback and link-local ones, so that no private
+          # range is written into this file.
+          private_addresses() {
+            grep -Eo '[0-9]{1,3}(\.[0-9]{1,3}){3}' | awk -F. '$1==10 || ($1==192 && $2==168) || ($1==172 && $2>=16 && $2<=31) || $1==127 || ($1==169 && $2==254)'
+          }
+          pattern='/mnt/projects|rufh-notes'
+          hits=$(grep -rIl -E "$pattern" "$device_app" "$sim_app" || true)
+          while IFS= read -r exe_path; do
+            [ -n "$exe_path" ] || continue
+            found=$(strings -a "$exe_path" | grep -E "$pattern" | head -5 || true)
+            addresses=$(strings -a "$exe_path" | private_addresses | head -5)
+            if [ -n "$addresses" ]; then
+              found="$found"$'\n'"$addresses"
+            fi
+            if [ -n "$found" ]; then
+              hits="$hits"$'\n'"$exe_path"$'\n'"$found"
+            fi
+          done < <(find "$device_app" "$sim_app" -type f \( -name '*.dylib' -o -perm -111 \))
+          if [ -n "$hits" ]; then
+            echo "Private information found in the builds:"
+            echo "$hits"
+            exit 1
+          fi
+
+      - name: Package the builds
+        id: package
+        run: |
+          set -euo pipefail
+
+          label="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            label="manual-$GITHUB_RUN_NUMBER"
+          fi
+          label=${label//\//-}
+          version=$(sed -n 's/^version: *//p' mobile/pubspec.yaml | head -1 | tr '+' '-')
+          base="rufh-for-immich-$version-$label"
+
+          device_app=$(find mobile/build/ios/iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          sim_app=$(find mobile/build/ios/iphonesimulator -maxdepth 1 -name '*.app' -type d | head -1)
+
+          mkdir -p work/Payload dist
+          cp -R "$device_app" work/Payload/
+          (cd work && zip -qry "../dist/$base.ipa" Payload)
+          (cd "$(dirname "$sim_app")" && zip -qry "$GITHUB_WORKSPACE/dist/$base-simulator.zip" "$(basename "$sim_app")")
+
+          (cd dist && sha256sum "$base.ipa" > "$base.ipa.sha256")
+          (cd dist && sha256sum "$base-simulator.zip" > "$base-simulator.zip.sha256")
+
+          {
+            echo "ipa=$base.ipa"
+            echo "ipa_sha256=$(cut -d' ' -f1 "dist/$base.ipa.sha256")"
+            echo "simulator=$base-simulator.zip"
+            echo "simulator_sha256=$(cut -d' ' -f1 "dist/$base-simulator.zip.sha256")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Keep the builds for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: dist/
+          if-no-files-found: error
+
+  # A draft pre-release on a tag. It is published by hand, like the server release.
+  release:
+    name: Draft the pre-release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios
+          path: dist
+
+      - name: Write the notes
+        env:
+          IPA: ${{ needs.build.outputs.ipa }}
+          IPA_SHA256: ${{ needs.build.outputs.ipa_sha256 }}
+          SIMULATOR: ${{ needs.build.outputs.simulator }}
+          SIMULATOR_SHA256: ${{ needs.build.outputs.simulator_sha256 }}
+        run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          sed -e "s|{{TAG}}|$GITHUB_REF_NAME|g" -e "s|{{COMMIT}}|$GITHUB_SHA|g" \
+            -e "s|{{IPA}}|$IPA|g" -e "s|{{IPA_SHA256}}|$IPA_SHA256|g" \
+            -e "s|{{SIMULATOR}}|$SIMULATOR|g" -e "s|{{SIMULATOR_SHA256}}|$SIMULATOR_SHA256|g" \
+            -e "s|{{RUN_URL}}|$run_url|g" rufh/IOS-RC-NOTES.md > notes.md
+          if grep -n '{{' notes.md; then
+            echo "rufh/IOS-RC-NOTES.md has a placeholder this workflow does not fill"
+            exit 1
+          fi
+
+      - name: Draft the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
