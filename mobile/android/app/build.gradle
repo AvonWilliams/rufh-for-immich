@@ -29,6 +29,13 @@ android {
 
   sourceSets {
     main.java.srcDirs += 'src/main/kotlin'
+    // The fork's launcher icon (RUFH for Immich): the same resource names as Immich's icon, in a folder of the fork's
+    // own that every build type layers over src/main/res, so Immich's icon files stay unchanged.
+    configureEach {
+      if (name in ['debug', 'profile', 'release']) {
+        res.srcDirs += 'src/rufh/res'
+      }
+    }
   }
 
   buildFeatures {
@@ -45,7 +52,7 @@ android {
     versionCode flutter.versionCode
     versionName flutter.versionName
     // Launcher/display name. The release build type overrides it when PR_NUMBER is set.
-    resValue "string", "app_name", "immich-RUFH"
+    resValue "string", "app_name", "RUFH for Immich"
     buildConfigField "boolean", "PASSKEYS", "true"
   }
 

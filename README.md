@@ -1,11 +1,18 @@
-# Immich with Resumable Uploads (RUFH)
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rufh/design/rufh-logo-for-immich-dark.svg">
+  <img src="rufh/design/rufh-logo-for-immich.svg" width="300" title="RUFH for Immich" alt="RUFH for Immich">
+</picture>
+</p>
+
+# RUFH for Immich
 
 An independently maintained Immich fork adding chunked, RUFH resumable uploads for large photos and videos and for poor
 connections.
 
-[Server Releases](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/releases) ·
-[Source Code](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw) ·
-[Report an Issue](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/issues)
+[Server Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
+[Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
+[Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues)
 
 RUFH stands for Resumable Uploads for HTTP, the IETF draft protocol implemented by this project.
 
@@ -20,8 +27,8 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Contents
 
-- **About:** [Where this release stands](#where-this-release-stands) · [How we got here](#how-we-got-here) ·
-  [Why this project exists](#why-this-project-exists) ·
+- **About:** [Where this release stands](#where-this-release-stands) · [Code separation](#code-separation) ·
+  [How we got here](#how-we-got-here) · [Why this project exists](#why-this-project-exists) ·
   [Why resumable uploads are different](#why-resumable-uploads-are-different) ·
   [Two independent upload pathways](#two-independent-upload-pathways) · [Compatibility](#compatibility) ·
   [What this project adds](#what-this-project-adds)
@@ -35,12 +42,32 @@ applications continue to work normally, without needing to know that RUFH exists
 - **Community:** [A contribution to the Immich community](#a-contribution-to-the-immich-community) ·
   [Reporting problems and contributing feedback](#reporting-problems-and-contributing-feedback) · [Licence](#licence)
 - **More documents:** [Testing](rufh/TESTING.md) · [Upstream notes](rufh/UPSTREAM.md) · [Changelog](rufh/CHANGELOG.md) ·
-  [Roadmap](rufh/ROADMAP.md)
+  [Roadmap](rufh/ROADMAP.md) · [Code separation report](rufh/SEPARATION.md)
 
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
 release** ▸ _next: iOS_ ▸ _next: upstream_
+
+## Code separation
+
+We were deliberately cautious about how these changes would be reviewed and maintained. We did not want them mixed into
+Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
+forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
+could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's
+database repository and in the Android application's upload service, where the app chooses between the resumable and the
+standard upload.
+
+Of Immich's own source files, about 32 change: around 24 on the server and 8 in the application. About 88% of the source
+lines we added are in some 26 new files that standard Immich does not have, and about 92% once the tests are counted.
+Counting tests, generated files, configuration and documentation as well, about 72 of Immich's files change and about 100
+files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
+schema, and Immich's tables and migrations are unchanged.
+
+These counts include the changes that came with the original pull request, not only our work since. The [code separation
+report](rufh/SEPARATION.md) lists every changed Immich file and why it changes, the few places where our code still sits
+inside Immich's files, and what moving each one would take. [UPSTREAM.md](rufh/UPSTREAM.md) describes how each Immich
+release is followed.
 
 ## How we got here
 
@@ -207,6 +234,13 @@ The client chooses its upload method based on the capabilities advertised by the
 An important distinction is that older applications do not need to detect RUFH. They continue uploading normally. The
 RUFH server accepts either method. It does not require every client to support resumable uploads.
 
+The resumable path follows the IETF draft "Resumable Uploads for HTTP": the server is built for draft interop versions 3
+to 8, and the Android application uses version 6, the version recent iOS releases use for their own resumable uploads.
+Creating an upload needs Immich's asset details, as Immich's standard upload does, so a generic RUFH client cannot
+create an asset on its own. Appending, resuming, reading the offset and cancelling follow the draft, with a few known
+differences; the fork's own additions are optional.
+[What is standard, what is Immich's own and the known differences from the latest draft](rufh/UPSTREAM.md#how-closely-it-follows-the-rufh-draft).
+
 ## What this project adds
 
 ### Server
@@ -226,13 +260,16 @@ Completed uploads are handed into Immich's existing asset-processing functionali
 
 ### Android application
 
-The Android application, published as immich-RUFH, adds the client-side resumable upload implementation.
+The Android application, published as RUFH for Immich, adds the client-side resumable upload implementation.
 
 It:
 
-- Checks server capability before selecting the upload method.
+- Checks the server's capability when the app starts, and selects the upload method from that. After you install the
+  fork on your server, restart the app once so that it starts using resumable uploads; until then it keeps using
+  standard uploads, which still work.
 - Uses RUFH when supported.
-- Automatically falls back to standard uploads when RUFH is unavailable.
+- Automatically falls back to standard uploads when RUFH is unavailable, file by file and without a restart, for
+  example after the server goes back to standard Immich.
 - Resumes interrupted uploads using the server's confirmed offset.
 - Installs alongside the official Immich application.
 - Maintains its own application data.
@@ -260,8 +297,10 @@ release number, for example `rufh-v30`. Each release's notes identify both:
 - The Immich base version it is derived from.
 - The RUFH release tag identifying this project's implementation.
 
-When relevant Immich updates are released, the implementation will be rebased onto the new upstream codebase. This
-involves:
+When relevant Immich updates are released, the implementation will be rebased onto the new upstream codebase. At least
+until this feature is implemented into the official Immich releases.
+
+This involves:
 
 1. Reviewing changes in the new Immich release.
 2. Rebasing the RUFH implementation.
@@ -272,9 +311,12 @@ involves:
 7. Publishing only after the release gates have passed.
 
 The objective is to keep the implementation close to upstream Immich rather than allowing it to become an increasingly
-independent codebase. Maintaining this deployment is an ongoing commitment, not a one-off experiment. We use this exact
-build on our own family server, with Android phones on the immich-RUFH application and an iPhone on the official Immich
-application. The exact Immich base version and RUFH release tag are documented for every published release.
+independent codebase. A second objective is to keep our code in files of our own and to touch Immich's files only where
+the two must meet, so that each rebase stays small and the fork can be removed cleanly; the [code separation
+report](rufh/SEPARATION.md) measures how well that holds. Maintaining this deployment is an ongoing commitment, not a
+one-off experiment. We use this exact build on our own family server, with Android phones on the RUFH for Immich
+application and an iPhone on the official Immich application. The exact Immich base version and RUFH release tag are
+documented for every published release.
 
 ## A contribution to the Immich community
 
@@ -305,7 +347,7 @@ every release candidate:
 | Layer                  | Verification                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | Server                 | Formatting, lint, types, unit tests, database tests, API generation and 58 upload end-to-end tests |
-| Android                | Formatting, static analysis and full unit test suite, plus doc-comment placement on branch pushes  |
+| Android                | Formatting, static analysis, full unit test suite, doc-comment placement and a signed release APK  |
 | Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility¹ |
 
 ¹ Upgrade from and rollback to the previous RUFH release run from the second release onwards; the first release has no
@@ -322,7 +364,9 @@ Additional checks include:
 
 The release workflow builds the server image once, runs the server and Android tests on the release commit, runs the
 migration checks against the built image, publishes that same image and verifies that the published image digest matches
-the tested image. A failed automated release gate prevents publication.
+the tested image. It builds the Android APK from the same commit, signs it with the fork's release key and checks the
+signing certificate, then prepares a draft release with the image, the APK, its SHA-256 and the release notes, which is
+published by hand. A failed automated release gate prevents publication.
 
 Manual and production testing provide additional evidence but are not represented as automated checks performed on every
 release.
@@ -333,9 +377,9 @@ For the complete test descriptions, pass/fail criteria and historical observatio
 
 Each release should identify its base Immich version, RUFH release tag and verification status.
 
-| Immich base | RUFH release tag | Server             | Android            | Migration / rollback | Release                                                                             |
-| ----------- | ---------------- | ------------------ | ------------------ | -------------------- | ----------------------------------------------------------------------------------- |
-| v3.4.2      | See releases     | See release record | See release record | See release record   | [Releases](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/releases) |
+| Immich base | RUFH release tag | Server             | Android            | Migration / rollback | Release                                                              |
+| ----------- | ---------------- | ------------------ | ------------------ | -------------------- | -------------------------------------------------------------------- |
+| v3.4.2      | See releases     | See release record | See release record | See release record   | [Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) |
 
 This table is intended to be updated as verified release records become available.
 
@@ -344,6 +388,10 @@ This table is intended to be updated as verified release records become availabl
 > [!WARNING]
 > **Back up your database before installing or upgrading.** If you can, also back up the whole machine Immich runs on,
 > for example a snapshot of the Proxmox container or virtual machine, before you consider this upgrade.
+>
+> **Try it on a test installation first.** Before you install it on the server that holds your library, install it on a
+> spare test installation (for example a copy of your setup with a few test photos), upload from the app, and try the
+> way back too, so you know the steps work on your system.
 
 Use Immich's documented backup procedure. For example:
 
@@ -368,8 +416,8 @@ On the Docker host, in the folder that holds Immich's `docker-compose.yml` and `
 release you are installing and run the install:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/immich-chunked-uploads-rufh-aw/<release-tag>/rufh/rufh-setup.sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/immich-chunked-uploads-rufh-aw/<release-tag>/rufh/revert-to-immich.sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/<release-tag>/rufh/rufh-setup.sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/<release-tag>/rufh/revert-to-immich.sh
 chmod +x rufh-setup.sh revert-to-immich.sh
 ./rufh-setup.sh install --tag <release-tag>
 ```
@@ -378,7 +426,8 @@ The Immich server must be running when you start it, so that its version can be 
 not newer than the fork's base, backs up the database into `rufh-backups/`, writes an
 override file beside your compose file (`docker-compose.override.yml`, or `compose.override.yaml` beside a
 `compose.yaml`) that sets the server image, and restarts the server. Your own `docker-compose.yml` and
-`.env` are not changed. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
+`.env` are not changed. If RUFH for Immich is already running on a phone, restart it afterwards so that it starts using
+resumable uploads. `./rufh-setup.sh status` shows what is running, and `./rufh-setup.sh` on its own asks what to
 do.
 
 #### By hand
@@ -389,7 +438,7 @@ do.
 2. Change the server image to the exact release tag:
 
    ```yaml
-   image: ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server:<release-tag>
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:<release-tag>
    ```
 
    Pin the release tag, for example `rufh-v30`. Do not use `release`: it moves to each new release, which may be
@@ -406,10 +455,10 @@ do.
 
 ### Android installation
 
-Download the APK from the [RUFH releases page](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/releases).
+Download the APK from the [RUFH releases page](https://github.com/AvonWilliams/rufh-for-immich/releases).
 
 Allow your browser or file manager to install unknown apps, then open the downloaded APK. It appears separately as
-immich-RUFH. Log in using your existing Immich server address and account.
+RUFH for Immich. Log in using your existing Immich server address and account.
 
 > [!TIP]
 > The official application can remain installed alongside it. At a minimum, turn its backup off or force-stop it, and
@@ -438,7 +487,7 @@ Returning to standard Immich is designed to be straightforward.
 
 ### With the setup script
 
-Stop backups in the immich-RUFH application first, then, in the folder with `docker-compose.yml`:
+Stop backups in the RUFH for Immich application first, then, in the folder with `docker-compose.yml`:
 
 ```sh
 ./rufh-setup.sh uninstall
@@ -457,7 +506,7 @@ shows what it would remove and changes nothing.
 ### By hand
 
 1. Back up your database.
-2. Stop backups in the immich-RUFH application. An upload still in progress when the server changes will start again
+2. Stop backups in the RUFH for Immich application. An upload still in progress when the server changes will start again
    from the beginning with the standard upload.
 3. If you want to remove the fork's unfinished uploads, do it now, while the RUFH image is still running (see below).
 4. Change the server image back to the standard Immich image of the fork's base release or a newer release, never an
@@ -503,8 +552,8 @@ To inspect the fork's current data at any time:
 docker exec immich_server immich-admin rufh-doctor
 ```
 
-In the application, uninstall immich-RUFH and install the official Immich application. Your completed library remains on
-the server. Anything that had not yet been uploaded remains on your phone.
+In the application, uninstall RUFH for Immich and install the official Immich application. Your completed library
+remains on the server. Anything that had not yet been uploaded remains on your phone.
 
 ## Known limitations
 
@@ -512,6 +561,11 @@ the server. Anything that had not yet been uploaded remains on your phone.
   deployment.
 - A proxy can still cut a long chunk mid-transfer. If this happens, the application resumes from the server's offset and
   sends smaller chunks after the cut.
+- The application checks what the server supports when it starts. After the server is switched to the fork, restart
+  the application once to start using resumable uploads.
+- If the connection drops during a backup, the uploads that were in progress are marked as failed and are retried the
+  next time the application starts. This is the official Immich application's behaviour, and the fork will follow if
+  Immich changes it. RUFH for Immich then resumes each upload from the server's offset instead of starting again.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
@@ -552,7 +606,7 @@ When reporting a problem, please include:
 
 Remove private information before submitting, including server addresses, personal file names and account information.
 
-[Open a RUFH issue](https://github.com/AvonWilliams/immich-chunked-uploads-rufh-aw/issues)
+[Open a RUFH issue](https://github.com/AvonWilliams/rufh-for-immich/issues)
 
 ## Disclaimer
 

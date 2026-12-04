@@ -43,8 +43,8 @@ These tests run against the exact source commit intended for release.
 
 **Purpose:** Ensure workflow dependencies are pinned to exact commits.
 
-Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating version or
-branch.
+Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating
+version or branch.
 
 **PASS:** All actions are pinned to exact commits.
 
@@ -143,6 +143,18 @@ Coverage includes:
 This suite is particularly important because it exercises actual HTTP interactions rather than relying solely on
 isolated unit tests.
 
+### 1.7 Code separation figures
+
+**Purpose:** Keep the published figures about how the fork's code is kept apart from Immich's true to the code.
+
+The figures in [SEPARATION.md](SEPARATION.md) and in the README's "Code separation" section are recounted from the
+difference between the Immich release the fork is based on and the commit under test.
+
+**PASS:** The report's tables match exactly, and the README's rounded figures are within a small margin.
+
+**FAIL:** A figure has drifted. `python3 .github/scripts/rufh-separation-figures.py --write <base>` rewrites the
+report's tables; the README's figures are corrected by hand.
+
 ---
 
 ## 2. Android application tests
@@ -155,8 +167,9 @@ The Android application has its own verification process.
 
 The check detects whether a `///` comment has ended up associated with a different declaration.
 
-It compares the Dart files changed since the previous branch tip, so it runs on branch pushes. A release tag and a
-manual run have no previous tip, and the check reports itself as skipped there.
+On a branch push it compares the Dart files modified since the previous branch tip. On a release tag it compares every
+Immich Dart file the fork modifies with the Immich release the fork is based on. A manual run from a branch has no
+previous tip, and the check reports itself as skipped there.
 
 **PASS:** All documentation comments in the changed files remain correctly positioned.
 
@@ -318,6 +331,10 @@ The release workflow:
 4. Runs the migration and way-back checks against that image.
 5. Publishes the image only after all required checks pass.
 6. Verifies that the published image digest matches the tested image.
+7. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
+   certificate.
+8. Prepares a draft release with the image, the APK, its SHA-256 and the release notes. The release is published by
+   hand.
 
 A failed check prevents publication.
 
@@ -330,7 +347,7 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/immich-chunked-uploads-rufh-aw-server MIGTEST_TARGET=<release tag>
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=<release tag>
 export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
@@ -351,8 +368,8 @@ Immich's own Docker Compose setup: standard Immich with a seeded library, `insta
 **PASS if:**
 
 - Install refuses without a release tag, writes a database backup and the override file, and the library is unchanged.
-- Uninstall writes a database backup, stops the server, leaves no fork database object or partial file, sets the override
-  aside, and standard Immich starts with no migration error and the same library.
+- Uninstall writes a database backup, stops the server, leaves no fork database object or partial file, sets the
+  override aside, and standard Immich starts with no migration error and the same library.
 
 **FAIL:** Any of these is not met.
 
@@ -397,6 +414,28 @@ Both the server image and Android APK are scanned for:
 Every added line is reviewed by hand and by separate independent reads.
 
 These reviews are additional safeguards and do not replace the automated tests.
+
+### 4.4 Stocked library with real applications
+
+**Purpose:** Show that switching a well-used server to the fork and back loses nothing, and that real applications keep
+uploading through every switch.
+
+A standard Immich installation, set up from Immich's own Compose file with machine learning, is filled with a varied
+library: photos with dates, places, cameras, ratings, keywords and descriptions; RAW, HEIC, JXL, AVIF and WebP files;
+videos in several formats; live and motion photos; XMP sidecars; albums (shared and empty); favourites, archive, trash,
+a locked folder, tags, stacks, shared links, a partner share, a memory, people and faces, and an external library. It is
+then switched to the fork with `rufh-setup.sh install`, back with `rufh-setup.sh uninstall`, and to the fork again. A
+second run starts from an earlier pre-release build, upgrades to the release by changing the image, and goes back to
+standard Immich. Before each switch, uploads are left unfinished on purpose; after each switch, new files are uploaded
+from the official Immich application and from RUFH for Immich on an Android device, including large videos whose
+connection is cut and resumed.
+
+**PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
+changed; every original file matches its stored checksum and downloads intact for every user; only the unfinished
+uploads and their files are removed on the way back; after each switch, both applications upload new files and
+RUFH for Immich finishes its backups.
+
+**FAIL:** Any of these is not met.
 
 ---
 

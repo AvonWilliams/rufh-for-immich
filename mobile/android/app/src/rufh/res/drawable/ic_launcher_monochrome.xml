@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RUFH for Immich themed (monochrome) launcher icon layer -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+  android:src="@drawable/rufh_launcher_monochrome"
+  android:gravity="fill" />

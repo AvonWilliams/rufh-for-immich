@@ -4,7 +4,7 @@ name: RUFH App CI
 # upstream's mobile-unit-tests job with the default GITHUB_TOKEN.
 on:
   push:
-    branches: ['feat/server-chunked-uploads-rufh-aw']
+    branches: ['main']
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -29,13 +29,20 @@ jobs:
           # Full history, so the doc-comment check can read the previous tip.
           fetch-depth: 0
 
-      # A doc comment must stay on the declaration it described.
-      # Skipped for a manual run, a new branch, or a previous tip that a force-push made unreachable.
+      # A doc comment must stay on the declaration it described. A branch push compares with the previous tip. A
+      # release tag compares with the Immich release the fork is based on (.github/rufh-upstream-base), fetched from
+      # Immich, so every Immich Dart file the fork modifies is checked.
+      # Skipped for a manual run from a branch, a new branch, or a previous tip that a force-push made unreachable.
       - name: Check doc comments stay on their declarations
         env:
           BEFORE: ${{ github.event.before }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+          if [ "$REF_TYPE" = tag ]; then
+            base=$(cat .github/rufh-upstream-base)
+            git fetch --no-tags https://github.com/immich-app/immich.git "refs/tags/$base:refs/tags/$base"
+            BEFORE=$base
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             echo "No previous tip to compare with; skipped."
             exit 0
           fi

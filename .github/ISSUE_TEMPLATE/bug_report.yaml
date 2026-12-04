@@ -1,5 +1,5 @@
 name: Report a problem with this fork
-description: A problem with chunked, resumable uploads, with the immich-RUFH app, or with moving to or from standard Immich
+description: A problem with chunked, resumable uploads, with the RUFH for Immich app, or with moving to or from standard Immich
 body:
   - type: markdown
     attributes:

@@ -473,6 +473,26 @@ def server_running():
     return proc.returncode == 0 and proc.stdout.strip() == "true"
 
 
+def cmd_idle(args):
+    """Exit 0 when the server has no job waiting, delayed or running (or is not running), 1 otherwise."""
+    if not server_running():
+        return 0
+    base = args.url.rstrip("/")
+    try:
+        with open(os.path.join(args.outdir, "state.json")) as fh:
+            state = json.load(fh)
+        token = login(base, state["adminEmail"], state["adminPassword"])
+        queues = request("GET", f"{base}/api/queues", token=token, expect=(200,))[2]
+        busy = sum(q["statistics"][k] for q in queues for k in ("active", "waiting", "delayed"))
+    except (OSError, KeyError, RuntimeError, ValueError, TypeError) as error:
+        # The queues cannot be read (no seeded admin yet, the server is still starting, or an answer of another shape):
+        # the caller falls back to waiting for unchanged tables only, as before this check existed.
+        print(f"queues unknown: {error}", file=sys.stderr)
+        return 0
+    print(busy)
+    return 0 if busy == 0 else 1
+
+
 def unfinished_files():
     """Files of unfinished uploads, relative to the media folder. A server start may shorten them."""
     for table in ("rufh.asset_upload", "public.asset_upload"):
@@ -662,6 +682,10 @@ def main():
     smoke = sub.add_parser("smoke")
     smoke.add_argument("--url", required=True)
     smoke.set_defaults(func=cmd_smoke)
+
+    idle = sub.add_parser("idle")
+    idle.add_argument("--url", required=True)
+    idle.set_defaults(func=cmd_idle)
 
     fp = sub.add_parser("fingerprint")
     fp.add_argument("--phase", required=True)

@@ -48,6 +48,8 @@ RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store pnpm --filter immic
 
 COPY ./i18n ./i18n/
 COPY ./web ./web/
+# The fork's icons (RUFH for Immich), under the same names as Immich's web/static icons
+COPY ./rufh/design/web-static/ ./web/static/
 
 ARG BUILD_ID
 ENV IMMICH_BUILD=${BUILD_ID}

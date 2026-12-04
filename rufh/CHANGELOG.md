@@ -54,8 +54,12 @@ and the server half of the way back arrived together in one server commit.
 
 - an image is published only after the server and app tests have passed on its commit and the upgrade and way-back
   checks on the image itself;
-- a check that fails if the fork ever adds to Immich's own migrations.
+- a check that fails if the fork ever adds to Immich's own migrations;
+- the Android APK built from the same commit, signed with the fork's release key and its certificate checked, and a
+  draft release prepared with the image, the APK, its checksum and the release notes;
+- the doc-comment check also on release tags, against the Immich release the fork is based on.
 
 ### First public release: `docs: README, changelog, roadmap, testing and issue forms`
 
-- the README, this changelog, the roadmap, the test descriptions, the upstream notes and the issue forms.
+- the README, this changelog, the roadmap, the test descriptions, the upstream notes, the code separation report and
+  the issue forms.
