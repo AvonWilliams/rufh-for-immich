@@ -100,7 +100,7 @@ jobs:
           }
 
           expect "The bundle id" "$(plist_get CFBundleIdentifier)" "app.alextran.immich.rufh"
-          expect "The display name" "$(plist_get CFBundleDisplayName)" "RUFH for Immich"
+          expect "The display name" "$(plist_get CFBundleDisplayName)" "RUFH Immich"
           expect "The version" "$(plist_get CFBundleShortVersionString)" "$version_name"
           # Flutter does not rewrite the build number here; the project's own value stands. Require one that exists,
           # so an empty or broken value fails the build.
