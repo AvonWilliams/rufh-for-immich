@@ -200,8 +200,8 @@ jobs:
           (cd work && zip -qry "../dist/$base.ipa" Payload)
           (cd "$(dirname "$sim_app")" && zip -qry "$GITHUB_WORKSPACE/dist/$base-simulator.zip" "$(basename "$sim_app")")
 
-          (cd dist && sha256sum "$base.ipa" > "$base.ipa.sha256")
-          (cd dist && sha256sum "$base-simulator.zip" > "$base-simulator.zip.sha256")
+          (cd dist && shasum -a 256 "$base.ipa" > "$base.ipa.sha256")
+          (cd dist && shasum -a 256 "$base-simulator.zip" > "$base-simulator.zip.sha256")
 
           {
             echo "ipa=$base.ipa"
