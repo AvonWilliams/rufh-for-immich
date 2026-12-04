@@ -288,8 +288,9 @@ your own Apple account, and a Simulator build for a Mac with Xcode. [rufh/IOS-RC
 describes both files, how to install them and what is not yet tested.
 
 However, simulator testing is not equivalent to testing on a physical iPhone. In particular, background uploads and
-iCloud Photos downloads cannot be adequately verified in the simulator. The current application version has not yet been
-tested on iOS. Earlier builds were tested in the Simulator only.
+iCloud Photos downloads cannot be adequately verified in the simulator. The current application version has been tested
+in the Simulator only: it installed, backed up photos and a video through a Cloudflare tunnel, and an upload of the video
+cut off by closing the application resumed from the server's offset when it was opened again.
 
 See [TESTING.md](rufh/TESTING.md) for the documented results and limitations.
 
