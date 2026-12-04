@@ -15,9 +15,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The GitHub-hosted Xcode 27 image has Xcode 27.1 preinstalled and selected; the selection is made explicit anyway,
-  # as upstream's iOS build does.
-  XCODE_DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+  # The GitHub-hosted Xcode 27 image has Xcode 27.0, 27.1 and 27.2 installed. 27.2 is selected explicitly, so a build
+  # made on another Mac with the same Xcode matches this one.
+  XCODE_DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
   # The gate: the app's own checks run on this exact commit before anything is built.
@@ -65,13 +65,16 @@ jobs:
 
       # Writes the generated iOS configuration and resolves the Swift packages before the real builds.
       - name: Resolve iOS packages
+        working-directory: ./mobile
         run: mise exec -- flutter build ios --config-only --no-codesign
 
       - name: Build the device app
+        working-directory: ./mobile
         run: mise exec -- flutter build ios --release --no-codesign
 
       # Flutter builds a simulator app in debug mode only, so this output is a debug build.
       - name: Build the simulator app
+        working-directory: ./mobile
         run: mise exec -- flutter build ios --simulator
 
       - name: Check the builds
