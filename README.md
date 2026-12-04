@@ -60,7 +60,7 @@ standard upload.
 
 Of Immich's own source files, about 32 change: around 24 on the server and 8 in the application. About 88% of the source
 lines we added are in some 26 new files that standard Immich does not have, and about 92% once the tests are counted.
-Counting tests, generated files, configuration and documentation as well, about 72 of Immich's files change and about 100
+Counting tests, generated files, configuration and documentation as well, about 72 of Immich's files change and about 107
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
 
@@ -282,6 +282,10 @@ iOS support is an area of development and testing, but it is not currently an of
 The resumable upload pathway has been exercised in an iPhone Simulator, including interrupted-upload recovery and Live
 Photo handling, against a real server through a real Cloudflare tunnel. Every function tested there worked as expected.
 The iOS application shares the Android application's upload code.
+
+Pre-release iOS builds are published in this repository's releases: an unsigned device build to sign and install with
+your own Apple account, and a Simulator build for a Mac with Xcode. [rufh/IOS-RC-NOTES.md](rufh/IOS-RC-NOTES.md)
+describes both files, how to install them and what is not yet tested.
 
 However, simulator testing is not equivalent to testing on a physical iPhone. In particular, background uploads and
 iCloud Photos downloads cannot be adequately verified in the simulator. The current application version has not yet been
