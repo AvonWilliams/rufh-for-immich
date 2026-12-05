@@ -1,0 +1,114 @@
+name: iOS app bug report (experimental)
+description: Report a problem or share testing feedback for the experimental RUFH iOS app.
+title: "[iOS] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Important: the iOS app is experimental and has not been adequately verified on physical iPhone hardware. Do not rely on it as your primary or only photo backup.**
+
+        RUFH is currently **not applied to background uploads** in the iOS app; those uploads use the standard Immich upload path. Background behaviour still needs real-world testing. Please include whether the issue happened in the foreground or background.
+
+        Please search existing issues and redact private information from logs and screenshots.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I understand this is an experimental iOS build and will not rely on it as my only photo backup.
+          required: true
+        - label: I searched existing issues for the same problem.
+          required: true
+  - type: dropdown
+    id: test_environment
+    attributes:
+      label: Where did you test?
+      options:
+        - Physical iPhone
+        - iPhone Simulator
+        - Both
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What are you testing?
+      options:
+        - Installation / signing
+        - Initial setup / server connection
+        - Sign-in / authentication
+        - Foreground upload
+        - Background upload / automatic backup
+        - Upload pause / resume
+        - App crash / performance
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: For feedback as well as bugs, describe what you observed and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Start...
+        3. Put the app in the background / lock the screen...
+        4. Observe...
+  - type: input
+    id: app_version
+    attributes:
+      label: RUFH iOS build / version
+      placeholder: Build number or commit, if known
+    validations:
+      required: true
+  - type: input
+    id: ios_version
+    attributes:
+      label: iOS version
+      placeholder: e.g. iOS 18.x
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: iPhone model or Simulator device
+      placeholder: e.g. iPhone 15 Pro
+    validations:
+      required: true
+  - type: input
+    id: server_version
+    attributes:
+      label: RUFH server image / release
+      placeholder: Full image tag
+    validations:
+      required: true
+  - type: dropdown
+    id: upload_state
+    attributes:
+      label: When did the upload occur?
+      options:
+        - App open / foreground
+        - App in background
+        - Screen locked
+        - App was terminated / force-quit
+        - Not applicable
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or diagnostics
+      description: Redact credentials, tokens, server addresses and personal information.
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional feedback / context

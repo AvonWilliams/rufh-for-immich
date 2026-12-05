@@ -1,0 +1,113 @@
+name: Android app bug report
+description: Report a problem with the RUFH-enabled Android app, uploads or automatic backup.
+title: "[Android] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing the RUFH Android app.
+
+        Please search existing issues first. Remove private information from screenshots and logs, including server addresses, email addresses, filenames you consider private, API keys and tokens.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I am using the RUFH-enabled Android app, not the standard Immich app.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does the problem occur?
+      options:
+        - Initial setup / server connection
+        - Sign-in / authentication
+        - Foreground upload
+        - Background upload / automatic backup
+        - Upload pause / resume
+        - Albums / browsing / app interface
+        - Notifications / permissions / battery optimisation
+        - App crash / performance
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the expected and actual behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Select / enable...
+        3. Wait for...
+        4. Observe...
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: RUFH Android app version
+      placeholder: Exact version / build number
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android version
+      placeholder: e.g. Android 15
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      placeholder: Manufacturer and model
+    validations:
+      required: true
+  - type: input
+    id: server_version
+    attributes:
+      label: RUFH server image / release
+      placeholder: Full image tag
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network conditions when it happened
+      options:
+        - Wi-Fi
+        - Mobile data
+        - Switching between Wi-Fi and mobile data
+        - VPN / tunnel
+        - Other / not sure
+    validations:
+      required: true
+  - type: checkboxes
+    id: background_details
+    attributes:
+      label: If this concerns automatic or background backup
+      options:
+        - label: The app was in the background when the problem occurred.
+        - label: The screen was locked.
+        - label: Battery optimisation is enabled for the app.
+        - label: The device was in battery saver / power saving mode.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant app and server logs
+      description: Include timestamps if possible. Redact tokens, credentials and personal information.
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
