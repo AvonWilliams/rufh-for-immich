@@ -1,0 +1,86 @@
+name: Installation, upgrade or rollback help
+description: Report an installation, configuration, upgrade, migration or rollback problem.
+title: "[Install/Upgrade] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for problems installing or configuring the RUFH server, upgrading between releases, or returning to standard Immich.
+
+        Before submitting, search existing issues. **Do not post secrets** such as passwords, API keys, tokens, database credentials or private server addresses.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I have a backup of my Immich database and upload data before attempting migrations or rollback.
+          required: false
+  - type: dropdown
+    id: task
+    attributes:
+      label: What were you trying to do?
+      options:
+        - Fresh installation
+        - Configure Docker Compose
+        - Configure reverse proxy / Cloudflare Tunnel
+        - Upgrade to a newer RUFH release
+        - Migrate from standard Immich to RUFH
+        - Roll back from RUFH to standard Immich
+        - Remove RUFH components
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the step that failed and the exact error message, if available.
+    validations:
+      required: true
+  - type: input
+    id: from_version
+    attributes:
+      label: Previous version / starting point
+      placeholder: e.g. standard Immich vX.Y.Z or RUFH image tag
+  - type: input
+    id: to_version
+    attributes:
+      label: Target RUFH version / image tag
+      placeholder: Full image tag
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment method
+      options:
+        - Docker Compose
+        - Portainer
+        - Kubernetes
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host operating system
+      placeholder: e.g. Debian 13, Ubuntu 24.04, Unraid
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps already attempted
+      placeholder: |
+        1. Followed...
+        2. Changed...
+        3. Ran...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant command output and logs
+      description: Remove passwords, tokens, database credentials and private addresses before posting.
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context

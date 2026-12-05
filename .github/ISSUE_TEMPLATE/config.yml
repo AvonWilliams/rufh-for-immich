@@ -1,5 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
 contact_links:
-  - name: A problem that also happens on standard Immich
+  - name: Report an issue with unmodified Immich
     url: https://github.com/immich-app/immich/issues
-    about: This is an unofficial fork. Report a problem to Immich only if it happens on an unmodified Immich server and app.
+    about: Only use this if the problem also occurs with an unmodified Immich server and its official apps. Issues specific to this fork belong here.
+  - name: Immich community discussions
+    url: https://github.com/immich-app/immich/discussions
+    about: For general questions or discussion about the upstream Immich project. For problems with this fork, use one of the issue forms above.

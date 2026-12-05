@@ -1,49 +1,112 @@
-name: Report a problem with this fork
-description: A problem with chunked, resumable uploads, with the RUFH for Immich app, or with moving to or from standard Immich
+name: Server bug report
+description: Report a problem with the RUFH server, upload handling, recovery, database or Immich compatibility.
+title: "[Server] "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: Remove anything private, such as server addresses, names and API keys, before you post logs.
+      value: |
+        Thanks for helping improve RUFH for Immich.
+
+        This is an independently maintained fork. Please report issues with this fork here, rather than directing them to the Immich developers.
+
+        **Before submitting:** search existing issues and remove private information from logs (public IPs, hostnames, usernames, API keys, tokens and personal data).
   - type: checkboxes
+    id: checks
     attributes:
-      label: Before you report
+      label: Before submitting
       options:
-        - label: I searched the existing issues.
+        - label: I searched existing issues for the same problem.
           required: true
+        - label: I understand this issue is for RUFH for Immich, not an unmodified Immich installation.
+          required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does the problem occur?
+      options:
+        - RUFH upload endpoint / protocol
+        - Upload resume / recovery
+        - File integrity / checksum
+        - Database / schema
+        - Migration / upgrade / rollback
+        - Standard Immich compatibility
+        - Other server behaviour
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
-      label: What happened, and what did you expect?
+      label: What happened?
+      description: Describe what you did, what happened, and what you expected instead.
+      placeholder: Include any error message and whether the upload eventually succeeds.
     validations:
       required: true
   - type: textarea
-    id: steps
+    id: reproduce
     attributes:
-      label: How can it be repeated?
-  - type: input
-    id: server
-    attributes:
-      label: Server release
-      placeholder: the image tag, or "standard Immich" and its version
+      label: Steps to reproduce
+      placeholder: |
+        1. Start with...
+        2. Upload...
+        3. Interrupt...
+        4. Observe...
     validations:
       required: true
   - type: input
-    id: app
+    id: rufh_version
     attributes:
-      label: App release and phone
-      placeholder: for example the APK name and the Android version
+      label: RUFH server image / release
+      description: Include the full image tag, not just "latest".
+      placeholder: ghcr.io/avonwilliams/rufh-for-immich-server:...
+    validations:
+      required: true
   - type: input
+    id: immich_version
+    attributes:
+      label: Upstream Immich base version
+      placeholder: e.g. v3.4.2
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment method
+      options:
+        - Docker Compose
+        - Portainer
+        - Kubernetes
+        - Other
+    validations:
+      required: true
+  - type: dropdown
     id: proxy
     attributes:
-      label: Is there a proxy in front of the server?
-      placeholder: for example Cloudflare, nginx, none
+      label: Reverse proxy / tunnel
+      options:
+        - Cloudflare Tunnel
+        - Nginx / Nginx Proxy Manager
+        - Traefik
+        - Caddy
+        - Other reverse proxy
+        - None / direct connection
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `immich-admin rufh-doctor`
+      label: RUFH diagnostic output
+      description: If available, include the output of `immich-admin rufh-doctor`. Redact private information first.
       render: text
   - type: textarea
     id: logs
     attributes:
-      label: Logs of the server and the app around the problem
+      label: Relevant server logs
+      description: Include the smallest useful log excerpt around the failure. Redact secrets and personal information.
       render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Anything else that may help diagnose the problem.
