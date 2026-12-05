@@ -7,8 +7,13 @@
 
 # RUFH for Immich
 
-An independently maintained Immich fork adding chunked, RUFH resumable uploads for large photos and videos and for poor
-connections.
+An independently maintained Immich fork adding RUFH (Resumable Uploads for HTTP) for reliable, resumable uploads of photos and videos. Files are transferred in smaller parts (similar to chunked uploads), allowing interrupted uploads to resume from the last confirmed server offset rather than starting again.
+
+Designed to improve upload reliability for all assets across all connection types, RUFH is particularly useful for large video uploads, unreliable mobile connections, changing networks and reverse proxies such as Cloudflare Tunnel with request-size restrictions.
+
+Unlike solutions that only address large-file limitations, RUFH makes every upload through the RUFH-enabled application resumable, regardless of file size. This means less wasted time, bandwidth and mobile data when connections are interrupted.
+
+Includes a RUFH-enabled Android application and an independently maintained Immich server. Experimental iOS pre-release builds are also available, with important limitations.
 
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
 [Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
