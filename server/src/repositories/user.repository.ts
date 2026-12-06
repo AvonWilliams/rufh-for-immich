@@ -7,6 +7,7 @@ import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetType, AssetVisibility, UserStatus } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 import type { UserMetadata, UserMetadataItem } from 'src/types.js';
 import { asUuid } from 'src/utils/database.js';
@@ -309,6 +310,7 @@ export class UserRepository {
   @GenerateSql({ params: [DummyValue.UUID] })
   async syncUsage(id?: string) {
     const query = this.db
+      .withTables<RufhTables>()
       .updateTable('user')
       .set({
         // The usage also holds the reservations of unfinished resumable uploads (charged at start, released by

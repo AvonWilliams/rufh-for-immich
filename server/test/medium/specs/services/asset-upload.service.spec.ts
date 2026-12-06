@@ -34,6 +34,7 @@ import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { UPLOAD_LOCK_LIMIT, UPLOAD_MAX_OPEN_PER_LINK } from 'src/utils/upload-limit.js';
@@ -231,6 +232,7 @@ const getAssets = ({ ctx }: Context, ownerId: string) =>
 
 const getUploads = ({ ctx }: Context, ownerId: string) =>
   ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select(['id', 'path'])
     .where('ownerId', '=', ownerId)

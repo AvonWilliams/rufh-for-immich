@@ -13,6 +13,7 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { IntegrityService } from 'src/services/integrity.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -33,6 +34,7 @@ const setup = () => {
 // An unfinished upload is a row in `asset_upload` whose file has no asset row yet.
 const newUpload = (ctx: ReturnType<typeof setup>['ctx'], ownerId: string, path: string) => {
   return ctx.database
+    .withTables<RufhTables>()
     .insertInto('rufh.asset_upload')
     .values({
       ownerId,

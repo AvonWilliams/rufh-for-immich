@@ -5,7 +5,7 @@ import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
-import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
+import { AssetUploadTable, RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { LEGACY_RUFH_MIGRATIONS } from 'src/utils/rufh-schema.js';
 import {
   UPLOAD_MAX_OPEN_PER_LINK,
@@ -61,11 +61,13 @@ const DEFAULT_UPLOAD_CAPS: UploadCaps = {
 @Injectable()
 export class AssetUploadRepository {
   private readonly limitUploadLocks = createUploadLockLimit();
+  private readonly db: Kysely<DB & RufhTables>;
 
   constructor(
-    @InjectKysely() private db: Kysely<DB>,
+    @InjectKysely() db: Kysely<DB>,
     private logger: LoggingRepository,
   ) {
+    this.db = db.withTables<RufhTables>();
     this.logger.setContext(AssetUploadRepository.name);
   }
 
