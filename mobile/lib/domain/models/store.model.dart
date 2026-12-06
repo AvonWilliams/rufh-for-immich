@@ -21,7 +21,8 @@ enum StoreKey<T> {
 
   syncMigrationStatus<String>._(1013),
 
-  uploadCapability<String>._(142),
+  // Far from Immich's own ids, so that a key upstream adds can never share it.
+  uploadCapability<String>._(1142),
 
   // Legacy keys that have been migrated to the new metadata store
   legacyBackupRequireCharging<bool>._(7),
