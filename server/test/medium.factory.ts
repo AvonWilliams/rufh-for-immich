@@ -522,7 +522,6 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case AssetEditRepository:
     case AssetFileRepository:
     case AssetJobRepository:
-    case AssetUploadRepository: // medium tests use the real repository for unfinished uploads
     case ClusterGroupRepository:
     case DuplicateRepository:
     case IntegrityRepository:
@@ -558,6 +557,11 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
 
     case DatabaseRepository: {
       return new key(db, LoggingRepository.create(), new ConfigRepository()) as InstanceType<T>;
+    }
+
+    // Medium tests use the real repository for unfinished uploads.
+    case AssetUploadRepository: {
+      return new key(db, LoggingRepository.create()) as InstanceType<T>;
     }
 
     case EmailRepository: {

@@ -37,18 +37,20 @@ describe(CliService.name, () => {
     });
 
     it('should count the unfinished files that are on disk', async () => {
-      mocks.database.getRufhState.mockResolvedValue(state());
+      mocks.assetUpload.getRufhState.mockResolvedValue(state());
       mocks.storage.checkFileExists.mockImplementation((path: string) => Promise.resolve(path === inUploads));
 
       await expect(sut.rufhReport()).resolves.toEqual(expect.objectContaining({ presentFiles: 1, legacyRecords: 0 }));
     });
 
     it('should refuse to purge the old layout', async () => {
-      mocks.database.getRufhState.mockResolvedValue(state({ legacyRecords: 4, legacyTable: true, forkSchema: false }));
+      mocks.assetUpload.getRufhState.mockResolvedValue(
+        state({ legacyRecords: 4, legacyTable: true, forkSchema: false }),
+      );
 
       await expect(sut.rufhPurge()).rejects.toThrow(/old layout/);
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
-      expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.dropRufhSchema).not.toHaveBeenCalled();
     });
 
     describe('purge', () => {
@@ -57,26 +59,26 @@ describe(CliService.name, () => {
 
       beforeEach(() => {
         rows = [...uploads];
-        mocks.database.getRufhState.mockImplementation(() => Promise.resolve(state({ uploads: [...rows] })));
-        mocks.database.withUuidLock.mockImplementation((_, callback) => callback());
+        mocks.assetUpload.getRufhState.mockImplementation(() => Promise.resolve(state({ uploads: [...rows] })));
+        mocks.assetUpload.withUuidLock.mockImplementation((_, callback) => callback());
         mocks.assetUpload.get.mockImplementation((id) => Promise.resolve(rows.find((row) => row.id === id) as any));
         mocks.assetUpload.remove.mockImplementation((id) => {
           rows = rows.filter((row) => row.id !== id);
           return Promise.resolve();
         });
         mocks.storage.checkFileExists.mockResolvedValue(true);
-        mocks.database.dropRufhSchema.mockResolvedValue(true);
+        mocks.assetUpload.dropRufhSchema.mockResolvedValue(true);
       });
 
       it('should delete only files inside the upload folder, then drop the schema', async () => {
         await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 2, filesRemoved: 1, skipped: ['/etc/passwd'] });
         expect(mocks.storage.unlink).toHaveBeenCalledTimes(1);
         expect(mocks.storage.unlink).toHaveBeenCalledWith(inUploads);
-        expect(mocks.database.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
+        expect(mocks.assetUpload.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
       });
 
       it('should keep the file of an upload that completes before its turn', async () => {
-        mocks.database.withUuidLock.mockImplementation((id, callback) => {
+        mocks.assetUpload.withUuidLock.mockImplementation((id, callback) => {
           rows = rows.filter((row) => row.id !== id);
           return callback();
         });
@@ -86,17 +88,17 @@ describe(CliService.name, () => {
       });
 
       it('should stop and remove nothing when an upload is locked', async () => {
-        mocks.database.withUuidLock.mockRejectedValue(new Error('Upload is busy'));
+        mocks.assetUpload.withUuidLock.mockRejectedValue(new Error('Upload is busy'));
 
         await expect(sut.rufhPurge()).rejects.toThrow('Upload is busy');
         expect(mocks.storage.unlink).not.toHaveBeenCalled();
         expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
-        expect(mocks.database.dropRufhSchema).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.dropRufhSchema).not.toHaveBeenCalled();
       });
 
       it('should also remove an upload that starts during the purge', async () => {
         const late = { ...uploads[0], id: 'upload-3', path: '/media/upload/u1/ab/cd/upload-3.jpg' };
-        mocks.database.dropRufhSchema.mockImplementationOnce(() => {
+        mocks.assetUpload.dropRufhSchema.mockImplementationOnce(() => {
           rows.push(late);
           return Promise.resolve(false);
         });

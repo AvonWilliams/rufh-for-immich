@@ -709,7 +709,7 @@ describe(AssetUploadController.name, () => {
       {
         cause: 'the lock timeout',
         message: 'Upload is busy, try again later',
-        // This error is raised in DatabaseRepository.acquireUuidLock, which needs a database; the medium spec of the
+        // This error is raised in AssetUploadRepository.acquireUuidLock, which needs a database; the medium spec of the
         // repository shows that it is this class with this text.
         create: () => Promise.resolve(new ServiceUnavailableException('Upload is busy, try again later')),
       },

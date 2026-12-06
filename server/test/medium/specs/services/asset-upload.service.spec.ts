@@ -727,7 +727,7 @@ describe(AssetUploadService.name, () => {
     const holding = new Promise<void>((resolve) => (acquired = resolve));
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const holdingLock = test.ctx.get(DatabaseRepository).withUuidLock(id, async () => {
+    const holdingLock = test.ctx.get(AssetUploadRepository).withUuidLock(id, async () => {
       acquired();
       await held;
     });
@@ -1475,7 +1475,7 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
     // As many callers inside the lock as the limit allows: the job is turned away at once.
     let letGo!: () => void;
     const held = new Promise<void>((resolve) => (letGo = resolve));
-    const lock = test.ctx.get(DatabaseRepository);
+    const lock = test.ctx.get(AssetUploadRepository);
     const callers = Array.from({ length: UPLOAD_LOCK_LIMIT }, () => lock.withUuidLock(randomUUID(), () => held));
     await expect(failure(test.sut.removeStaleUpload({ id, ownerId: user.id }))).resolves.toEqual({
       message: 'Too many uploads are running, try again later',

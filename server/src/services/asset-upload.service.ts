@@ -147,7 +147,7 @@ export class AssetUploadService extends BaseService {
           res,
           location,
           version,
-          this.getUploadLimits(backup, started.updatedAt, await this.databaseRepository.now()),
+          this.getUploadLimits(backup, started.updatedAt, await this.assetUploadRepository.now()),
         );
         // A second resumable start answers 409 with the address and the current offset, so a client that lost the
         // first answer (for example because the interim 104 did not pass a proxy such as Cloudflare) can find and
@@ -163,8 +163,8 @@ export class AssetUploadService extends BaseService {
     // The id of a new upload exists only after onStart, so this request cannot be put on the list before its first
     // query; from here it takes the place of an older request and aborts it (see registerRequest/confirmRequest).
     const registration = this.registerRequest(id, req);
-    this.confirmRequest(id, registration, await this.databaseRepository.now());
-    await this.databaseRepository.withUuidLock(id, async () => {
+    this.confirmRequest(id, registration, await this.assetUploadRepository.now());
+    await this.assetUploadRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
         // The upload is unfinished as long as its record exists.
@@ -286,8 +286,8 @@ export class AssetUploadService extends BaseService {
       this.unregisterRequest(id, registration);
       return this.sendNoUpload(auth, id, res);
     }
-    this.confirmRequest(id, registration, await this.databaseRepository.now());
-    return this.databaseRepository.withUuidLock(id, async () => {
+    this.confirmRequest(id, registration, await this.assetUploadRepository.now());
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       const completionData = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!completionData) {
         return this.sendNoUpload(auth, id, res);
@@ -432,8 +432,8 @@ export class AssetUploadService extends BaseService {
     if (!(await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id))) {
       return this.sendNoUpload(auth, assetId, res);
     }
-    this.abortExistingRequest(assetId, await this.databaseRepository.now());
-    return this.databaseRepository.withUuidLock(assetId, async () => {
+    this.abortExistingRequest(assetId, await this.assetUploadRepository.now());
+    return this.assetUploadRepository.withUuidLock(assetId, async () => {
       const upload = await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
         return this.sendNoUpload(auth, assetId, res);
@@ -461,7 +461,7 @@ export class AssetUploadService extends BaseService {
       return this.sendNoUpload(auth, id, res);
     }
 
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // Scoped to the guest's link.
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
@@ -476,7 +476,7 @@ export class AssetUploadService extends BaseService {
         return this.sendTargetOutOfRange(res, target, current);
       }
 
-      const now = await this.databaseRepository.now();
+      const now = await this.assetUploadRepository.now();
       const sendTruncated = () => {
         res
           .status(204)
@@ -535,7 +535,7 @@ export class AssetUploadService extends BaseService {
       res.status(404).send('Asset not found');
       return;
     }
-    const now = await this.databaseRepository.now();
+    const now = await this.assetUploadRepository.now();
     // With `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD still aborts.
     if (peek) {
       // A peek answers without the upload lock: a PATCH holds that lock while its piece arrives, so waiting for it
@@ -545,7 +545,7 @@ export class AssetUploadService extends BaseService {
       return this.sendUploadStatus(res, found, upload?.updatedAt, !upload, version, now, backup);
     }
     this.abortExistingRequest(id, now);
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // An unfinished upload is a record in `asset_upload`. When there is none, an asset with this id means the
       // upload completed (the asset keeps the id of the upload).
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
@@ -612,7 +612,7 @@ export class AssetUploadService extends BaseService {
 
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
   removeStaleUpload({ id, ownerId }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // Staleness is checked in the database inside the lock, with the same clock that stamps `updatedAt`. A PATCH
       // records its activity under the same lock (touch), so when the job holds the lock the time it reads is final;
       // a resume between the listing and the job run returns no row and is skipped. Doing the comparison in the
@@ -686,7 +686,7 @@ export class AssetUploadService extends BaseService {
   // filter: the file is known whole and must complete now, not after maxAgeHours.
   @OnJob({ name: JobName.PartialAssetFinalise, queue: QueueName.BackgroundTask })
   finaliseUpload({ id, ownerId }: JobOf<JobName.PartialAssetFinalise>): Promise<JobStatus> {
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       const upload = await this.assetUploadRepository.get(id, ownerId);
       if (!upload) {
         return JobStatus.Skipped;
@@ -1408,7 +1408,7 @@ export class AssetUploadService extends BaseService {
       // The caller opted in, so the file and the row stay and the answer carries the authoritative offset (the size
       // of the file on disk) for a bounded tail rollback. There is no onCancel here; that is what would delete them.
       const offset = await this.getCurrentOffset(path);
-      const now = await this.databaseRepository.now();
+      const now = await this.assetUploadRepository.now();
       this.logger.warn(`Keeping upload asset ${assetId} after a checksum mismatch`);
       res
         .status(460)

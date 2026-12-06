@@ -3,7 +3,6 @@ import { UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
 import { OnEvent } from 'src/decorators.js';
 import { BootstrapEventPriority, ImmichWorker, JobName } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
-import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
@@ -27,7 +26,6 @@ export class AssetUploadBootstrapService {
   constructor(
     private logger: LoggingRepository,
     private assetUploadRepository: AssetUploadRepository,
-    private databaseRepository: DatabaseRepository,
     private jobRepository: JobRepository,
     private storageRepository: StorageRepository,
     private telemetryRepository: TelemetryRepository,
@@ -49,7 +47,7 @@ export class AssetUploadBootstrapService {
       // One row that cannot be locked, stat'ed or truncated must not abort AppBootstrap, which would exit the whole
       // process and crash-loop on restart. Log it, skip it, and leave it for the cleanup.
       try {
-        await this.databaseRepository.withUuidLock(upload.id, async () => {
+        await this.assetUploadRepository.withUuidLock(upload.id, async () => {
           // Re-read inside the lock: the row could have completed between the listing and this iteration. The same
           // advisory lock is taken by every mutation, so what is read here is final.
           const record = await this.assetUploadRepository.get(upload.id, upload.ownerId);

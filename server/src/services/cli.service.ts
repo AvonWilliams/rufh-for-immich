@@ -25,7 +25,7 @@ type MigrationStatus = {
 export class CliService extends BaseService {
   // `immich-admin rufh-doctor`: the fork's layout and its unfinished uploads.
   async rufhReport() {
-    const state = await this.databaseRepository.getRufhState();
+    const state = await this.assetUploadRepository.getRufhState();
     const present = await Promise.all(state.uploads.map(({ path }) => this.storageRepository.checkFileExists(path)));
     return { ...state, presentFiles: present.filter(Boolean).length };
   }
@@ -36,7 +36,7 @@ export class CliService extends BaseService {
   // folder, so a bad row can never point the purge at anything else. The old layout (fork records still in Immich's
   // track) is refused: starting this fork once moves it first.
   async rufhPurge() {
-    let state = await this.databaseRepository.getRufhState();
+    let state = await this.assetUploadRepository.getRufhState();
     if (state.legacyRecords > 0) {
       throw new Error(
         "This database still has the fork's old layout. Start this fork build once (it moves the layout), then purge.",
@@ -72,14 +72,14 @@ export class CliService extends BaseService {
     for (let round = 0; round < 50; round++) {
       for (const { id, ownerId } of state.uploads) {
         if (!skipped.has(id)) {
-          await this.databaseRepository.withUuidLock(id, () => removeUpload(id, ownerId));
+          await this.assetUploadRepository.withUuidLock(id, () => removeUpload(id, ownerId));
         }
       }
-      if (await this.databaseRepository.dropRufhSchema(skipped.keys().toArray())) {
+      if (await this.assetUploadRepository.dropRufhSchema(skipped.keys().toArray())) {
         return { uploads, filesRemoved, skipped: skipped.values().toArray() };
       }
       await setTimeout(200);
-      state = await this.databaseRepository.getRufhState();
+      state = await this.assetUploadRepository.getRufhState();
     }
     throw new Error('The server is busy with uploads. Stop the uploads, then run the purge again.');
   }

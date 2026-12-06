@@ -1,6 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 
-// Limits how many callers may be inside the per-upload lock (`DatabaseRepository.withUuidLock`) of one process at the
+// Limits how many callers may be inside the per-upload lock (`AssetUploadRepository.withUuidLock`) of one process at the
 // same time, holding the lock or waiting for it. Every such caller keeps one pooled database connection for the whole
 // request (the lock belongs to a database session) and needs a second one from the same pool for each of its queries.
 // POST, PATCH, HEAD and DELETE of `/upload` all take the lock, so a handful of them in flight on one API process can

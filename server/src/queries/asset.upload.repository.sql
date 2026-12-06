@@ -197,3 +197,7 @@ select
   "ownerId"
 from
   "rufh"."asset_upload" as "asset_upload"
+
+-- AssetUploadRepository.now
+SELECT
+  now() AS "now"

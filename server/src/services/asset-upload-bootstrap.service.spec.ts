@@ -31,7 +31,6 @@ describe(AssetUploadBootstrapService.name, () => {
     sut = new AssetUploadBootstrapService(
       mocks.logger as any,
       mocks.assetUpload as any,
-      mocks.database as any,
       mocks.job as any,
       mocks.storage as any,
       mocks.telemetry as any,
@@ -142,7 +141,7 @@ describe(AssetUploadBootstrapService.name, () => {
       const second = row();
       const secondPath = `/upload/${second.id}/file.jpg`;
       streamRows(mocks, [first, second]);
-      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
       mocks.assetUpload.get.mockResolvedValue(record(secondPath, 3 * MIB) as any);
       mocks.storage.stat.mockResolvedValue({ size: 2 * MIB + 500 } as any);
 
@@ -222,7 +221,7 @@ describe(AssetUploadBootstrapService.name, () => {
       const locked = row();
       const other = row();
       streamRows(mocks, [locked, other]);
-      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
       mocks.assetUpload.get.mockImplementation((id) =>
         Promise.resolve(record(`/upload/${id}/file.jpg`, id === locked.id ? 2 * MIB : 3 * MIB) as any),
       );
@@ -236,7 +235,7 @@ describe(AssetUploadBootstrapService.name, () => {
     it('should not seed the gauge with a row that is gone after its lock wait failed', async () => {
       const upload = row();
       streamRows(mocks, [upload]);
-      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
       mocks.assetUpload.get.mockResolvedValue(void 0);
 
       await sut.roundDownPartialUploads();
@@ -247,7 +246,7 @@ describe(AssetUploadBootstrapService.name, () => {
     it('should log a row that cannot be read again after its lock wait failed', async () => {
       const upload = row();
       streamRows(mocks, [upload]);
-      mocks.database.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
+      mocks.assetUpload.withUuidLock.mockRejectedValueOnce(new Error('lock timeout'));
       mocks.assetUpload.get.mockRejectedValue(new Error('connection terminated'));
 
       await expect(sut.roundDownPartialUploads()).resolves.toBeUndefined();

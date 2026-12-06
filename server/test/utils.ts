@@ -322,7 +322,6 @@ export const getMocks = () => {
   const databaseMock = automock(DatabaseRepository, { args: [, loggerMock], strict: false });
 
   databaseMock.withLock.mockImplementation((_type, fn) => fn());
-  databaseMock.withUuidLock.mockImplementation((_type, fn) => fn());
   databaseMock.getPostgresVersion = vitest.fn().mockResolvedValue('14.10 (Debian 14.10-1.pgdg120+1)');
   databaseMock.getPostgresVersionRange = vitest.fn().mockReturnValue('>=14.0.0');
   databaseMock.createExtension = vitest.fn().mockResolvedValue(void 0);
@@ -343,7 +342,8 @@ export const getMocks = () => {
     assetFile: automock(AssetFileRepository),
     assetJob: automock(AssetJobRepository),
     // Mock of the repository for unfinished uploads, in the same position as in BaseService.
-    assetUpload: automock(AssetUploadRepository),
+    // eslint-disable-next-line no-sparse-arrays
+    assetUpload: automock(AssetUploadRepository, { args: [, loggerMock], strict: false }),
     authChallenge: automock(AuthChallengeRepository),
     clusterGroup: automock(ClusterGroupRepository),
     app: automock(AppRepository, { strict: false }),
@@ -401,6 +401,8 @@ export const getMocks = () => {
 
   // every new user gets a cluster group, which is incidental to most tests
   mocks.clusterGroup.create.mockResolvedValue(ClusterGroupFactory.create());
+
+  mocks.assetUpload.withUuidLock.mockImplementation((_id, fn) => fn());
 
   return mocks;
 };
