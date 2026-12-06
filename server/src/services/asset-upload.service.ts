@@ -16,7 +16,7 @@ import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { requireUploadAccess } from 'src/utils/access.js';
-import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
+import { isAssetChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import {
   HeldUploadRequest,
@@ -25,6 +25,7 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
+import { isAssetUploadChecksumConstraint } from 'src/utils/upload-database.js';
 import { UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
