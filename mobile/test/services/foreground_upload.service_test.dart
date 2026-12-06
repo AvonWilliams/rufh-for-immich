@@ -65,7 +65,6 @@ void main() {
       mockConnectivityApi,
       mockAssetMediaRepository,
       mockAssetService,
-      db.rufhUploadRepository,
     );
   });
 

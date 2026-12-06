@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
@@ -30,6 +29,7 @@ import 'package:immich_mobile/repositories/rufh_client.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:immich_mobile/services/rufh_protocol.dart';
+import 'package:immich_mobile/services/rufh_upload_router.dart';
 import 'package:immich_mobile/services/rufh_upload_worker.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:path/path.dart' as p;
@@ -87,7 +87,7 @@ void main() {
       mockConnectivityApi,
       mockAssetMediaRepository,
       mockAssetService,
-      db.rufhUploadRepository,
+      router: RufhUploadRouter(uploads: db.rufhUploadRepository),
     );
   });
 
@@ -147,10 +147,12 @@ void main() {
           mockConnectivityApi,
           mockAssetMediaRepository,
           mockAssetService,
-          db.rufhUploadRepository,
-          rufhWorker: RufhUploadWorker(
+          router: RufhUploadRouter(
             uploads: db.rufhUploadRepository,
-            client: RufhClient(httpClient: server),
+            worker: RufhUploadWorker(
+              uploads: db.rufhUploadRepository,
+              client: RufhClient(httpClient: server),
+            ),
           ),
         );
       });
@@ -323,10 +325,12 @@ void main() {
         mockConnectivityApi,
         mockAssetMediaRepository,
         mockAssetService,
-        db.rufhUploadRepository,
-        rufhWorker: RufhUploadWorker(
+        router: RufhUploadRouter(
           uploads: db.rufhUploadRepository,
-          client: RufhClient(httpClient: MockClient((_) async => http.Response('', 404))),
+          worker: RufhUploadWorker(
+            uploads: db.rufhUploadRepository,
+            client: RufhClient(httpClient: MockClient((_) async => http.Response('', 404))),
+          ),
         ),
       );
 
@@ -458,10 +462,12 @@ void main() {
           mockConnectivityApi,
           mockAssetMediaRepository,
           mockAssetService,
-          db.rufhUploadRepository,
-          rufhWorker: RufhUploadWorker(
+          router: RufhUploadRouter(
             uploads: db.rufhUploadRepository,
-            client: RufhClient(httpClient: server),
+            worker: RufhUploadWorker(
+              uploads: db.rufhUploadRepository,
+              client: RufhClient(httpClient: server),
+            ),
           ),
         );
 
@@ -506,20 +512,22 @@ void main() {
           mockConnectivityApi,
           mockAssetMediaRepository,
           mockAssetService,
-          db.rufhUploadRepository,
-          rufhWorker: RufhUploadWorker(
+          router: RufhUploadRouter(
             uploads: db.rufhUploadRepository,
-            client: RufhClient(
-              httpClient: MockClient((request) async {
-                if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
-                  return http.Response(
-                    jsonEncode({'type': 'https://immich.app/problems#too-many-unfinished-uploads'}),
-                    429,
-                    headers: {'content-type': 'application/problem+json'},
-                  );
-                }
-                return http.Response('', 404);
-              }),
+            worker: RufhUploadWorker(
+              uploads: db.rufhUploadRepository,
+              client: RufhClient(
+                httpClient: MockClient((request) async {
+                  if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
+                    return http.Response(
+                      jsonEncode({'type': 'https://immich.app/problems#too-many-unfinished-uploads'}),
+                      429,
+                      headers: {'content-type': 'application/problem+json'},
+                    );
+                  }
+                  return http.Response('', 404);
+                }),
+              ),
             ),
           ),
         );
@@ -566,10 +574,12 @@ void main() {
           mockConnectivityApi,
           mockAssetMediaRepository,
           mockAssetService,
-          db.rufhUploadRepository,
-          rufhWorker: RufhUploadWorker(
+          router: RufhUploadRouter(
             uploads: db.rufhUploadRepository,
-            client: RufhClient(httpClient: MockClient((_) async => http.Response('', 503))),
+            worker: RufhUploadWorker(
+              uploads: db.rufhUploadRepository,
+              client: RufhClient(httpClient: MockClient((_) async => http.Response('', 503))),
+            ),
           ),
         );
 
@@ -605,10 +615,12 @@ void main() {
           mockConnectivityApi,
           mockAssetMediaRepository,
           mockAssetService,
-          db.rufhUploadRepository,
-          rufhWorker: RufhUploadWorker(
+          router: RufhUploadRouter(
             uploads: db.rufhUploadRepository,
-            client: RufhClient(httpClient: _StallHttpClient(), appendStallTimeout: const Duration(milliseconds: 30)),
+            worker: RufhUploadWorker(
+              uploads: db.rufhUploadRepository,
+              client: RufhClient(httpClient: _StallHttpClient(), appendStallTimeout: const Duration(milliseconds: 30)),
+            ),
           ),
         );
 
@@ -777,7 +789,7 @@ void main() {
         mockConnectivityApi,
         mockAssetMediaRepository,
         mockAssetService,
-        db.rufhUploadRepository,
+        RufhUploadRouter(uploads: db.rufhUploadRepository),
       );
 
       Future<void> waitFor(bool Function() condition) async {
@@ -822,7 +834,7 @@ class _BlockingForegroundUploadService extends ForegroundUploadService {
     ConnectivityApi connectivityApi,
     AssetMediaRepository assetMediaRepository,
     AssetService assetService,
-    RufhUploadRepository rufhUploadRepository,
+    RufhUploadRouter router,
   ) : super(
         uploadRepository,
         storageRepository,
@@ -830,7 +842,7 @@ class _BlockingForegroundUploadService extends ForegroundUploadService {
         connectivityApi,
         assetMediaRepository,
         assetService,
-        rufhUploadRepository,
+        router: router,
       );
 
   final started = <String>[];
