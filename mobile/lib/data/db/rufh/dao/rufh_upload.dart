@@ -1,13 +1,13 @@
 import 'package:drift/drift.dart';
-import 'package:immich_mobile/data/db/main/dao/rufh_upload.drift.dart';
-import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
+import 'package:immich_mobile/data/db/rufh/dao/rufh_upload.drift.dart';
+import 'package:immich_mobile/data/db/rufh/database.dart';
+import 'package:immich_mobile/data/db/rufh/table/rufh_upload.drift.dart';
 
 @DriftAccessor()
-class RufhUploadRepository extends DatabaseAccessor<Drift> with $RufhUploadRepositoryMixin {
+class RufhUploadRepository extends DatabaseAccessor<RufhDrift> with $RufhUploadRepositoryMixin {
   RufhUploadRepository(super.attachedDatabase);
 
-  Drift get _db => attachedDatabase;
+  RufhDrift get _db => attachedDatabase;
 
   Future<void> upsert(RufhUploadEntityCompanion companion) =>
       _db.into(_db.rufhUploadEntity).insertOnConflictUpdate(companion);

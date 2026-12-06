@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:immich_mobile/data/db/main/dao/rufh_upload.dart';
+import 'package:immich_mobile/data/db/rufh/dao/rufh_upload.dart';
+import 'package:immich_mobile/data/db/rufh/database.dart';
 import 'package:immich_mobile/domain/models/asset/asset_metadata.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
@@ -15,11 +16,11 @@ import 'package:immich_mobile/services/upload_capability.service.dart';
 import 'package:logging/logging.dart';
 
 final rufhUploadRouterProvider = Provider((ref) {
-  final db = ref.watch(driftProvider);
+  final uploads = ref.watch(rufhDriftProvider).rufhUploadRepository;
   return RufhUploadRouter(
-    uploads: db.rufhUploadRepository,
-    // The worker repairs a stale cached checksum.
-    worker: RufhUploadWorker(uploads: db.rufhUploadRepository, localAssets: db.localAssetRepository),
+    uploads: uploads,
+    // The worker repairs a stale cached checksum in Immich's database.
+    worker: RufhUploadWorker(uploads: uploads, localAssets: ref.watch(driftProvider).localAssetRepository),
   );
 });
 

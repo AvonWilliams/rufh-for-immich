@@ -12,7 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
+import 'package:immich_mobile/data/db/rufh/database.dart';
+import 'package:immich_mobile/data/db/rufh/table/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart' hide AssetVisibility;
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
@@ -50,6 +51,7 @@ void main() {
   late MockAssetMediaRepository mockAssetMediaRepository;
   late MockAssetService mockAssetService;
   late Drift db;
+  late RufhDrift rufhDb;
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -58,6 +60,7 @@ void main() {
       (MethodCall methodCall) async => 'test',
     );
     db = Drift(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    rufhDb = RufhDrift(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
     await StoreService.init(storeRepository: StoreRepository(db));
     await SettingsRepository.ensureInitialized(db);
 
@@ -87,7 +90,7 @@ void main() {
       mockConnectivityApi,
       mockAssetMediaRepository,
       mockAssetService,
-      router: RufhUploadRouter(uploads: db.rufhUploadRepository),
+      router: RufhUploadRouter(uploads: rufhDb.rufhUploadRepository),
     );
   });
 
@@ -118,7 +121,7 @@ void main() {
 
       setUp(() async {
         tempDir = await Directory.systemTemp.createTemp('foreground_rufh_test');
-        await db.delete(db.rufhUploadEntity).go();
+        await rufhDb.delete(rufhDb.rufhUploadEntity).go();
         await Store.put(
           StoreKey.uploadCapability,
           jsonEncode(const UploadCapability(mode: UploadCapabilityMode.rufh).toJson()),
@@ -148,9 +151,9 @@ void main() {
           mockAssetMediaRepository,
           mockAssetService,
           router: RufhUploadRouter(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             worker: RufhUploadWorker(
-              uploads: db.rufhUploadRepository,
+              uploads: rufhDb.rufhUploadRepository,
               client: RufhClient(httpClient: server),
             ),
           ),
@@ -326,9 +329,9 @@ void main() {
         mockAssetMediaRepository,
         mockAssetService,
         router: RufhUploadRouter(
-          uploads: db.rufhUploadRepository,
+          uploads: rufhDb.rufhUploadRepository,
           worker: RufhUploadWorker(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             client: RufhClient(httpClient: MockClient((_) async => http.Response('', 404))),
           ),
         ),
@@ -463,9 +466,9 @@ void main() {
           mockAssetMediaRepository,
           mockAssetService,
           router: RufhUploadRouter(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             worker: RufhUploadWorker(
-              uploads: db.rufhUploadRepository,
+              uploads: rufhDb.rufhUploadRepository,
               client: RufhClient(httpClient: server),
             ),
           ),
@@ -474,7 +477,7 @@ void main() {
         // First share: the piece fails, so the reservation is left behind
         // under the key of the path.
         await service.uploadShareIntent([file], onError: (_, _) {});
-        final stored = await db.rufhUploadRepository.getByLocalAssetId(key);
+        final stored = await rufhDb.rufhUploadRepository.getByLocalAssetId(key);
         expect(stored, isNotNull);
         expect(methods.where((m) => m == 'POST'), hasLength(1));
 
@@ -488,7 +491,7 @@ void main() {
         expect(successes, ['asset-1']);
         expect(headPaths, ['/upload/uuid-1']); // the stored upload is asked about
         expect(methods, isNot(contains('POST'))); // no new reservation
-        expect(await db.rufhUploadRepository.getByLocalAssetId(key), isNull); // released on success
+        expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(key), isNull); // released on success
       });
 
       // The server is at its unfinished-upload cap. It supports RUFH, so the
@@ -513,9 +516,9 @@ void main() {
           mockAssetMediaRepository,
           mockAssetService,
           router: RufhUploadRouter(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             worker: RufhUploadWorker(
-              uploads: db.rufhUploadRepository,
+              uploads: rufhDb.rufhUploadRepository,
               client: RufhClient(
                 httpClient: MockClient((request) async {
                   if (request.method == 'POST' && request.url.path.endsWith('/upload')) {
@@ -555,7 +558,7 @@ void main() {
         when(() => mockStorageRepository.isAssetAvailableLocally(asset.id)).thenAnswer((_) async => true);
         when(() => mockStorageRepository.getFileForAsset(asset.id)).thenAnswer((_) async => photoFile);
         when(() => mockAssetMediaRepository.getOriginalFilename(asset.id)).thenAnswer((_) async => 'deferred.jpg');
-        await db.rufhUploadRepository.upsert(
+        await rufhDb.rufhUploadRepository.upsert(
           RufhUploadEntityCompanion.insert(
             localAssetId: asset.id,
             server: 'http://demo.immich.app',
@@ -575,9 +578,9 @@ void main() {
           mockAssetMediaRepository,
           mockAssetService,
           router: RufhUploadRouter(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             worker: RufhUploadWorker(
-              uploads: db.rufhUploadRepository,
+              uploads: rufhDb.rufhUploadRepository,
               client: RufhClient(httpClient: MockClient((_) async => http.Response('', 503))),
             ),
           ),
@@ -590,7 +593,7 @@ void main() {
         );
 
         expect(errors, isEmpty);
-        expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
+        expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(asset.id), isNotNull);
       });
 
       // An unlinked still would be visible on the timeline beside a hidden
@@ -616,9 +619,9 @@ void main() {
           mockAssetMediaRepository,
           mockAssetService,
           router: RufhUploadRouter(
-            uploads: db.rufhUploadRepository,
+            uploads: rufhDb.rufhUploadRepository,
             worker: RufhUploadWorker(
-              uploads: db.rufhUploadRepository,
+              uploads: rufhDb.rufhUploadRepository,
               client: RufhClient(httpClient: _StallHttpClient(), appendStallTimeout: const Duration(milliseconds: 30)),
             ),
           ),
@@ -642,7 +645,7 @@ void main() {
             fallbackReason: any(named: 'fallbackReason'),
           ),
         );
-        final videoRow = await db.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo');
+        final videoRow = await rufhDb.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo');
         expect(videoRow, isNotNull);
       });
 
@@ -672,10 +675,10 @@ void main() {
     // resumable reservation must go, or it keeps the asset in the resume-first group forever.
     test('removes a stale resumable reservation of a photo the server already has', () async {
       final asset = LocalAssetStub.image1.copyWith(checksum: 'sha');
-      await db.delete(db.rufhUploadEntity).go();
+      await rufhDb.delete(rufhDb.rufhUploadEntity).go();
       final keys = [asset.id, '${asset.id}:livePhotoVideo', LocalAssetStub.image2.id];
       for (final key in keys) {
-        await db.rufhUploadRepository.upsert(
+        await rufhDb.rufhUploadRepository.upsert(
           RufhUploadEntityCompanion.insert(
             localAssetId: key,
             server: 'http://demo.immich.app',
@@ -691,10 +694,10 @@ void main() {
 
       await sut.uploadSingleAsset(asset, null, callbacks: const UploadCallbacks());
 
-      expect(await db.rufhUploadRepository.getByLocalAssetId(asset.id), isNull);
-      expect(await db.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo'), isNull);
+      expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(asset.id), isNull);
+      expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('${asset.id}:livePhotoVideo'), isNull);
       // the reservation of another asset stays
-      expect(await db.rufhUploadRepository.getByLocalAssetId(LocalAssetStub.image2.id), isNotNull);
+      expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(LocalAssetStub.image2.id), isNotNull);
       verifyZeroInteractions(mockUploadRepository);
     });
   });
@@ -703,7 +706,7 @@ void main() {
     // A reservation whose asset reached the server another way is stale; the asset is no longer a candidate, so
     // uploadSingleAsset never runs for it. A backup run removes such rows before it starts.
     test('removes reservations of assets the server already has when a run starts', () async {
-      await db.delete(db.rufhUploadEntity).go();
+      await rufhDb.delete(rufhDb.rufhUploadEntity).go();
       when(() => mockBackupRepository.getCandidates(any())).thenAnswer((_) async => []);
       final backedUp = LocalAssetStub.image1.copyWith(checksum: 'AAAA', remoteId: 'r1');
       final edited = LocalAssetStub.image2.copyWith(checksum: 'BBBB', remoteId: 'r2');
@@ -712,7 +715,7 @@ void main() {
       const shareKey = 'share-intent-path-hash';
       final keys = [backedUp.id, '${backedUp.id}:livePhotoVideo', edited.id, pendingId, failingId, shareKey];
       for (final key in keys) {
-        await db.rufhUploadRepository.upsert(
+        await rufhDb.rufhUploadRepository.upsert(
           RufhUploadEntityCompanion.insert(
             localAssetId: key,
             server: 'http://demo.immich.app',
@@ -733,10 +736,10 @@ void main() {
 
       await sut.uploadCandidates('user-id', Completer<void>());
 
-      expect(await db.rufhUploadRepository.getByLocalAssetId(backedUp.id), isNull);
-      expect(await db.rufhUploadRepository.getByLocalAssetId('${backedUp.id}:livePhotoVideo'), isNull);
+      expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(backedUp.id), isNull);
+      expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('${backedUp.id}:livePhotoVideo'), isNull);
       for (final kept in [edited.id, pendingId, failingId, shareKey]) {
-        expect(await db.rufhUploadRepository.getByLocalAssetId(kept), isNotNull, reason: kept);
+        expect(await rufhDb.rufhUploadRepository.getByLocalAssetId(kept), isNotNull, reason: kept);
       }
       verify(() => mockAssetService.getLocalAsset(shareKey)).called(1);
     });
@@ -748,7 +751,7 @@ void main() {
       ).thenAnswer((_) async => [LocalAssetStub.image1, LocalAssetStub.image2]);
 
       // image2 holds an in-flight reservation, so it must go first.
-      await db.rufhUploadRepository.upsert(
+      await rufhDb.rufhUploadRepository.upsert(
         RufhUploadEntityCompanion.insert(
           localAssetId: LocalAssetStub.image2.id,
           server: 'http://demo.immich.app',
@@ -789,7 +792,7 @@ void main() {
         mockConnectivityApi,
         mockAssetMediaRepository,
         mockAssetService,
-        RufhUploadRouter(uploads: db.rufhUploadRepository),
+        RufhUploadRouter(uploads: rufhDb.rufhUploadRepository),
       );
 
       Future<void> waitFor(bool Function() condition) async {
