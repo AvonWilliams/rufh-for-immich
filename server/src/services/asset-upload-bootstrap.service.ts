@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
 import { OnEvent } from 'src/decorators.js';
 import { BootstrapEventPriority, ImmichWorker, JobName } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
@@ -8,6 +7,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import type { JobItem } from 'src/types.js';
+import { UPLOAD_ROLLBACK_BYTES } from 'src/utils/upload-limit.js';
 
 // Server-startup round-down of unfinished uploads. A crash mid-PATCH leaves a torn tail that the client's HEAD offset
 // can never match, and a crash during the final re-hash leaves a complete file that only the 72 h cleanup would
@@ -18,7 +18,7 @@ import type { JobItem } from 'src/types.js';
 // touched, never legacy partials.
 //
 // The boundary is a rollback, not a client part size (the app's parts are at most 85 MiB), and it is the same span the
-// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/constants.ts`). If the syncs were slower than the
+// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/utils/upload-limit.ts`). If the syncs were slower than the
 // data, more can be missing; the checksum at completion finds that.
 
 @Injectable()

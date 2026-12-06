@@ -3,7 +3,8 @@ import type { Response } from 'express';
 import { createHash } from 'node:crypto';
 import { dirname, extname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
+import { setTimeout } from 'node:timers/promises';
+import { JOBS_ASSET_PAGINATION_SIZE } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
@@ -17,7 +18,6 @@ import type { JobItem, JobOf } from 'src/types.js';
 import { requireUploadAccess } from 'src/utils/access.js';
 import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
-import { withRetry } from 'src/utils/misc.js';
 import {
   HeldUploadRequest,
   UploadRequestRegistration,
@@ -25,6 +25,7 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
+import { UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
@@ -32,6 +33,26 @@ export const MAX_RUFH_INTEROP_VERSION = 8;
 // Per-write buffer for resumable-upload streams, where a part can arrive in large pieces. Applied on this path only;
 // other writers keep the Node default.
 const UPLOAD_STREAM_BUFFER = 1024 * 1024;
+// Retries a completion step that can fail for a moment (a busy disk, a lost database connection): two more tries,
+// 100 ms apart.
+const COMPLETION_RETRIES = 2;
+const COMPLETION_RETRY_DELAY_MS = 100;
+
+async function withRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: any;
+  for (let attempt = 0; attempt <= COMPLETION_RETRIES; attempt++) {
+    try {
+      return await operation();
+    } catch (error: any) {
+      lastError = error;
+    }
+    if (attempt < COMPLETION_RETRIES) {
+      await setTimeout(COMPLETION_RETRY_DELAY_MS);
+    }
+  }
+  throw lastError;
+}
+
 type CompletionData = {
   id: string;
   path: string;

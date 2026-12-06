@@ -1,19 +1,19 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { sql, type Insertable, type Kysely, type SqlBool } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import {
-  UPLOAD_MAX_OPEN_PER_LINK,
-  UPLOAD_MAX_OPEN_PER_USER,
-  UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
-  UPLOAD_MAX_RESERVED_BYTES_PER_USER,
-} from 'src/constants.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
 import { LEGACY_RUFH_MIGRATIONS } from 'src/utils/rufh-schema.js';
-import { createUploadLockLimit } from 'src/utils/upload-limit.js';
+import {
+  UPLOAD_MAX_OPEN_PER_LINK,
+  UPLOAD_MAX_OPEN_PER_USER,
+  UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
+  UPLOAD_MAX_RESERVED_BYTES_PER_USER,
+  createUploadLockLimit,
+} from 'src/utils/upload-limit.js';
 import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
 
 // The longest a request waits for an upload lock; see `acquireUuidLock`.
