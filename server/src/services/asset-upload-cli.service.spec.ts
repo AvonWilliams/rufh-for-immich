@@ -1,14 +1,14 @@
 import { describe, it } from 'vitest';
 import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
+import { UploadServiceMocks, newAssetUploadCliTestService } from 'test/asset-upload.utils.js';
 import { mockEnvData } from 'test/repositories/config.repository.mock.js';
-import { ServiceMocks, newTestService } from 'test/utils.js';
 
 describe(AssetUploadCliService.name, () => {
   let sut: AssetUploadCliService;
-  let mocks: ServiceMocks;
+  let mocks: UploadServiceMocks;
 
   beforeEach(() => {
-    ({ sut, mocks } = newTestService(AssetUploadCliService));
+    ({ sut, mocks } = newAssetUploadCliTestService());
   });
 
   // The `immich-admin rufh-doctor` and `rufh-purge` commands.

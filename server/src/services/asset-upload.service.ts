@@ -12,10 +12,23 @@ import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto 
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
 import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName, StorageFolder } from 'src/enum.js';
-import type { ArgOf } from 'src/repositories/event.repository.js';
-import { BaseService } from 'src/services/base.service.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
+import { EventRepository, type ArgOf } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import type { JobItem, JobOf } from 'src/types.js';
-import { requireUploadAccess } from 'src/utils/access.js';
+import { AccessRequest, requireAccess, requireUploadAccess } from 'src/utils/access.js';
+import { getConfig } from 'src/utils/config.js';
 import { isAssetChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import {
@@ -66,7 +79,42 @@ type CompletionData = {
 };
 
 @Injectable()
-export class AssetUploadService extends BaseService {
+export class AssetUploadService {
+  // The repositories are injected directly, as Immich's DatabaseBackupService does, so that Immich's BaseService does
+  // not have to carry the fork's repository.
+  constructor(
+    private readonly logger: LoggingRepository,
+    private readonly accessRepository: AccessRepository,
+    private readonly albumRepository: AlbumRepository,
+    private readonly assetRepository: AssetRepository,
+    private readonly assetUploadRepository: AssetUploadRepository,
+    private readonly configRepository: ConfigRepository,
+    private readonly cryptoRepository: CryptoRepository,
+    private readonly eventRepository: EventRepository,
+    private readonly jobRepository: JobRepository,
+    private readonly sharedLinkRepository: SharedLinkRepository,
+    private readonly storageRepository: StorageRepository,
+    private readonly systemMetadataRepository: SystemMetadataRepository,
+    private readonly telemetryRepository: TelemetryRepository,
+    private readonly websocketRepository: WebsocketRepository,
+  ) {
+    this.logger.setContext(this.constructor.name);
+  }
+
+  // The two BaseService helpers the upload uses, with the same arguments.
+  private getConfig(options: { withCache: boolean }) {
+    const repos = {
+      configRepo: this.configRepository,
+      metadataRepo: this.systemMetadataRepository,
+      logger: this.logger,
+    };
+    return getConfig(repos, options);
+  }
+
+  private requireAccess(request: AccessRequest) {
+    return requireAccess(this.accessRepository, request);
+  }
+
   // This is used to proactively abort previous requests for the same asset
   // when a new one arrives. The previous request still holds the asset lock
   // and will prevent the new request from proceeding until the previous one

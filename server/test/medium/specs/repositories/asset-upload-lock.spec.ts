@@ -6,6 +6,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { UPLOAD_LOCK_LIMIT } from 'src/utils/upload-limit.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -17,7 +18,7 @@ const setup = () => {
     real: [],
     mock: [LoggingRepository],
   });
-  return { ctx, sut: ctx.get(AssetUploadRepository) };
+  return { ctx, sut: newMediumAssetUploadRepository(ctx.database) };
 };
 
 beforeAll(async () => {

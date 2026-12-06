@@ -1,7 +1,7 @@
 import { JobName } from 'src/enum.js';
 import { AssetUploadBootstrapService } from 'src/services/asset-upload-bootstrap.service.js';
+import { getUploadMocks } from 'test/asset-upload.utils.js';
 import { factory } from 'test/small.factory.js';
-import { getMocks } from 'test/utils.js';
 
 const MIB = 1024 * 1024;
 
@@ -12,7 +12,7 @@ const row = () => ({ id: factory.uuid(), ownerId: factory.uuid() });
 const record = (path: string, size: number) => ({ path, size });
 const boundary = (size: number) => Math.floor(size / ROLLBACK) * ROLLBACK;
 
-const streamRows = (mocks: ReturnType<typeof getMocks>, rows: { id: string; ownerId: string }[]) =>
+const streamRows = (mocks: ReturnType<typeof getUploadMocks>, rows: { id: string; ownerId: string }[]) =>
   mocks.assetUpload.streamAll.mockReturnValue(
     // eslint-disable-next-line @typescript-eslint/require-await -- a stream mock must be an async iterable
     (async function* () {
@@ -24,10 +24,10 @@ const streamRows = (mocks: ReturnType<typeof getMocks>, rows: { id: string; owne
 
 describe(AssetUploadBootstrapService.name, () => {
   let sut: AssetUploadBootstrapService;
-  let mocks: ReturnType<typeof getMocks>;
+  let mocks: ReturnType<typeof getUploadMocks>;
 
   beforeEach(() => {
-    mocks = getMocks();
+    mocks = getUploadMocks();
     sut = new AssetUploadBootstrapService(
       mocks.logger as any,
       mocks.assetUpload as any,

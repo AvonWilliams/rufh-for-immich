@@ -2,12 +2,20 @@ import { Injectable } from '@nestjs/common';
 import { resolve, sep } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { StorageFolder } from 'src/enum.js';
-import { BaseService } from 'src/services/base.service.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
 
 // The work behind `immich-admin rufh-doctor` and `rufh-purge` (commands/rufh.command.ts).
 @Injectable()
-export class AssetUploadCliService extends BaseService {
+export class AssetUploadCliService {
+  constructor(
+    private readonly assetUploadRepository: AssetUploadRepository,
+    private readonly configRepository: ConfigRepository,
+    private readonly storageRepository: StorageRepository,
+  ) {}
+
   // `immich-admin rufh-doctor`: the fork's layout and its unfinished uploads.
   async rufhReport() {
     const state = await this.assetUploadRepository.getRufhState();

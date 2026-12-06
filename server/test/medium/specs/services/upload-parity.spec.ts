@@ -7,7 +7,6 @@ import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AssetType, AssetVisibility, SharedLinkType } from 'src/enum.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
-import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CryptoRepository } from 'src/repositories/crypto.repository.js';
@@ -23,7 +22,7 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
-import { AssetUploadService } from 'src/services/asset-upload.service.js';
+import { newMediumAssetUploadService } from 'test/asset-upload.medium.js';
 import { mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -57,14 +56,13 @@ const FILE_CREATED_AT = new Date('2025-01-02T03:04:05.000Z');
 const FILE_MODIFIED_AT = new Date('2025-01-03T03:04:05.000Z');
 
 const setup = () => {
-  const { sut, ctx } = newMediumService(AssetUploadService, {
+  const { sut, ctx } = newMediumAssetUploadService({
     database: defaultDatabase,
     real: [
       // Both paths check live-photo access with the same real queries.
       AccessRepository,
       // The album look-up behind the AlbumUpdate announcement, as on the legacy side.
       AlbumRepository,
-      AssetUploadRepository,
       AssetRepository,
       ConfigRepository,
       DatabaseRepository,

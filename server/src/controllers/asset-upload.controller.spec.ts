@@ -12,7 +12,7 @@ import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS } from 'src/utils/upload-retry.js';
 import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 import { factory } from 'test/small.factory.js';
-import { ControllerContext, controllerSetup, mockBaseService } from 'test/utils.js';
+import { ControllerContext, automock, controllerSetup } from 'test/utils.js';
 
 const makeAssetData = (overrides?: Partial<any>): string => {
   return serializeDictionary({
@@ -36,7 +36,8 @@ describe(AssetUploadController.name, () => {
   let ctx: ControllerContext;
   let buffer: Buffer;
   let checksum: string;
-  const service = mockBaseService(AssetUploadService);
+  // The service is not a BaseService; its first argument is the logger, as mockBaseService assumes.
+  const service = automock(AssetUploadService, { args: [{ setContext: () => {} }], strict: false });
 
   beforeAll(async () => {
     ctx = await controllerSetup(AssetUploadController, [

@@ -11,9 +11,9 @@ import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/upload-database.js';
 import { UPLOAD_MAX_SIZE } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
+import { UploadServiceMocks, newAssetUploadTestService } from 'test/asset-upload.utils.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
-import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const createRes = () => {
   const res: any = {};
@@ -120,10 +120,10 @@ const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
 
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
-  let mocks: ServiceMocks;
+  let mocks: UploadServiceMocks;
 
   beforeEach(() => {
-    ({ sut, mocks } = newTestService(AssetUploadService));
+    ({ sut, mocks } = newAssetUploadTestService());
     mocks.assetUpload.complete.mockResolvedValue({ id: factory.uuid() } as any);
     // create reserves the quota and returns 'created' | 'quota-exceeded'.
     mocks.assetUpload.create.mockResolvedValue('created');

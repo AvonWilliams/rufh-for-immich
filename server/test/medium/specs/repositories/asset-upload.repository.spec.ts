@@ -17,6 +17,7 @@ import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { BaseService } from 'src/services/base.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/upload-database.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -28,7 +29,7 @@ const setup = (db?: Kysely<DB>) => {
     real: [],
     mock: [LoggingRepository],
   });
-  return { ctx, sut: ctx.get(AssetUploadRepository) };
+  return { ctx, sut: newMediumAssetUploadRepository(ctx.database) };
 };
 
 const newUpload = (ownerId: string) => {

@@ -61,14 +61,19 @@ const DEFAULT_UPLOAD_CAPS: UploadCaps = {
 @Injectable()
 export class AssetUploadRepository {
   private readonly limitUploadLocks = createUploadLockLimit();
-  private readonly db: Kysely<DB & RufhTables>;
+  private typedDb?: Kysely<DB & RufhTables>;
 
   constructor(
-    @InjectKysely() db: Kysely<DB>,
+    @InjectKysely() private kysely: Kysely<DB>,
     private logger: LoggingRepository,
   ) {
-    this.db = db.withTables<RufhTables>();
     this.logger.setContext(AssetUploadRepository.name);
+  }
+
+  // Immich's database type with the fork's table added, built on first use.
+  private get db() {
+    this.typedDb ??= this.kysely.withTables<RufhTables>();
+    return this.typedDb;
   }
 
   // Reserves the full declared size against the quota when the upload starts, not when it completes, so uploads that
