@@ -257,8 +257,9 @@ export class StorageRepository {
   }
 
   mkdirSync(filepath: string): void {
-    // Does not throw an error if the folder already exists.
-    mkdirSync(filepath, { recursive: true });
+    if (!existsSync(filepath)) {
+      mkdirSync(filepath, { recursive: true });
+    }
   }
 
   existsSync(filepath: string) {
