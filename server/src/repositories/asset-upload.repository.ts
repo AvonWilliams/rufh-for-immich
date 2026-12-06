@@ -381,6 +381,19 @@ export class AssetUploadRepository {
     );
   }
 
+  // The upload service uses this to answer a request for an upload whose `asset_upload` record is gone because it
+  // already became an asset.
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getCompletionMetadata(assetId: string, ownerId: string) {
+    return this.db
+      .selectFrom('asset')
+      .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+      .select(['originalPath as path', 'fileModifiedAt', 'createdAt', 'checksum', 'fileSizeInByte as size'])
+      .where('id', '=', assetId)
+      .where('ownerId', '=', ownerId)
+      .executeTakeFirst();
+  }
+
   // Iterates every unfinished upload at startup. The round-down uses it to recover a torn tail from a crash mid-PATCH
   // and to queue the finalise job for a file that is already whole.
   @GenerateSql({ params: [], stream: true })

@@ -187,7 +187,7 @@ describe(AssetUploadService.name, () => {
 
     beforeEach(() => {
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
     });
 
     it('should look an upload up within the link of the guest on HEAD, PATCH, DELETE and truncate', async () => {
@@ -241,7 +241,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 to a guest HEAD on a completed asset its link cannot reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
 
       await sut.getUploadStatus(guest, res, id, { version: 8 } as any);
@@ -254,7 +254,7 @@ describe(AssetUploadService.name, () => {
     it('should answer HEAD for a completed asset the link can reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([id]));
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
@@ -267,7 +267,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404, not completed-upload, to a guest DELETE of an asset its link cannot reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
 
       await sut.cancelUpload(guest, id, res);
@@ -278,7 +278,7 @@ describe(AssetUploadService.name, () => {
     it('should not consult the link access for the owner', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
@@ -555,7 +555,7 @@ describe(AssetUploadService.name, () => {
     const patchDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
 
     beforeEach(() => {
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
@@ -1148,7 +1148,7 @@ describe(AssetUploadService.name, () => {
       });
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
-      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.getCompletionMetadata).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
@@ -1513,11 +1513,11 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
-      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
@@ -1526,7 +1526,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
@@ -1609,7 +1609,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is no upload and no completed asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
@@ -1620,7 +1620,7 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
@@ -1671,7 +1671,7 @@ describe(AssetUploadService.name, () => {
     it('should not take the lock at all for a caller without the upload', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.truncateUpload(authStub.admin, res, id, { target: 64, expected: 100 } as any);
 
@@ -1711,7 +1711,7 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.cancelUpload(authStub.user1, id, res);
 
@@ -1724,7 +1724,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.cancelUpload(authStub.user1, id, res);
 
@@ -1748,7 +1748,7 @@ describe(AssetUploadService.name, () => {
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
-      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.getCompletionMetadata).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
@@ -1768,12 +1768,12 @@ describe(AssetUploadService.name, () => {
     it('should answer HEAD for a completed upload from the asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
-      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
@@ -1841,7 +1841,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
@@ -1913,7 +1913,7 @@ describe(AssetUploadService.name, () => {
       mocks.assetUpload.get.mockImplementation((_id, userId) =>
         Promise.resolve(userId === owner.user.id ? newUpload() : undefined),
       );
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
 
@@ -2048,7 +2048,7 @@ describe(AssetUploadService.name, () => {
       // the upload record is there until the completion has made an asset of it
       isCompleted = false;
       mocks.assetUpload.get.mockImplementation(() => Promise.resolve(isCompleted ? undefined : newUpload()));
-      mocks.asset.getCompletionMetadata.mockImplementation(() =>
+      mocks.assetUpload.getCompletionMetadata.mockImplementation(() =>
         Promise.resolve(isCompleted ? newCompletedAsset() : undefined),
       );
       mocks.assetUpload.complete.mockImplementation(() => {

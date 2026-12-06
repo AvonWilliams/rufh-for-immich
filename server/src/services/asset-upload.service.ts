@@ -1359,7 +1359,7 @@ export class AssetUploadService extends BaseService {
   // would answer its size, Locked and trashed ones included. A guest's own finished upload is in the link's album or
   // on the link, so it still answers.
   private async getCompletedUpload(auth: AuthDto, id: string) {
-    const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+    const asset = await this.assetUploadRepository.getCompletionMetadata(id, auth.user.id);
     if (!asset || !auth.sharedLink) {
       return asset;
     }
