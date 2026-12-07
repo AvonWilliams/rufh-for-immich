@@ -254,10 +254,10 @@ Displays what would be removed.
 immich-admin rufh-purge --yes
 ```
 
-Removes unfinished uploads, their files, the `rufh-partial` folder and the RUFH database schema. A file recorded outside
-that folder and Immich's upload folder is listed and left untouched. The folder is deleted whole: a photo that a server
-older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its original there and loses it. This
-is a known, accepted limitation of rolling back mid-upload.
+Removes unfinished uploads, their files, the folders of `rufh-partial` left empty and the RUFH database schema. A file
+recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and left untouched. A photo that
+a server older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its original in
+`rufh-partial`; the next start of this layout moves it into Immich's upload folder.
 
 These operations are designed to leave completed Immich media untouched.
 
@@ -271,8 +271,8 @@ against the fork's base, backs up the database and sets the server image through
 Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.sh` and starts standard Immich.
 
 `rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
-It removes unfinished uploads, their partial files and the `rufh-partial` folder, the `rufh` schema and, on databases
-from early pre-release builds, the fork's table and migration records in Immich's own schema.
+It removes unfinished uploads, their partial files and the folders of `rufh-partial` left empty, the `rufh` schema and,
+on databases from early pre-release builds, the fork's table and migration records in Immich's own schema.
 
 ## 8. Testing as an architectural safeguard
 

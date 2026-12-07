@@ -488,9 +488,9 @@ going back then means restoring the backup.
 
 Going back to `rufh-v30` or older after this release has run: an upload that was unfinished at the switch has its
 file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in that
-folder. `rufh-purge` and `revert-to-immich.sh` delete the whole folder, and with it such a photo's original; the photo
-then remains in the library without its file. Before going back, let backups finish or stop them; after going back and
-before purging or reverting, upload such photos again from the phone.
+folder. It works from there, and the next start of this release or a later one moves it into Immich's upload folder.
+`rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses: they remove only the unfinished uploads'
+files and the folders left empty, and list anything else they leave in `rufh-partial`.
 
 ## Leaving the fork
 
@@ -551,9 +551,9 @@ Then, if you are certain:
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-This removes unfinished uploads, their files, the `rufh-partial` folder and the RUFH database schema. A file recorded
-outside that folder and Immich's upload folder is listed and left untouched. It does not remove completed photographs or
-videos.
+This removes unfinished uploads, their files, the folders of `rufh-partial` left empty and the RUFH database schema. A
+file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and left untouched. It does
+not remove completed photographs or videos.
 
 Switch back to standard Immich immediately afterwards. Until you do, the running RUFH server cannot accept resumable
 uploads, and its storage-usage job fails.
@@ -582,8 +582,6 @@ remains on the server. Anything that had not yet been uploaded remains on your p
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in the `rufh-partial` folder of Immich's media folder until then, up to the
   size of each file. Leave room for your largest files.
-- After going back to `rufh-v30` or older mid-upload, a photo that the older server completes keeps its original in
-  `rufh-partial`, and a later purge or revert deletes it (see [Upgrading to a new release](#upgrading-to-a-new-release)).
 - A server process handles at most five concurrent resumable upload requests. Additional requests receive a
   try-again-later response. A small number of very slow transfers can therefore temporarily restrict other resumable
   uploads, although the rest of Immich continues working.
