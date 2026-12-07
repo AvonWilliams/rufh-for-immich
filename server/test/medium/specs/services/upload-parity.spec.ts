@@ -89,6 +89,8 @@ const setup = () => {
   const crypto = ctx.getMock(CryptoRepository);
   crypto.randomUUID.mockImplementation(() => randomUUID());
   storage.mkdir.mockResolvedValue(void 0);
+  // A completion moves the file out of the partials folder.
+  storage.rename.mockResolvedValue();
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
   storage.createOrAppendWriteStream.mockImplementation(

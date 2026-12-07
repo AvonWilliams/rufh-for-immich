@@ -242,10 +242,23 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
+  // `originalPath` is where the service has moved the file for the asset.
   @GenerateSql({
-    params: [DummyValue.UUID, AssetType.Image, DummyValue.UUID, { albumId: DummyValue.UUID, id: DummyValue.UUID }],
+    params: [
+      DummyValue.UUID,
+      AssetType.Image,
+      DummyValue.UUID,
+      { albumId: DummyValue.UUID, id: DummyValue.UUID },
+      DummyValue.STRING,
+    ],
   })
-  complete(id: string, type: AssetType, ownerId: string, sharedLink?: { albumId?: string | null; id: string }) {
+  complete(
+    id: string,
+    type: AssetType,
+    ownerId: string,
+    sharedLink: { albumId?: string | null; id: string } | undefined,
+    originalPath: string,
+  ) {
     return this.db.transaction().execute(async (tx) => {
       // Deleting the row first makes a second call a no-op; scoped to the owner.
       const upload = await tx
@@ -290,7 +303,7 @@ export class AssetUploadRepository {
           libraryId: null,
           checksum: upload.checksum,
           checksumAlgorithm: ChecksumAlgorithm.sha1File,
-          originalPath: upload.path,
+          originalPath,
           originalFileName: upload.originalFileName,
           fileCreatedAt: upload.fileCreatedAt,
           fileModifiedAt: upload.fileModifiedAt,
@@ -358,6 +371,17 @@ export class AssetUploadRepository {
         .where('id', '=', ownerId)
         .execute();
     });
+  }
+
+  // Points the upload at the new place of its file (see AssetUploadBootstrapService).
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING] })
+  async setPath(id: string, ownerId: string, path: string): Promise<void> {
+    await this.db
+      .updateTable('rufh.asset_upload as asset_upload')
+      .set({ path })
+      .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
+      .execute();
   }
 
   // Records that data arrived for the upload; `updatedAt` is its time of last activity.

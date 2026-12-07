@@ -1,17 +1,16 @@
 import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import type { Response } from 'express';
 import { createHash } from 'node:crypto';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { setTimeout } from 'node:timers/promises';
 import { JOBS_ASSET_PAGINATION_SIZE } from 'src/constants.js';
-import { StorageCore } from 'src/cores/storage.core.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
-import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName, StorageFolder } from 'src/enum.js';
+import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName } from 'src/enum.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
@@ -41,6 +40,7 @@ import {
 import { isAssetUploadChecksumConstraint } from 'src/utils/upload-database.js';
 import { UPLOAD_MAX_SIZE, UPLOAD_SYNC_BYTES } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
+import { getFinalUploadPath, getPartialUploadPath, moveUploadFile } from 'src/utils/upload-path.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
@@ -800,9 +800,7 @@ export class AssetUploadService {
     | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
   > {
     const assetId = this.cryptoRepository.randomUUID();
-    const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
-    const extension = extname(assetData.filename);
-    const path = join(folder, `${assetId}${extension}`);
+    const path = getPartialUploadPath(auth.user.id, assetId, extname(assetData.filename));
     const type = mimeTypes.assetType(path);
 
     if (type === AssetType.Other) {
@@ -953,10 +951,18 @@ export class AssetUploadService {
       }
     }
     const type = mimeTypes.assetType(path);
+    // The file moves to the path of the asset before the asset row exists, and back when no asset is created, so the
+    // asset never names a file that is not there. A crash in between is undone at the next start (bootstrap service).
+    const finalPath = getFinalUploadPath(ownerId, id, extname(path));
+    await moveUploadFile(this.storageRepository, path, finalPath);
+    const moveBack = () =>
+      moveUploadFile(this.storageRepository, finalPath, path).catch((error: Error) =>
+        this.logger.error(`Failed to move upload ${id} back to ${path}: ${error.message}`),
+      );
     let isDuplicate = false;
     const asset = await withRetry(async () => {
       try {
-        return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink);
+        return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink, finalPath);
       } catch (error: any) {
         // Caught here so that withRetry does not repeat a failure that cannot go away.
         if (!isAssetChecksumConstraint(error)) {
@@ -964,7 +970,13 @@ export class AssetUploadService {
         }
         isDuplicate = true;
       }
+    }).catch(async (error: Error) => {
+      await moveBack();
+      throw error;
     });
+    if (!asset) {
+      await moveBack();
+    }
     if (isDuplicate) {
       // A finished asset with the same checksum appeared while this upload was running (for example a legacy upload
       // of the same file). The upload is removed and the client is told "already completed". The rolled-back
@@ -1015,9 +1027,9 @@ export class AssetUploadService {
     // committed and cannot be rolled back, so each failure is logged.
     const { livePhotoVideoHidden, ...created } = asset;
     try {
-      await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
+      await withRetry(() => this.storageRepository.utimes(finalPath, new Date(), fileModifiedAt));
     } catch (error: any) {
-      this.logger.error(`Failed to set the file time of ${path}: ${error.message ?? error}`);
+      this.logger.error(`Failed to set the file time of ${finalPath}: ${error.message ?? error}`);
     } finally {
       const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
       try {

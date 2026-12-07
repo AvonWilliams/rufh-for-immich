@@ -74,6 +74,26 @@ describe(AssetUploadCliService.name, () => {
         expect(mocks.assetUpload.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
       });
 
+      it('should delete the file of an upload in the partials folder, then remove the folder', async () => {
+        const partial = { ...uploads[0], id: 'upload-3', path: '/media/rufh-partial/u1/up/lo/upload-3.jpg' };
+        rows.push(partial);
+
+        await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 3, filesRemoved: 2, skipped: ['/etc/passwd'] });
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(partial.path);
+        expect(mocks.storage.unlinkDir).toHaveBeenCalledWith('/media/rufh-partial', { recursive: true, force: true });
+        expect(mocks.assetUpload.dropRufhSchema.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.storage.unlinkDir.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('should not delete a file beside the partials folder that only starts with its name', async () => {
+        rows.push({ ...uploads[0], id: 'upload-3', path: '/media/rufh-partial-other/u1/upload-3.jpg' });
+
+        await expect(sut.rufhPurge()).resolves.toEqual(
+          expect.objectContaining({ skipped: ['/etc/passwd', '/media/rufh-partial-other/u1/upload-3.jpg'] }),
+        );
+      });
+
       it('should keep the file of an upload that completes before its turn', async () => {
         mocks.assetUpload.withUuidLock.mockImplementation((id, callback) => {
           rows = rows.filter((row) => row.id !== id);

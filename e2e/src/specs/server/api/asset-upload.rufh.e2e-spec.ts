@@ -1,5 +1,6 @@
 import { getMyUser, LoginResponseDto, Permission, SharedLinkType } from '@immich/sdk';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import { Socket } from 'socket.io-client';
 import { createUserDto } from 'src/fixtures.js';
 import { app, asBearerAuth, baseUrl, utils } from 'src/utils.js';
@@ -61,6 +62,9 @@ const createUploadLink = async (accessToken: string, email: string) => {
   });
   return { owner, link };
 };
+
+// <media>/upload/<owner>/<xx>/<yy>/<file> of an original; the standard upload names the file after an id of its own.
+const ownerFolder = (path: string) => dirname(dirname(dirname(path)));
 
 function makeAssetData(overrides?: Partial<Record<string, unknown>>) {
   return serializeDictionary({
@@ -489,6 +493,31 @@ describe('/upload', () => {
         .set('Authorization', `Bearer ${user.accessToken}`)
         .set('Upload-Draft-Interop-Version', '8');
       expect(headResponse.status).toBe(404);
+    });
+  });
+
+  // An unfinished upload is kept outside the upload folder; the finished one gets the path the standard upload gives.
+  describe('where the finished file is stored', () => {
+    it('should store a finished resumable upload where the standard upload stores an original', async () => {
+      const content = randomBytes(2048);
+      const uploadResource = await startIncompleteUpload(user, content, content.subarray(0, 1024), assetData);
+      const uploadId: string = uploadResource.replace('/api/upload/', '');
+
+      const patchResponse = await request(baseUrl)
+        .patch(uploadResource)
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('Upload-Draft-Interop-Version', '8')
+        .set('Upload-Offset', '1024')
+        .set('Upload-Complete', '?1')
+        .set('Content-Type', 'application/partial-upload')
+        .send(content.subarray(1024));
+      expect(patchResponse.status).toBe(200);
+
+      const resumable = await request(app).get(`/assets/${uploadId}`).set(asBearerAuth(user.accessToken));
+      const standard = await utils.createAsset(user.accessToken);
+      const original = await request(app).get(`/assets/${standard.id}`).set(asBearerAuth(user.accessToken));
+      expect(resumable.body.originalPath).toMatch(`/${uploadId.slice(0, 2)}/${uploadId.slice(2, 4)}/${uploadId}.jpg`);
+      expect(ownerFolder(resumable.body.originalPath)).toBe(ownerFolder(original.body.originalPath));
     });
   });
 

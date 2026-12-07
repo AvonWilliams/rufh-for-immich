@@ -148,6 +148,14 @@ returning
   "size"
 commit
 
+-- AssetUploadRepository.setPath
+update "rufh"."asset_upload" as "asset_upload"
+set
+  "path" = $1
+where
+  "id" = $2
+  and "ownerId" = $3
+
 -- AssetUploadRepository.touch
 update "rufh"."asset_upload" as "asset_upload"
 set

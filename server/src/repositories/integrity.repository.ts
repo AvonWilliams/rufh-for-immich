@@ -4,7 +4,6 @@ import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetFileType, IntegrityReport } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
-import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { IntegrityReportTable } from 'src/schema/tables/integrity-report.table.js';
 
 export type ReportPaginationOptions = {
@@ -71,22 +70,13 @@ export class IntegrityRepository {
 
   @GenerateSql({ params: [DummyValue.STRING] })
   getAssetPathsByPaths(paths: string[]) {
-    // The file of an unfinished upload is tracked by "asset_upload", not by "asset", so the last union adds it here
-    // and in `getTrackedPaths`; these are the only queries that have to know about unfinished uploads.
     return this.db
-      .withTables<RufhTables>()
       .selectFrom('asset')
       .leftJoin('asset_file', (join) =>
         join.onRef('asset.id', '=', 'asset_file.assetId').on('asset_file.type', '=', AssetFileType.EncodedVideo),
       )
       .select(['asset.originalPath', 'asset_file.path as encodedVideoPath'])
       .where((eb) => eb.or([eb('originalPath', 'in', paths), eb('asset_file.path', 'in', paths)]))
-      .union((eb) =>
-        eb
-          .selectFrom('rufh.asset_upload as asset_upload')
-          .select(['asset_upload.path as originalPath', sql<string | null>`null`.as('encodedVideoPath')])
-          .where('asset_upload.path', 'in', paths),
-      )
       .execute();
   }
 
@@ -106,9 +96,7 @@ export class IntegrityRepository {
 
   @GenerateSql({ params: [DummyValue.STRING] })
   getTrackedPaths(paths: string[]) {
-    // The last union counts the file of an unfinished upload as tracked, so deleting a report for it never unlinks it.
     return this.db
-      .withTables<RufhTables>()
       .selectFrom('asset')
       .select('asset.originalPath as path')
       .where('asset.originalPath', 'in', paths)
@@ -120,12 +108,6 @@ export class IntegrityRepository {
           .selectFrom('person')
           .select((eb) => eb.ref('person.thumbnailPath').$castTo<string>().as('path'))
           .where('person.thumbnailPath', 'in', paths),
-      )
-      .union((eb) =>
-        eb
-          .selectFrom('rufh.asset_upload as asset_upload')
-          .select('asset_upload.path as path')
-          .where('asset_upload.path', 'in', paths),
       )
       .execute();
   }

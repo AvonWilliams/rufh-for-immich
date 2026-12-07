@@ -1,8 +1,10 @@
 import { BadRequestException, InternalServerErrorException, UnauthorizedException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, type Stats } from 'node:fs';
+import { dirname } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
+import type { ResumeUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
@@ -26,7 +28,7 @@ const createRes = () => {
 // An unfinished upload is a row in `asset_upload` (mocks.assetUpload). The `asset` table is asked whether a
 // finished asset exists (duplicate check at the start, requests for an upload that is gone) and for the motion video of
 // a live photo.
-const uploadPath = '/data/upload/user-id/ab/cd/asset.jpg';
+const uploadPath = '/data/rufh-partial/user-id/ab/cd/asset.jpg';
 const newUpload = () => ({
   path: uploadPath,
   fileModifiedAt: new Date('2025-01-01T12:00:00Z'),
@@ -427,7 +429,13 @@ describe(AssetUploadService.name, () => {
         uploadOffset: 90,
       } as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        id,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+        expect.any(String),
+      );
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith({ id });
     });
@@ -445,7 +453,13 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(mocks.crypto.hashFile).toHaveBeenCalled();
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        id,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+        expect.any(String),
+      );
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.send).toHaveBeenCalledWith({ id });
     });
@@ -857,6 +871,18 @@ describe(AssetUploadService.name, () => {
       );
     });
 
+    // Immich's integrity check walks the upload folder, so an unfinished file is kept in a folder of its own
+    it('should write an unfinished upload into the partials folder', async () => {
+      const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
+      const partialPath = `/data/rufh-partial/${authStub.user1.user.id}/${assetId.slice(0, 2)}/${assetId.slice(2, 4)}/${assetId}.jpg`;
+
+      await sut.startUpload(authStub.user1, newRequest('da'), createRes(), dto);
+
+      expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ path: partialPath }));
+      expect(mocks.storage.mkdir).toHaveBeenCalledWith(dirname(partialPath));
+      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(partialPath, expect.anything());
+    });
+
     // the integrity check reports a file in the upload folder that no record names, so the record must come first
     it('should create the upload record before the file', async () => {
       const dto = { ...startDto, uploadComplete: false, contentLength: 2 };
@@ -878,6 +904,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.setHeader).toHaveBeenCalledWith('X-Immich-Asset-Id', assetId);
@@ -1058,6 +1085,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(res.send).toHaveBeenCalledWith({ id: existingId });
     });
@@ -1293,8 +1321,16 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(authStub.user1, newRequest(), res, id, finalDto as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, authStub.user1.user.id, undefined);
-      expect(mocks.storage.utimes).toHaveBeenCalledWith(uploadPath, expect.any(Date), upload.fileModifiedAt);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        id,
+        AssetType.Image,
+        authStub.user1.user.id,
+        undefined,
+        expect.any(String),
+      );
+      // the time is set on the file at the path of the asset
+      const finalPath = `/data/upload/${authStub.user1.user.id}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.jpg`;
+      expect(mocks.storage.utimes).toHaveBeenCalledWith(finalPath, expect.any(Date), upload.fileModifiedAt);
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.setHeader).toHaveBeenCalledWith('X-Immich-Asset-Id', id);
       expect(res.send).toHaveBeenCalledWith({ id });
@@ -1345,7 +1381,13 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(auth, newRequest(), createRes(), id, finalDto as any);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(id, AssetType.Image, auth.user.id, auth.sharedLink);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        id,
+        AssetType.Image,
+        auth.user.id,
+        auth.sharedLink,
+        expect.any(String),
+      );
     });
 
     it('should remove the upload when the checksum does not match', async () => {
@@ -1378,6 +1420,108 @@ describe(AssetUploadService.name, () => {
       expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
       expect(mocks.assetUpload.remove).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(mocks.job.queue).not.toHaveBeenCalled();
+    });
+
+    // The finished file gets the path Immich's own upload gives an original, so the asset looks as if it came through
+    // the standard upload.
+    describe('the move into the upload folder', () => {
+      const completeDto: ResumeUploadDto = {
+        ...finalDto,
+        contentType: 'application/partial-upload',
+        resumeRecover: false,
+      };
+      const finalPath = `/data/upload/${authStub.user1.user.id}/${id.slice(0, 2)}/${id.slice(2, 4)}/${id}.jpg`;
+
+      beforeEach(() => {
+        mocks.assetUpload.get.mockResolvedValue(newUpload());
+        mocks.storage.stat.mockResolvedValue({ size: 100 } as Stats);
+        mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
+      });
+
+      it('should move the file into the upload folder before the asset is created there', async () => {
+        const res = createRes();
+
+        await sut.resumeUpload(authStub.user1, newRequest(), res, id, completeDto);
+
+        expect(mocks.storage.mkdir).toHaveBeenCalledWith(dirname(finalPath));
+        expect(mocks.storage.rename).toHaveBeenCalledWith(uploadPath, finalPath);
+        expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+          id,
+          AssetType.Image,
+          authStub.user1.user.id,
+          undefined,
+          finalPath,
+        );
+        expect(mocks.storage.rename.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.assetUpload.complete.mock.invocationCallOrder[0],
+        );
+        expect(mocks.storage.utimes).toHaveBeenCalledWith(finalPath, expect.any(Date), expect.any(Date));
+        expect(res.status).toHaveBeenCalledWith(200);
+      });
+
+      it('should copy the file when the upload folder is on another filesystem', async () => {
+        mocks.storage.rename.mockRejectedValueOnce(Object.assign(new Error('cross-device link'), { code: 'EXDEV' }));
+
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto);
+
+        expect(mocks.storage.copyFile).toHaveBeenCalledWith(uploadPath, finalPath);
+        expect(mocks.storage.syncFileHandle).toHaveBeenCalledWith(finalPath);
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.storage.syncFileHandle.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.storage.unlink.mock.invocationCallOrder[0],
+        );
+        expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+          id,
+          AssetType.Image,
+          authStub.user1.user.id,
+          undefined,
+          finalPath,
+        );
+      });
+
+      it('should move the file back and keep the upload when the asset cannot be created', async () => {
+        mocks.assetUpload.complete.mockRejectedValue(new Error('database unavailable'));
+
+        await expect(sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto)).rejects.toThrow(
+          'database unavailable',
+        );
+
+        expect(mocks.storage.rename).toHaveBeenLastCalledWith(finalPath, uploadPath);
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
+      });
+
+      it('should move the file back before it removes the upload of a file that is already an asset', async () => {
+        mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
+
+        await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto);
+
+        expect(mocks.storage.rename).toHaveBeenLastCalledWith(finalPath, uploadPath);
+        expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
+        expect(mocks.storage.unlink).not.toHaveBeenCalledWith(finalPath);
+      });
+
+      it('should move the file back when the upload row is gone at completion', async () => {
+        const res = createRes();
+        mocks.assetUpload.complete.mockResolvedValue(void 0);
+
+        await sut.resumeUpload(authStub.user1, newRequest(), res, id, completeDto);
+
+        expect(mocks.storage.rename).toHaveBeenLastCalledWith(finalPath, uploadPath);
+        expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
+      });
+
+      // An upload whose live-photo video is missing keeps its file where it is, so the client can retry.
+      it('should not move the file when the completion is refused before the asset is created', async () => {
+        mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), livePhotoVideoId: factory.uuid() });
+        mocks.asset.getById.mockResolvedValue(void 0);
+
+        await expect(sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto)).rejects.toThrow(
+          BadRequestException,
+        );
+
+        expect(mocks.storage.rename).not.toHaveBeenCalled();
+      });
     });
 
     // a client that opted in keeps the file and the row on a checksum mismatch, so it can roll back a bounded tail
@@ -2697,6 +2841,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(mocks.job.queue).toHaveBeenCalledWith({
         name: JobName.AssetExtractMetadata,
@@ -2965,13 +3110,15 @@ describe(AssetUploadService.name, () => {
         AssetType.Video,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
     });
 
     it('should update file modification time', async () => {
       await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
-      expect(mocks.storage.utimes).toHaveBeenCalledWith(path, expect.any(Date), fileModifiedAt);
+      const finalPath = `/data/upload/${authStub.user1.user.id}/${assetId.slice(0, 2)}/${assetId.slice(2, 4)}/${assetId}.jpg`;
+      expect(mocks.storage.utimes).toHaveBeenCalledWith(finalPath, expect.any(Date), fileModifiedAt);
     });
 
     it('should handle utimes failure gracefully', async () => {
@@ -3189,6 +3336,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });
@@ -3255,6 +3403,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
@@ -3423,10 +3572,16 @@ describe(AssetUploadService.name, () => {
 
         await expect(run[job]()).resolves.toBe(JobStatus.Success);
 
-        expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, ownerId, {
-          id: linkId,
-          albumId,
-        });
+        expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+          assetId,
+          AssetType.Image,
+          ownerId,
+          {
+            id: linkId,
+            albumId,
+          },
+          expect.any(String),
+        );
         expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
         expect(mocks.storage.unlink).not.toHaveBeenCalled();
       },
@@ -3442,7 +3597,13 @@ describe(AssetUploadService.name, () => {
 
       await expect(run[job]()).resolves.toBe(JobStatus.Success);
 
-      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(assetId, AssetType.Image, ownerId, undefined);
+      expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
+        assetId,
+        AssetType.Image,
+        ownerId,
+        undefined,
+        expect.any(String),
+      );
       expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
     });
   });
@@ -3473,6 +3634,7 @@ describe(AssetUploadService.name, () => {
         AssetType.Image,
         authStub.user1.user.id,
         undefined,
+        expect.any(String),
       );
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
     });

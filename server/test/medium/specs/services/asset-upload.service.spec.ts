@@ -95,6 +95,8 @@ const setup = (database = defaultDatabase) => {
   const crypto = ctx.getMock(CryptoRepository);
   crypto.randomUUID.mockImplementation(() => randomUUID());
   storage.mkdir.mockResolvedValue(void 0);
+  // A completion moves the file out of the partials folder.
+  storage.rename.mockResolvedValue();
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
   // An incomplete start answers the size of the file it wrote; the default is "no bytes yet".
@@ -1537,7 +1539,7 @@ describe(`${AssetUploadService.name} and the sync stream`, () => {
     await uploads.remove(cancelled.id, auth.user.id);
     await ctx.assertSyncIsComplete(auth, [SyncRequestType.AssetsV2]);
 
-    await uploads.complete(completed.id, AssetType.Image, auth.user.id);
+    await uploads.complete(completed.id, AssetType.Image, auth.user.id, undefined, completed.path);
     const response = await ctx.syncStream(auth, [SyncRequestType.AssetsV2]);
     expect(response).toEqual([
       expect.objectContaining({ type: SyncEntityType.AssetV2, data: expect.objectContaining({ id: completed.id }) }),

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { extname } from 'node:path';
 import { OnEvent } from 'src/decorators.js';
 import { BootstrapEventPriority, ImmichWorker, JobName } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
@@ -7,14 +8,15 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import type { JobItem } from 'src/types.js';
+import { getFinalUploadPath, getPartialUploadPath, moveUploadFile } from 'src/utils/upload-path.js';
 
-// Server-startup pass over unfinished uploads. A crash during the final re-hash leaves a complete file that only the
-// 72 h cleanup would finish, so a file already at its stored Upload-Length is queued to the finalise job; a file longer
-// than that is cut to it first. An unfinished file is left at its size: a tail that never reached the disk is found by
-// the checksum at completion, and the client's checksum-mismatch recovery rolls back and re-sends it. It also seeds the
-// partial-bytes gauge. Runs before the server serves requests (the AppBootstrap event is awaited in onModuleInit), and
-// only on the API worker, which owns the upload routes. Standard clients are unaffected: only `asset_upload` rows are
-// read, never legacy partials.
+// Server-startup pass over unfinished uploads. It first puts each file in the partials folder (see moveToPartialFolder).
+// A crash during the final re-hash leaves a complete file that only the 72 h cleanup would finish, so a file already at
+// its stored Upload-Length is queued to the finalise job; a file longer than that is cut to it first. An unfinished
+// file is left at its size: a tail that never reached the disk is found by the checksum at completion, and the client's
+// checksum-mismatch recovery rolls back and re-sends it. It also seeds the partial-bytes gauge. Runs before the server
+// serves requests (the AppBootstrap event is awaited in onModuleInit), and only on the API worker, which owns the
+// upload routes. Standard clients are unaffected: only `asset_upload` rows are read, never legacy partials.
 
 @Injectable()
 export class AssetUploadBootstrapService {
@@ -51,9 +53,10 @@ export class AssetUploadBootstrapService {
           }
           partialBytes += record.size;
           counted = true;
+          const path = await this.moveToPartialFolder(upload.id, upload.ownerId, record.path);
           let size: number;
           try {
-            const stat = await this.storageRepository.stat(record.path);
+            const stat = await this.storageRepository.stat(path);
             size = stat.size;
           } catch (error) {
             // A missing file cannot be resumed; leave the row for the nightly cleanup to remove.
@@ -66,7 +69,7 @@ export class AssetUploadBootstrapService {
           // checksum check decide.
           if (size > record.size) {
             this.logger.log(`Cutting partial upload ${upload.id} from ${size} to its stored size ${record.size} bytes`);
-            await this.storageRepository.truncate(record.path, record.size);
+            await this.storageRepository.truncate(path, record.size);
             this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
             size = record.size;
           }
@@ -89,5 +92,27 @@ export class AssetUploadBootstrapService {
     }
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
     await this.jobRepository.queueAll(jobs);
+  }
+
+  // The file of an upload started by an older build is in the upload folder, at the path its asset will get. A crash
+  // between the move into the upload folder at completion and the commit of the asset leaves it there too. Either way
+  // no asset owns that path while the row exists (completion removes the row in the asset's transaction), so the file
+  // is moved to the partials folder and the row is pointed at it. Returns the path of the file.
+  private async moveToPartialFolder(id: string, ownerId: string, path: string): Promise<string> {
+    const extension = extname(path);
+    const target = getPartialUploadPath(ownerId, id, extension);
+    if (!(await this.storageRepository.checkFileExists(target))) {
+      for (const source of new Set([path, getFinalUploadPath(ownerId, id, extension)])) {
+        if (source !== target && (await this.storageRepository.checkFileExists(source))) {
+          this.logger.log(`Moving unfinished upload ${id} from ${source} to ${target}`);
+          await moveUploadFile(this.storageRepository, source, target);
+          break;
+        }
+      }
+    }
+    if (path !== target) {
+      await this.assetUploadRepository.setPath(id, ownerId, target);
+    }
+    return target;
   }
 }

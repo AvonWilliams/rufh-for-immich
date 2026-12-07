@@ -6,6 +6,7 @@ import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
+import { UPLOAD_PARTIAL_FOLDER } from 'src/utils/upload-path.js';
 
 // The work behind `immich-admin rufh-doctor` and `rufh-purge` (commands/rufh.command.ts).
 @Injectable()
@@ -25,9 +26,10 @@ export class AssetUploadCliService {
 
   // `immich-admin rufh-purge`: removes every unfinished upload with its file, then the fork's schema. Each upload is
   // removed under its upload lock and only when its row still exists, because a server that is still running can
-  // complete it meanwhile: the asset then owns the file. A file is deleted only when its path is inside the upload
-  // folder, so a bad row can never point the purge at anything else. The old layout (fork records still in Immich's
-  // track) is refused: starting this fork once moves it first.
+  // complete it meanwhile: the asset then owns the file. A file is deleted only when its path is inside the partials
+  // folder or the upload folder (where an older build kept it), so a bad row can never point the purge at anything
+  // else. The partials folder goes last. The old layout (fork records still in Immich's track) is refused: starting
+  // this fork once moves it first.
   async rufhPurge() {
     let state = await this.assetUploadRepository.getRufhState();
     if (state.legacyRecords > 0) {
@@ -38,7 +40,8 @@ export class AssetUploadCliService {
 
     const { storage } = this.configRepository.getEnv();
     const mediaLocation = detectMediaLocation(storage.mediaLocation, (path) => this.storageRepository.existsSync(path));
-    const uploadFolder = resolve(mediaLocation, StorageFolder.Upload) + sep;
+    const partialFolder = resolve(mediaLocation, UPLOAD_PARTIAL_FOLDER);
+    const folders = [partialFolder + sep, resolve(mediaLocation, StorageFolder.Upload) + sep];
 
     let uploads = 0;
     let filesRemoved = 0;
@@ -49,7 +52,7 @@ export class AssetUploadCliService {
         return;
       }
       uploads++;
-      if (!resolve(upload.path).startsWith(uploadFolder)) {
+      if (folders.every((folder) => !resolve(upload.path).startsWith(folder))) {
         skipped.set(id, upload.path);
         return;
       }
@@ -69,6 +72,7 @@ export class AssetUploadCliService {
         }
       }
       if (await this.assetUploadRepository.dropRufhSchema(skipped.keys().toArray())) {
+        await this.storageRepository.unlinkDir(partialFolder, { recursive: true, force: true });
         return { uploads, filesRemoved, skipped: skipped.values().toArray() };
       }
       await setTimeout(200);
