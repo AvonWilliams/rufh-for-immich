@@ -156,6 +156,49 @@ where
   "id" = $2
   and "ownerId" = $3
 
+-- AssetUploadRepository.getFilesInFolder
+select
+  "id",
+  "originalPath" as "path"
+from
+  "asset"
+where
+  starts_with("originalPath", $1)
+select
+  "id",
+  "path"
+from
+  "asset_file"
+where
+  starts_with("path", $1)
+
+-- AssetUploadRepository.setFilePath
+update "asset"
+set
+  "originalPath" = $1
+where
+  "id" = $2
+  and "originalPath" = $3
+
+-- AssetUploadRepository.isAssetFile
+SELECT
+  exists (
+    SELECT
+      1
+    FROM
+      "asset"
+    WHERE
+      "originalPath" = $1
+  )
+  OR exists (
+    SELECT
+      1
+    FROM
+      "asset_file"
+    WHERE
+      "path" = $2
+  ) AS "used"
+
 -- AssetUploadRepository.touch
 update "rufh"."asset_upload" as "asset_upload"
 set

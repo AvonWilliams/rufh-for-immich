@@ -64,6 +64,8 @@ describe(AssetUploadCliService.name, () => {
           return Promise.resolve();
         });
         mocks.storage.checkFileExists.mockResolvedValue(true);
+        mocks.storage.removeEmptyDirs.mockResolvedValue();
+        mocks.assetUpload.isAssetFile.mockResolvedValue(false);
         mocks.assetUpload.dropRufhSchema.mockResolvedValue(true);
       });
 
@@ -74,16 +76,38 @@ describe(AssetUploadCliService.name, () => {
         expect(mocks.assetUpload.dropRufhSchema).toHaveBeenCalledWith(['upload-2']);
       });
 
-      it('should delete the file of an upload in the partials folder, then remove the folder', async () => {
+      // A photo that an older build completed after a rollback can have its original in the partials folder, so the
+      // folder is never deleted whole: only the listed files, then the folders left empty.
+      it('should delete the file of an upload in the partials folder, then only the empty folders', async () => {
         const partial = { ...uploads[0], id: 'upload-3', path: '/media/rufh-partial/u1/up/lo/upload-3.jpg' };
         rows.push(partial);
 
         await expect(sut.rufhPurge()).resolves.toEqual({ uploads: 3, filesRemoved: 2, skipped: ['/etc/passwd'] });
         expect(mocks.storage.unlink).toHaveBeenCalledWith(partial.path);
-        expect(mocks.storage.unlinkDir).toHaveBeenCalledWith('/media/rufh-partial', { recursive: true, force: true });
+        expect(mocks.storage.unlinkDir).not.toHaveBeenCalled();
+        expect(mocks.storage.removeEmptyDirs).toHaveBeenCalledWith('/media/rufh-partial', true);
         expect(mocks.assetUpload.dropRufhSchema.mock.invocationCallOrder[0]).toBeLessThan(
-          mocks.storage.unlinkDir.mock.invocationCallOrder[0],
+          mocks.storage.removeEmptyDirs.mock.invocationCallOrder[0],
         );
+      });
+
+      it('should not look for empty folders when there is no partials folder', async () => {
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path !== '/media/rufh-partial'));
+
+        await sut.rufhPurge();
+
+        expect(mocks.storage.removeEmptyDirs).not.toHaveBeenCalled();
+      });
+
+      it('should never delete a file that a photo uses', async () => {
+        mocks.assetUpload.isAssetFile.mockImplementation((path) => Promise.resolve(path === inUploads));
+
+        await expect(sut.rufhPurge()).resolves.toEqual({
+          uploads: 2,
+          filesRemoved: 0,
+          skipped: [inUploads, '/etc/passwd'],
+        });
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
       });
 
       it('should not delete a file beside the partials folder that only starts with its name', async () => {

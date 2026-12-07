@@ -1,8 +1,8 @@
 import type { Response } from 'express';
 import { Kysely } from 'kysely';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -10,7 +10,7 @@ import type { Mock } from 'vitest';
 import { StorageCore } from 'src/cores/storage.core.js';
 import type { ResumeUploadDto, StartUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { IntegrityReport, JobName } from 'src/enum.js';
+import { AssetFileType, IntegrityReport, JobName } from 'src/enum.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
@@ -28,6 +28,7 @@ import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { AssetUploadBootstrapService } from 'src/services/asset-upload-bootstrap.service.js';
+import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
 import { IntegrityService } from 'src/services/integrity.service.js';
 import { newMediumAssetUploadService } from 'test/asset-upload.medium.js';
 import { newMediumService } from 'test/medium.factory.js';
@@ -54,9 +55,9 @@ afterAll(async () => {
   await rm(media, { recursive: true, force: true });
 });
 
-const setup = () => {
+const setup = (database = defaultDatabase) => {
   const { sut, ctx, uploads } = newMediumAssetUploadService({
-    database: defaultDatabase,
+    database,
     real: [
       AccessRepository,
       AssetRepository,
@@ -166,6 +167,29 @@ const newUser = async (test: Context) => {
   return { user, auth: factory.auth({ user: { id: user.id } }) };
 };
 
+// A finished photo whose original and sidecar an older build left in the partials folder.
+const newRolledBackPhoto = async (test: Context, ownerId: string) => {
+  const id = randomUUID();
+  const original = nested('rufh-partial', ownerId, id);
+  const bytes = randomBytes(SIZE);
+  await mkdir(dirname(original), { recursive: true });
+  await writeFile(original, bytes);
+  await writeFile(`${original}.xmp`, 'sidecar');
+  await test.ctx.newAsset({ id, ownerId, originalPath: original });
+  await test.ctx.newAssetFile({ assetId: id, type: AssetFileType.Sidecar, path: `${original}.xmp` });
+  return { id, original, bytes };
+};
+
+const getSidecarPath = async ({ ctx }: Context, assetId: string) => {
+  const file = await ctx.database
+    .selectFrom('asset_file')
+    .select('path')
+    .where('assetId', '=', assetId)
+    .where('type', '=', AssetFileType.Sidecar)
+    .executeTakeFirstOrThrow();
+  return file.path;
+};
+
 describe('unfinished uploads in their own folder', () => {
   it('should keep an unfinished file in the partials folder and move it to the upload folder when it completes', async () => {
     const test = setup();
@@ -273,5 +297,46 @@ describe('unfinished uploads in their own folder', () => {
     expect(test.ctx.getMock(JobRepository).queueAll).toHaveBeenCalledWith(
       expect.arrayContaining([{ name: JobName.PartialAssetFinalise, data: { id, ownerId: user.id } }]),
     );
+  });
+
+  // A build without the partials folder (rufh-v30 or older) completes an upload that was unfinished when the server was
+  // rolled back, with its original, and possibly a sidecar next to it, still in the partials folder.
+  describe('a photo completed in the partials folder after a rollback', () => {
+    it('should move its original and sidecar into the upload folder at startup', async () => {
+      const test = setup();
+      const { user } = await newUser(test);
+      const { id, original, bytes } = await newRolledBackPhoto(test, user.id);
+      const finalPath = nested('upload', user.id, id);
+
+      await test.bootstrap.checkPartialUploads();
+
+      await expect(getOriginalPath(test, id)).resolves.toBe(finalPath);
+      await expect(readFile(finalPath)).resolves.toEqual(bytes);
+      await expect(getSidecarPath(test, id)).resolves.toBe(`${finalPath}.xmp`);
+      await expect(readFile(`${finalPath}.xmp`, 'utf8')).resolves.toBe('sidecar');
+      expect(existsSync(original)).toBe(false);
+      expect(existsSync(`${original}.xmp`)).toBe(false);
+    });
+
+    // The purge can run before this build starts again, so it must leave such a photo's files where they are.
+    it('should keep its files when the purge removes the unfinished uploads', async () => {
+      const test = setup(await getKyselyDB());
+      const { user, auth } = await newUser(test);
+      const { id, original, bytes } = await newRolledBackPhoto(test, user.id);
+      const unfinishedId = await startUpload(test, auth, randomBytes(SIZE));
+      const purge = new AssetUploadCliService(
+        test.uploads,
+        { getEnv: () => ({ storage: { mediaLocation: media } }) } as never,
+        test.ctx.get(StorageRepository),
+      );
+
+      await expect(purge.rufhPurge()).resolves.toEqual({ uploads: 1, filesRemoved: 1, skipped: [] });
+
+      expect(existsSync(nested('rufh-partial', user.id, unfinishedId))).toBe(false);
+      expect(existsSync(dirname(nested('rufh-partial', user.id, unfinishedId)))).toBe(false);
+      await expect(readFile(original)).resolves.toEqual(bytes);
+      await expect(readFile(`${original}.xmp`, 'utf8')).resolves.toBe('sidecar');
+      await expect(getOriginalPath(test, id)).resolves.toBe(original);
+    });
   });
 });

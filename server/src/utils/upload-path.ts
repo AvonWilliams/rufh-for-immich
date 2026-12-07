@@ -8,15 +8,10 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 // original.
 export const UPLOAD_PARTIAL_FOLDER = 'rufh-partial';
 
+export const getPartialUploadFolder = () => join(StorageCore.getMediaLocation(), UPLOAD_PARTIAL_FOLDER);
+
 export const getPartialUploadPath = (ownerId: string, id: string, extension: string) =>
-  join(
-    StorageCore.getMediaLocation(),
-    UPLOAD_PARTIAL_FOLDER,
-    ownerId,
-    id.slice(0, 2),
-    id.slice(2, 4),
-    `${id}${extension}`,
-  );
+  join(getPartialUploadFolder(), ownerId, id.slice(0, 2), id.slice(2, 4), `${id}${extension}`);
 
 export const getFinalUploadPath = (ownerId: string, id: string, extension: string) =>
   StorageCore.getNestedPath(StorageFolder.Upload, ownerId, `${id}${extension}`);

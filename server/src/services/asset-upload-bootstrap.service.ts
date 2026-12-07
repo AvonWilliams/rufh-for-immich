@@ -1,16 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { extname } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
+import { StorageCore } from 'src/cores/storage.core.js';
 import { OnEvent } from 'src/decorators.js';
-import { BootstrapEventPriority, ImmichWorker, JobName } from 'src/enum.js';
+import { BootstrapEventPriority, ImmichWorker, JobName, StorageFolder } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import type { JobItem } from 'src/types.js';
-import { getFinalUploadPath, getPartialUploadPath, moveUploadFile } from 'src/utils/upload-path.js';
+import {
+  getFinalUploadPath,
+  getPartialUploadFolder,
+  getPartialUploadPath,
+  moveUploadFile,
+} from 'src/utils/upload-path.js';
 
-// Server-startup pass over unfinished uploads. It first puts each file in the partials folder (see moveToPartialFolder).
+// Server-startup pass over unfinished uploads. It first moves finished files out of the partials folder (see
+// moveFinishedFiles), then puts each unfinished file in it (see moveToPartialFolder).
 // A crash during the final re-hash leaves a complete file that only the 72 h cleanup would finish, so a file already at
 // its stored Upload-Length is queued to the finalise job; a file longer than that is cut to it first. An unfinished
 // file is left at its size: a tail that never reached the disk is found by the checksum at completion, and the client's
@@ -32,6 +39,7 @@ export class AssetUploadBootstrapService {
 
   @OnEvent({ name: 'AppBootstrap', priority: BootstrapEventPriority.UploadService, workers: [ImmichWorker.Api] })
   async checkPartialUploads(): Promise<void> {
+    await this.moveFinishedFiles();
     const jobs: JobItem[] = [];
     // Seeds the partial-bytes gauge from the rows found here. The gauge is a running up/down counter that starts at
     // zero after a restart; adding the current sum makes it correct immediately, before any upload starts or completes.
@@ -92,6 +100,49 @@ export class AssetUploadBootstrapService {
     }
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
     await this.jobRepository.queueAll(jobs);
+  }
+
+  // A build without the partials folder (rufh-v30 or older, after a rollback) completes an unfinished upload where its
+  // file is, so an asset's original, and a sidecar written next to it, can be in the partials folder, which purge and
+  // revert clean up. Each such file moves to the same place in the upload folder, the path its asset would have had,
+  // and its row is updated. A file is never overwritten, and a row that changed meanwhile gets its file back.
+  private async moveFinishedFiles(): Promise<void> {
+    const folder = getPartialUploadFolder();
+    const uploadFolder = StorageCore.getBaseFolder(StorageFolder.Upload);
+    let files: Awaited<ReturnType<AssetUploadRepository['getFilesInFolder']>>;
+    try {
+      files = await this.assetUploadRepository.getFilesInFolder(folder + sep);
+    } catch (error: any) {
+      this.logger.error(`Failed to look for finished files in ${folder}: ${error.message}`);
+      return;
+    }
+    for (const { table, id, path } of files) {
+      const target = join(uploadFolder, relative(folder, path));
+      try {
+        const [atSource, atTarget] = await Promise.all([
+          this.storageRepository.checkFileExists(path),
+          this.storageRepository.checkFileExists(target),
+        ]);
+        if (atSource && atTarget) {
+          this.logger.error(`Not moving ${path} of ${table} ${id}: ${target} already exists`);
+          continue;
+        }
+        if (!atSource && !atTarget) {
+          this.logger.error(`The file ${path} of ${table} ${id} is missing`);
+          continue;
+        }
+        if (atSource) {
+          await moveUploadFile(this.storageRepository, path, target);
+        }
+        if (await this.assetUploadRepository.setFilePath(table, id, path, target)) {
+          this.logger.log(`Moved the file of ${table} ${id} from ${path} to ${target}`);
+        } else if (atSource) {
+          await moveUploadFile(this.storageRepository, target, path);
+        }
+      } catch (error: any) {
+        this.logger.error(`Failed to move ${path} of ${table} ${id} to ${target}: ${error.message}`);
+      }
+    }
   }
 
   // The file of an upload started by an older build is in the upload folder, at the path its asset will get. A crash

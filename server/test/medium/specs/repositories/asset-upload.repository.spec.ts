@@ -1,6 +1,7 @@
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  AssetFileType,
   AssetMetadataKey,
   AssetStatus,
   AssetType,
@@ -914,6 +915,39 @@ describe(AssetUploadRepository.name, () => {
       }
 
       expect(ids).toEqual([idle.id]);
+    });
+  });
+
+  describe('files of finished assets in a folder', () => {
+    it('should list the originals and asset files under the folder, and only those', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset: inside } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial/u/a.jpg' });
+      const { asset: outside } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial-x/b.jpg' });
+      await ctx.newAssetFile({ assetId: outside.id, type: AssetFileType.Sidecar, path: '/data/rufh-partial/u/b.xmp' });
+
+      const files = await sut.getFilesInFolder('/data/rufh-partial/');
+
+      expect(files).toEqual(
+        expect.arrayContaining([
+          { table: 'asset', id: inside.id, path: '/data/rufh-partial/u/a.jpg' },
+          { table: 'asset_file', id: expect.any(String), path: '/data/rufh-partial/u/b.xmp' },
+        ]),
+      );
+      expect(files).toHaveLength(2);
+    });
+
+    it('should set the new path only while the row still names the old one', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial/u/c.jpg' });
+
+      await expect(sut.setFilePath('asset', asset.id, '/data/other.jpg', '/data/upload/c.jpg')).resolves.toBe(false);
+      await expect(
+        sut.setFilePath('asset', asset.id, '/data/rufh-partial/u/c.jpg', '/data/upload/c.jpg'),
+      ).resolves.toBe(true);
+      await expect(sut.isAssetFile('/data/upload/c.jpg')).resolves.toBe(true);
+      await expect(sut.isAssetFile('/data/rufh-partial/u/c.jpg')).resolves.toBe(false);
     });
   });
 

@@ -28,7 +28,9 @@ export class AssetUploadCliService {
   // removed under its upload lock and only when its row still exists, because a server that is still running can
   // complete it meanwhile: the asset then owns the file. A file is deleted only when its path is inside the partials
   // folder or the upload folder (where an older build kept it), so a bad row can never point the purge at anything
-  // else. The partials folder goes last. The old layout (fork records still in Immich's track) is refused: starting
+  // else, and never when a photo uses it. Then the folders left empty in the partials folder go: a photo that an older
+  // build completed after a rollback can have its original there (the next start of this build moves it out). The old
+  // layout (fork records still in Immich's track) is refused: starting
   // this fork once moves it first.
   async rufhPurge() {
     let state = await this.assetUploadRepository.getRufhState();
@@ -52,7 +54,10 @@ export class AssetUploadCliService {
         return;
       }
       uploads++;
-      if (folders.every((folder) => !resolve(upload.path).startsWith(folder))) {
+      if (
+        folders.every((folder) => !resolve(upload.path).startsWith(folder)) ||
+        (await this.assetUploadRepository.isAssetFile(upload.path))
+      ) {
         skipped.set(id, upload.path);
         return;
       }
@@ -72,7 +77,9 @@ export class AssetUploadCliService {
         }
       }
       if (await this.assetUploadRepository.dropRufhSchema(skipped.keys().toArray())) {
-        await this.storageRepository.unlinkDir(partialFolder, { recursive: true, force: true });
+        if (await this.storageRepository.checkFileExists(partialFolder)) {
+          await this.storageRepository.removeEmptyDirs(partialFolder, true);
+        }
         return { uploads, filesRemoved, skipped: skipped.values().toArray() };
       }
       await setTimeout(200);

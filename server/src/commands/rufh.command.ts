@@ -75,7 +75,7 @@ export class RufhPurgeCommand extends CommandRunner {
           'the standard image, or restart it to start the fork afresh.',
       );
       for (const path of result.skipped) {
-        console.log(`Not deleted (outside the upload folder): ${path}`);
+        console.log(`Not deleted (outside the fork's folders, or a photo uses it): ${path}`);
       }
     } catch (error) {
       console.error(error);

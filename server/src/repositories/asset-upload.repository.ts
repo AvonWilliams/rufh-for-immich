@@ -384,6 +384,55 @@ export class AssetUploadRepository {
       .execute();
   }
 
+  // The finished files that Immich's tables place under `folder` (a path ending in a separator): asset originals, and
+  // the files of `asset_file`, such as a sidecar written next to its original. See AssetUploadBootstrapService.
+  @GenerateSql({ params: [DummyValue.STRING] })
+  async getFilesInFolder(folder: string) {
+    const originals = await this.db
+      .selectFrom('asset')
+      .select(['id', 'originalPath as path'])
+      .where(sql<boolean>`starts_with("originalPath", ${folder})`)
+      .execute();
+    const files = await this.db
+      .selectFrom('asset_file')
+      .select(['id', 'path'])
+      .where(sql<boolean>`starts_with("path", ${folder})`)
+      .execute();
+    return [
+      ...originals.map((file) => ({ table: 'asset' as const, ...file })),
+      ...files.map((file) => ({ table: 'asset_file' as const, ...file })),
+    ];
+  }
+
+  // Points a finished file at its new place, only while its row still names the old one; false when it does not.
+  @GenerateSql({ params: ['asset', DummyValue.UUID, DummyValue.STRING, DummyValue.STRING] })
+  async setFilePath(table: 'asset' | 'asset_file', id: string, from: string, to: string): Promise<boolean> {
+    const result =
+      table === 'asset'
+        ? await this.db
+            .updateTable('asset')
+            .set({ originalPath: to })
+            .where('id', '=', id)
+            .where('originalPath', '=', from)
+            .executeTakeFirst()
+        : await this.db
+            .updateTable('asset_file')
+            .set({ path: to })
+            .where('id', '=', id)
+            .where('path', '=', from)
+            .executeTakeFirst();
+    return Number(result.numUpdatedRows) > 0;
+  }
+
+  // Whether an asset, or a file of one, uses the path. The purge never deletes such a file.
+  @GenerateSql({ params: [DummyValue.STRING] })
+  async isAssetFile(path: string): Promise<boolean> {
+    const { rows } = await sql<{ used: boolean }>`
+      SELECT exists(SELECT 1 FROM "asset" WHERE "originalPath" = ${path})
+        OR exists(SELECT 1 FROM "asset_file" WHERE "path" = ${path}) AS "used"`.execute(this.db);
+    return rows[0].used;
+  }
+
   // Records that data arrived for the upload; `updatedAt` is its time of last activity.
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async touch(id: string, ownerId: string): Promise<void> {

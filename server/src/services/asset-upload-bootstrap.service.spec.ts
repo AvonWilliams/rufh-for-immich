@@ -39,6 +39,8 @@ describe(AssetUploadBootstrapService.name, () => {
       mocks.storage as any,
       mocks.telemetry as any,
     );
+    mocks.assetUpload.getFilesInFolder.mockResolvedValue([]);
+    mocks.assetUpload.setFilePath.mockResolvedValue(true);
   });
 
   describe('checkPartialUploads', () => {
@@ -101,6 +103,98 @@ describe(AssetUploadBootstrapService.name, () => {
       await sut.checkPartialUploads();
 
       expect(mocks.storage.truncate).not.toHaveBeenCalled();
+    });
+
+    // After a rollback to a build without the partials folder, that build completes an unfinished upload with its
+    // original still in the partials folder. The next start moves such finished files into the upload folder.
+    describe('finished files in the partials folder', () => {
+      const ownerId = '2d5f1c3a-0000-4000-8000-000000000001';
+      const id = 'ab12cd34-0000-4000-8000-000000000002';
+      const original = `/data/rufh-partial/${ownerId}/ab/12/${id}.jpg`;
+      const moved = `/data/upload/${ownerId}/ab/12/${id}.jpg`;
+
+      beforeEach(() => {
+        streamRows(mocks, []);
+      });
+
+      it('should move an asset original into the upload folder and record its new path', async () => {
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([{ table: 'asset', id, path: original }]);
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === original));
+
+        await sut.checkPartialUploads();
+
+        expect(mocks.assetUpload.getFilesInFolder).toHaveBeenCalledWith('/data/rufh-partial/');
+        expect(mocks.storage.rename).toHaveBeenCalledWith(original, moved);
+        expect(mocks.assetUpload.setFilePath).toHaveBeenCalledWith('asset', id, original, moved);
+        expect(mocks.storage.rename.mock.invocationCallOrder[0]).toBeLessThan(
+          mocks.assetUpload.setFilePath.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('should move a sidecar of an asset the same way', async () => {
+        const sidecar = { table: 'asset_file' as const, id: 'file-1', path: `${original}.xmp` };
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([sidecar]);
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === sidecar.path));
+
+        await sut.checkPartialUploads();
+
+        expect(mocks.storage.rename).toHaveBeenCalledWith(sidecar.path, `${moved}.xmp`);
+        expect(mocks.assetUpload.setFilePath).toHaveBeenCalledWith(
+          'asset_file',
+          'file-1',
+          sidecar.path,
+          `${moved}.xmp`,
+        );
+      });
+
+      // A crash between the move and the update of the row leaves the file in the upload folder already.
+      it('should only record the new path when the file is already in the upload folder', async () => {
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([{ table: 'asset', id, path: original }]);
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === moved));
+
+        await sut.checkPartialUploads();
+
+        expect(mocks.storage.rename).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.setFilePath).toHaveBeenCalledWith('asset', id, original, moved);
+      });
+
+      it('should never overwrite a file that is already at the new path', async () => {
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([{ table: 'asset', id, path: original }]);
+        mocks.storage.checkFileExists.mockResolvedValue(true);
+
+        await sut.checkPartialUploads();
+
+        expect(mocks.storage.rename).not.toHaveBeenCalled();
+        expect(mocks.assetUpload.setFilePath).not.toHaveBeenCalled();
+        expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining(moved));
+      });
+
+      it('should move the file back when the row changed meanwhile', async () => {
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([{ table: 'asset', id, path: original }]);
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === original));
+        mocks.assetUpload.setFilePath.mockResolvedValue(false);
+
+        await sut.checkPartialUploads();
+
+        expect(mocks.storage.rename).toHaveBeenLastCalledWith(moved, original);
+      });
+
+      it('should log a file that cannot be moved and still check the unfinished uploads', async () => {
+        const upload = row();
+        streamRows(mocks, [upload]);
+        mocks.assetUpload.getFilesInFolder.mockResolvedValue([{ table: 'asset', id, path: original }]);
+        mocks.storage.checkFileExists.mockImplementation((path) => Promise.resolve(path === original));
+        mocks.storage.rename.mockRejectedValueOnce(new Error('Permission denied'));
+        mocks.assetUpload.get.mockResolvedValue(record(partialPath(upload), 2 * MIB));
+        mocks.storage.stat.mockResolvedValue({ size: 2 * MIB } as Stats);
+
+        await expect(sut.checkPartialUploads()).resolves.toBeUndefined();
+
+        expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('Permission denied'));
+        expect(mocks.job.queueAll).toHaveBeenCalledWith([
+          { name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } },
+        ]);
+      });
     });
 
     describe('the partials folder', () => {
