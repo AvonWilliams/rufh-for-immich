@@ -272,7 +272,9 @@ Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.s
 
 `rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
 It removes unfinished uploads, their partial files and the folders of `rufh-partial` left empty, the `rufh` schema and,
-on databases from early pre-release builds, the fork's table and migration records in Immich's own schema.
+on databases from early pre-release builds, the fork's table and migration records in Immich's own schema. It also
+removes the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`) from Immich's stored system config, so
+standard Immich does not report them as unknown keys.
 
 ## 8. Testing as an architectural safeguard
 
