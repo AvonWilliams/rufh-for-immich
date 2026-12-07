@@ -39,7 +39,7 @@ import {
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
 import { isAssetUploadChecksumConstraint } from 'src/utils/upload-database.js';
-import { UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/utils/upload-limit.js';
+import { UPLOAD_MAX_SIZE, UPLOAD_SYNC_BYTES } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
@@ -750,7 +750,7 @@ export class AssetUploadService {
     await this.onComplete({ ...data, sharedLink: { id: link.sharedLinkId, albumId: link.albumId } });
   }
 
-  // Finishes a whole file left over by a crash during the final re-hash. The startup round-down
+  // Finishes a whole file left over by a crash during the final re-hash. The startup pass
   // (AssetUploadBootstrapService) queues this only for a file whose size already equals its stored `Upload-Length`.
   // It reuses the whole-file check and completion path of removeStaleUpload above, but without the staleness
   // filter: the file is known whole and must complete now, not after maxAgeHours.
@@ -1159,17 +1159,15 @@ export class AssetUploadService {
   private pipe(req: Readable, writeStream: Writable, size: number, maxBytes?: number) {
     const guard = { tooLarge: false };
     let receivedLength = 0;
-    // Sync the file at each rollback boundary as the part arrives. `flush: true` only syncs when the stream closes,
-    // so a part that is still arriving can lose everything written since the last close on a host crash, and the
-    // startup round-down would then keep a tail that never reached the disk. Write callbacks run in order, so once a
-    // sync resolves every byte written up to that point is durable. The interval is the span the startup pass
-    // discards. A sync that is slower than the data can leave more than that unproven; the checksum at completion
-    // catches it rather than storing bad bytes.
+    // Sync the file every UPLOAD_SYNC_BYTES as the part arrives. `flush: true` only syncs when the stream closes, so a
+    // part that is still arriving could lose everything written since the last close on a host crash. Write callbacks
+    // run in order, so once a sync resolves every byte written up to that point is durable. A sync that is slower than
+    // the data can leave more unproven; the checksum at completion catches it rather than storing bad bytes.
     let written = 0;
     let synced = 0;
     let syncing = false;
     const syncIfDue = () => {
-      if (syncing || Math.floor(written / UPLOAD_ROLLBACK_BYTES) <= Math.floor(synced / UPLOAD_ROLLBACK_BYTES)) {
+      if (syncing || Math.floor(written / UPLOAD_SYNC_BYTES) <= Math.floor(synced / UPLOAD_SYNC_BYTES)) {
         return;
       }
       const upTo = written;

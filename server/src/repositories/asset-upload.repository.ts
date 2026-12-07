@@ -401,8 +401,8 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  // Iterates every unfinished upload at startup. The round-down uses it to recover a torn tail from a crash mid-PATCH
-  // and to queue the finalise job for a file that is already whole.
+  // Iterates every unfinished upload at startup. The startup pass uses it to seed the partial-bytes gauge and to queue
+  // the finalise job for a file that is already whole.
   @GenerateSql({ params: [], stream: true })
   streamAll() {
     return this.db.selectFrom('rufh.asset_upload as asset_upload').select(['id', 'ownerId']).stream();

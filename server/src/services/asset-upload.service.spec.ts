@@ -3354,8 +3354,8 @@ describe(AssetUploadService.name, () => {
   });
 
   // finaliseUpload finishes a whole file left over by a crash during the final re-hash. Unlike removeStaleUpload it
-  // has no staleness filter and never deletes a file that is not whole (the startup round-down already handled the
-  // torn tail); a not-whole file is skipped, left for the client to finish.
+  // has no staleness filter and never deletes a file that is not whole (a torn tail is found by the checksum at
+  // completion); a not-whole file is skipped, left for the client to finish.
   // The jobs complete a guest's upload only through a link that can still take it.
   describe('guest uploads completed by a job', () => {
     const assetId = factory.uuid();
@@ -3569,7 +3569,7 @@ describe(AssetUploadService.name, () => {
 
   // Telemetry for the resumable-upload lifecycle. The partial-bytes gauge is an up/down counter seeded at bootstrap
   // (asset-upload-bootstrap.service.spec.ts) and adjusted here: +on start, -on completion and -on cancel. The
-  // counters cover resumes, checksum mismatches and the bootstrap round-downs/cutoffs.
+  // counters cover resumes, checksum mismatches and the bootstrap cuts to the stored size.
   describe('upload telemetry', () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;

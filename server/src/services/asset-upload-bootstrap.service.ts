@@ -7,19 +7,14 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import type { JobItem } from 'src/types.js';
-import { UPLOAD_ROLLBACK_BYTES } from 'src/utils/upload-limit.js';
 
-// Server-startup round-down of unfinished uploads. A crash mid-PATCH leaves a torn tail that the client's HEAD offset
-// can never match, and a crash during the final re-hash leaves a complete file that only the 72 h cleanup would
-// finish. On bootstrap, each `asset_upload` row's file is rounded down to a rollback boundary (under one boundary ->
-// 0) so the client can resume from a clean edge; a file already at its stored Upload-Length is left alone and queued
-// to the finalise job. Runs before the server serves requests (the AppBootstrap event is awaited in onModuleInit), and
+// Server-startup pass over unfinished uploads. A crash during the final re-hash leaves a complete file that only the
+// 72 h cleanup would finish, so a file already at its stored Upload-Length is queued to the finalise job; a file longer
+// than that is cut to it first. An unfinished file is left at its size: a tail that never reached the disk is found by
+// the checksum at completion, and the client's checksum-mismatch recovery rolls back and re-sends it. It also seeds the
+// partial-bytes gauge. Runs before the server serves requests (the AppBootstrap event is awaited in onModuleInit), and
 // only on the API worker, which owns the upload routes. Standard clients are unaffected: only `asset_upload` rows are
-// touched, never legacy partials.
-//
-// The boundary is a rollback, not a client part size (the app's parts are at most 85 MiB), and it is the same span the
-// append path fsyncs at (see UPLOAD_ROLLBACK_BYTES in `src/utils/upload-limit.ts`). If the syncs were slower than the
-// data, more can be missing; the checksum at completion finds that.
+// read, never legacy partials.
 
 @Injectable()
 export class AssetUploadBootstrapService {
@@ -34,7 +29,7 @@ export class AssetUploadBootstrapService {
   }
 
   @OnEvent({ name: 'AppBootstrap', priority: BootstrapEventPriority.UploadService, workers: [ImmichWorker.Api] })
-  async roundDownPartialUploads(): Promise<void> {
+  async checkPartialUploads(): Promise<void> {
     const jobs: JobItem[] = [];
     // Seeds the partial-bytes gauge from the rows found here. The gauge is a running up/down counter that starts at
     // zero after a restart; adding the current sum makes it correct immediately, before any upload starts or completes.
@@ -44,7 +39,7 @@ export class AssetUploadBootstrapService {
       // A row that could not be counted under the lock but still exists holds its bytes and is taken off the gauge when
       // it completes or is cancelled, so it is counted after a re-read, once.
       let counted = false;
-      // One row that cannot be locked, stat'ed or truncated must not abort AppBootstrap, which would exit the whole
+      // One row that cannot be locked, stat'ed or cut must not abort AppBootstrap, which would exit the whole
       // process and crash-loop on restart. Log it, skip it, and leave it for the cleanup.
       try {
         await this.assetUploadRepository.withUuidLock(upload.id, async () => {
@@ -75,19 +70,11 @@ export class AssetUploadBootstrapService {
             this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
             size = record.size;
           }
-          if (size === record.size) {
-            // Already whole: finish it in the background so a large re-hash does not block startup.
-            jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
+          if (size !== record.size) {
             return;
           }
-          const boundary = Math.floor(size / UPLOAD_ROLLBACK_BYTES) * UPLOAD_ROLLBACK_BYTES;
-          if (boundary === size) {
-            return;
-          }
-          // Count and log every round-down so a torn tail is not silent.
-          this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
-          this.logger.log(`Rounding down partial upload ${upload.id} from ${size} to ${boundary} bytes`);
-          await this.storageRepository.truncate(record.path, boundary);
+          // Already whole: finish it in the background so a large re-hash does not block startup.
+          jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
         });
       } catch (error: any) {
         if (!counted) {
@@ -97,7 +84,7 @@ export class AssetUploadBootstrapService {
           });
           partialBytes += current?.size ?? 0;
         }
-        this.logger.error(`Failed to round down partial upload ${upload.id}: ${error.message}`);
+        this.logger.error(`Failed to check partial upload ${upload.id}: ${error.message}`);
       }
     }
     this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
