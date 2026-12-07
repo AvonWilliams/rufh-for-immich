@@ -87,7 +87,7 @@ The same totals by area, to show that they add up:
 
 ### New files
 
-Nineteen hand-written source files, about 3,600 lines:
+Twenty hand-written source files, about 3,650 lines:
 
 | File                                                                                                                     | Lines | Purpose                                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------- |
@@ -96,7 +96,7 @@ Nineteen hand-written source files, about 3,600 lines:
 | [`src/controllers/asset-upload.controller.ts`](../server/src/controllers/asset-upload.controller.ts)                     | 397   | The HTTP routes under `/upload`.                                                             |
 | [`src/dtos/asset-upload.dto.ts`](../server/src/dtos/asset-upload.dto.ts)                                                 | 274   | Request and response schemas for those routes.                                               |
 | [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 138   | The fork's migration runner; moves the earlier layout out of Immich's migration table.       |
-| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 93    | The startup pass: the finalise queue and the partial-bytes gauge.                            |
+| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 93    | The startup pass: files into the partials folder, the finalise queue and the gauge.          |
 | [`src/commands/rufh.command.ts`](../server/src/commands/rufh.command.ts)                                                 | 85    | The `rufh-doctor` and `rufh-purge` administrative commands.                                  |
 | [`src/services/asset-upload-cli.service.ts`](../server/src/services/asset-upload-cli.service.ts)                         | 79    | The service behind those commands.                                                           |
 | [`src/utils/upload-retry.ts`](../server/src/utils/upload-retry.ts)                                                       | 76    | Retry and back-off headers, with telemetry.                                                  |
@@ -104,6 +104,7 @@ Nineteen hand-written source files, about 3,600 lines:
 | [`src/utils/upload-lock.ts`](../server/src/utils/upload-lock.ts)                                                         | 59    | Advisory lock helpers on a database connection.                                              |
 | [`src/schema/rufh-migrations/0001-CreateAssetUpload.ts`](../server/src/schema/rufh-migrations/0001-CreateAssetUpload.ts) | 44    | Creates the fork's table in the fork's schema.                                               |
 | [`src/utils/upload-mismatch.ts`](../server/src/utils/upload-mismatch.ts)                                                 | 43    | Remembers checksum mismatches so a client can recover.                                       |
+| [`src/utils/upload-path.ts`](../server/src/utils/upload-path.ts)                                                         | 40    | Where unfinished and finished files go, and the move between them.                           |
 | [`src/schema/tables/asset-upload.table.ts`](../server/src/schema/tables/asset-upload.table.ts)                           | 40    | Row type for the fork's table, and the database type that includes it.                       |
 | [`src/utils/upload-abort.ts`](../server/src/utils/upload-abort.ts)                                                       | 36    | Aborts the previous request on the same upload.                                              |
 | [`src/utils/upload-timer.ts`](../server/src/utils/upload-timer.ts)                                                       | 36    | Idle timer on request bodies.                                                                |
@@ -122,23 +123,21 @@ Twenty-five test files and test helpers, about 10,400 lines. The largest are
 [`test/medium/specs/repositories/asset-upload.repository.spec.ts`](../server/test/medium/specs/repositories/asset-upload.repository.spec.ts)
 (933), [`src/controllers/asset-upload.controller.spec.ts`](../server/src/controllers/asset-upload.controller.spec.ts)
 (754) and [`test/medium/specs/services/upload-parity.spec.ts`](../server/test/medium/specs/services/upload-parity.spec.ts)
-(688). The fork's cases for Immich's own services (storage, configuration, queue, integrity and the database lock tests)
-are in files of their own named after Immich's, such as
+(688). The fork's cases for Immich's own services (storage, configuration, queue and the database lock tests) are in
+files of their own named after Immich's, such as
 [`storage.repository.upload.spec.ts`](../server/src/repositories/storage.repository.upload.spec.ts) and
-[`integrity.service.upload.spec.ts`](../server/test/medium/specs/services/integrity.service.upload.spec.ts), so Immich's
-spec files stay stock. Two helpers, [`test/asset-upload.utils.ts`](../server/test/asset-upload.utils.ts) and
+[`queue.service.upload.spec.ts`](../server/src/services/queue.service.upload.spec.ts), so Immich's spec files stay stock. Two helpers, [`test/asset-upload.utils.ts`](../server/test/asset-upload.utils.ts) and
 [`test/asset-upload.medium.ts`](../server/test/asset-upload.medium.ts), give the fork's tests what they need from
 Immich's test factories without changing them.
 
 Of the server lines added since Immich v3.4.2, about **98%** are in these files.
 
-### Immich files changed: source (17)
+### Immich files changed: source (16)
 
 | File                                                                                             | +/−    | Why it changes                                                                         |
 | ------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------- |
 | [`src/repositories/storage.repository.ts`](../server/src/repositories/storage.repository.ts)     | +53/−2 | New file-system methods (append, sync, truncate) and an opt-in stream buffer.          |
 | [`src/dtos/config.dto.ts`](../server/src/dtos/config.dto.ts)                                     | +38    | New configuration fields for uploads and stale-upload removal, optional with defaults. |
-| [`src/repositories/integrity.repository.ts`](../server/src/repositories/integrity.repository.ts) | +18    | Unions an unfinished upload's file into Immich's integrity queries.                    |
 | [`src/repositories/user.repository.ts`](../server/src/repositories/user.repository.ts)           | +17/−6 | Storage quota now counts reserved space.                                               |
 | [`src/enum.ts`](../server/src/enum.ts)                                                           | +13    | Upload header, job and bootstrap-order names.                                          |
 | [`src/repositories/telemetry.repository.ts`](../server/src/repositories/telemetry.repository.ts) | +10/−4 | Counters gain attributes.                                                              |
@@ -164,13 +163,12 @@ Of the server lines added since Immich v3.4.2, about **98%** are in these files.
 | [`test/utils.ts`](../server/test/utils.ts)                                                               | +6/−3 | The fork's repository in the test service factory.    |
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                     | +2    | The nightly cleanup in the expected job list.         |
 
-### Immich files changed: generated and config (3)
+### Immich files changed: generated and config (2)
 
-| File                                                                                     | +/− | Kind      | Why it changes                                 |
-| ---------------------------------------------------------------------------------------- | --- | --------- | ---------------------------------------------- |
-| [`src/queries/integrity.repository.sql`](../server/src/queries/integrity.repository.sql) | +15 | generated | Regenerated after the integrity query changed. |
-| [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql)           | +7  | generated | Regenerated after the quota query changed.     |
-| [`package.json`](../server/package.json)                                                 | +1  | config    | One dependency, `structured-headers`.          |
+| File                                                                           | +/− | Kind      | Why it changes                             |
+| ------------------------------------------------------------------------------ | --- | --------- | ------------------------------------------ |
+| [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql) | +7  | generated | Regenerated after the quota query changed. |
+| [`package.json`](../server/package.json)                                       | +1  | config    | One dependency, `structured-headers`.      |
 
 Immich's `server/Dockerfile` is unchanged. The release builds Immich's image from it first, then the fork's layer,
 [`rufh/Dockerfile`](Dockerfile), on top: the fork's web icons and the links to the fork's repository.
@@ -381,7 +379,7 @@ them blocks a release.
 | File                                                                                                                                                                                                                   | Change       | Why it is still there                                                                                                     | Plan                                                                                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | [`server/src/repositories/storage.repository.ts`](../server/src/repositories/storage.repository.ts)                                                                                                                    | +53/−2       | The append, sync and truncate methods and an opt-in stream buffer sit in Immich's storage repository.                     | Leave them: they are file-system methods like their neighbours, and the stream option keeps Immich's default for every other caller. |
-| [`server/src/repositories/user.repository.ts`](../server/src/repositories/user.repository.ts), [`server/src/repositories/integrity.repository.ts`](../server/src/repositories/integrity.repository.ts)                 | +17/−6, +18  | They change Immich's own quota and integrity queries.                                                                     | Leave them: a fork file cannot change those queries without changing Immich's behaviour.                                             |
+| [`server/src/repositories/user.repository.ts`](../server/src/repositories/user.repository.ts)                                                                                                                          | +17/−6       | It changes Immich's own quota queries.                                                                                    | Leave it: a fork file cannot change those queries without changing Immich's behaviour.                                               |
 | [`mobile/lib/services/foreground_upload.service.dart`](../mobile/lib/services/foreground_upload.service.dart)                                                                                                          | +146/−44     | One router call per asset, and stock fixes bundled with the resumable upload (per-run cancellation, live-photo ordering). | Offer the plain fixes upstream; the router call stays.                                                                               |
 | [`mobile/lib/repositories/upload.repository.dart`](../mobile/lib/repositories/upload.repository.dart)                                                                                                                  | +43/−2       | The upload result type carries fork-only states.                                                                          | Leave it: the new flags default to the standard meaning, and a second result type would add mapping code.                            |
 | [`mobile/lib/providers/app_life_cycle.provider.dart`](../mobile/lib/providers/app_life_cycle.provider.dart), [`mobile/lib/providers/backup/backup.provider.dart`](../mobile/lib/providers/backup/backup.provider.dart) | +5/−4, +4/−1 | Stock backup ordering changes that are not gated on resumable uploads.                                                    | The double-completion guard is a plain fix and should stay; decide whether the resume ordering is needed only for resumable uploads. |

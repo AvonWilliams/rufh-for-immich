@@ -190,7 +190,9 @@ Completed uploads become normal Immich assets and are handled by Immich's existi
 This distinction is important when leaving the fork.
 
 Completed media remains part of the normal Immich library. Unfinished uploads remain as records in the `rufh` schema and
-partial files in Immich's upload folder, until they are resumed, cancelled, cleaned up or purged.
+partial files in the `rufh-partial` folder of the media folder, until they are resumed, cancelled, cleaned up or purged.
+Immich's own folders hold only finished files: a completed upload is moved to the path Immich's upload gives an
+original, so Immich's integrity check never meets an unfinished file.
 
 ## 5. Compatibility strategy
 
@@ -252,8 +254,8 @@ Displays what would be removed.
 immich-admin rufh-purge --yes
 ```
 
-Removes unfinished uploads, their files inside Immich's upload folder and the RUFH database schema. A file recorded
-outside the upload folder is listed and left untouched.
+Removes unfinished uploads, their files, the `rufh-partial` folder and the RUFH database schema. A file recorded outside
+that folder and Immich's upload folder is listed and left untouched.
 
 These operations are designed to leave completed Immich media untouched.
 
@@ -267,8 +269,8 @@ against the fork's base, backs up the database and sets the server image through
 Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.sh` and starts standard Immich.
 
 `rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
-It removes unfinished uploads and their partial files, the `rufh` schema and, on databases from early pre-release builds,
-the fork's table and migration records in Immich's own schema.
+It removes unfinished uploads, their partial files and the `rufh-partial` folder, the `rufh` schema and, on databases
+from early pre-release builds, the fork's table and migration records in Immich's own schema.
 
 ## 8. Testing as an architectural safeguard
 

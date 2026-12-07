@@ -522,8 +522,8 @@ The fork stores its additional database information in the separate `rufh` schem
 own migration list. Standard Immich can therefore start against the same database without requiring the RUFH schema.
 Your completed photographs, videos and albums remain normal Immich data.
 
-If you do not purge, the `rufh` schema, its unfinished upload records and their partial files stay behind unused.
-Standard Immich does not remove them, and may list the partial files as untracked files.
+If you do not purge, the `rufh` schema, its unfinished upload records and their partial files (in the `rufh-partial`
+folder of the media folder) stay behind unused. Standard Immich does not remove them and does not look into that folder.
 
 ### Removing RUFH data completely
 
@@ -545,11 +545,12 @@ Then, if you are certain:
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-This removes unfinished uploads, their files inside Immich's upload folder and the RUFH database schema. A file recorded
-outside the upload folder is listed and left untouched. It does not remove completed photographs or videos.
+This removes unfinished uploads, their files, the `rufh-partial` folder and the RUFH database schema. A file recorded
+outside that folder and Immich's upload folder is listed and left untouched. It does not remove completed photographs or
+videos.
 
 Switch back to standard Immich immediately afterwards. Until you do, the running RUFH server cannot accept resumable
-uploads, and its storage-usage job and integrity check fail.
+uploads, and its storage-usage job fails.
 
 To inspect the fork's current data at any time:
 
@@ -573,8 +574,8 @@ remains on the server. Anything that had not yet been uploaded remains on your p
   Immich changes it. RUFH for Immich then resumes each upload from the server's offset instead of starting again.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
-- Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
-  for your largest files.
+- Unfinished uploads take real disk space in the `rufh-partial` folder of Immich's media folder until then, up to the
+  size of each file. Leave room for your largest files.
 - A server process handles at most five concurrent resumable upload requests. Additional requests receive a
   try-again-later response. A small number of very slow transfers can therefore temporarily restrict other resumable
   uploads, although the rest of Immich continues working.
