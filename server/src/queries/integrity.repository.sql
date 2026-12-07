@@ -48,14 +48,6 @@ where
     "originalPath" in $2
     or "asset_file"."path" in $3
   )
-union
-select
-  "asset_upload"."path" as "originalPath",
-  null as "encodedVideoPath"
-from
-  "rufh"."asset_upload" as "asset_upload"
-where
-  "asset_upload"."path" in $4
 
 -- IntegrityRepository.getAssetFilePathsByPaths
 select
@@ -94,13 +86,6 @@ from
   "person"
 where
   "person"."thumbnailPath" in $3
-union
-select
-  "asset_upload"."path" as "path"
-from
-  "rufh"."asset_upload" as "asset_upload"
-where
-  "asset_upload"."path" in $4
 
 -- IntegrityRepository.getAssetCount
 select

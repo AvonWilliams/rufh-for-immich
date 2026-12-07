@@ -12,7 +12,7 @@ import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 
 // The two `503` answers of the per-upload lock carry a `Retry-After` header, so that a client knows how long to wait
 // before it asks again. They are "Upload is busy, try again later" (the wait for the lock ended with the lock
-// timeout, `DatabaseRepository.acquireUuidLock`) and "Too many uploads are running, try again later" (the limit,
+// timeout, `AssetUploadRepository.acquireUuidLock`) and "Too many uploads are running, try again later" (the limit,
 // utils/upload-limit.ts). Status and body are unchanged. A request that waits behind another one for the same upload
 // gives up after the lock timeout and answers 503 with Retry-After, so that waiting requests cannot use up the
 // database connections.
@@ -47,7 +47,7 @@ export class UploadRetryAfterInterceptor implements NestInterceptor {
             return;
           }
           res.setHeader('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
-          // The two lock refusals are thrown by `DatabaseRepository.acquireUuidLock` and the per-process upload
+          // The two lock refusals are thrown by `AssetUploadRepository.acquireUuidLock` and the per-process upload
           // limit, not sent by the service, so this interceptor is the common point that sees them. Counting here
           // keeps telemetry out of `database.repository.ts`, a file every test constructs. The messages are the two
           // constants those two paths throw.

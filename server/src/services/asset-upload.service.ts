@@ -1,23 +1,35 @@
 import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import type { Response } from 'express';
 import { createHash } from 'node:crypto';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { JOBS_ASSET_PAGINATION_SIZE, UPLOAD_MAX_SIZE, UPLOAD_ROLLBACK_BYTES } from 'src/constants.js';
-import { StorageCore } from 'src/cores/storage.core.js';
+import { setTimeout } from 'node:timers/promises';
+import { JOBS_ASSET_PAGINATION_SIZE } from 'src/constants.js';
 import { AuthSharedLink } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import { GetUploadStatusDto, ResumeUploadDto, StartUploadDto, TruncateUploadDto } from 'src/dtos/asset-upload.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
-import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName, StorageFolder } from 'src/enum.js';
-import type { ArgOf } from 'src/repositories/event.repository.js';
-import { BaseService } from 'src/services/base.service.js';
+import { AssetType, ImmichWorker, JobName, JobStatus, Permission, QueueName } from 'src/enum.js';
+import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { CryptoRepository } from 'src/repositories/crypto.repository.js';
+import { EventRepository, type ArgOf } from 'src/repositories/event.repository.js';
+import { JobRepository } from 'src/repositories/job.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
+import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
+import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import type { JobItem, JobOf } from 'src/types.js';
-import { requireUploadAccess } from 'src/utils/access.js';
-import { isAssetChecksumConstraint, isAssetUploadChecksumConstraint } from 'src/utils/database.js';
+import { AccessRequest, requireAccess, requireUploadAccess } from 'src/utils/access.js';
+import { getConfig } from 'src/utils/config.js';
+import { isAssetChecksumConstraint } from 'src/utils/database.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
-import { withRetry } from 'src/utils/misc.js';
 import {
   HeldUploadRequest,
   UploadRequestRegistration,
@@ -25,13 +37,36 @@ import {
   isUploadAbortNewer,
   isUploadCompleting,
 } from 'src/utils/upload-abort.js';
+import { isAssetUploadChecksumConstraint } from 'src/utils/upload-database.js';
+import { UPLOAD_MAX_SIZE, UPLOAD_SYNC_BYTES } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES, UploadMismatches } from 'src/utils/upload-mismatch.js';
+import { getFinalUploadPath, getPartialUploadPath, moveUploadFile } from 'src/utils/upload-path.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
 
 export const MAX_RUFH_INTEROP_VERSION = 8;
 // Per-write buffer for resumable-upload streams, where a part can arrive in large pieces. Applied on this path only;
 // other writers keep the Node default.
 const UPLOAD_STREAM_BUFFER = 1024 * 1024;
+// Retries a completion step that can fail for a moment (a busy disk, a lost database connection): two more tries,
+// 100 ms apart.
+const COMPLETION_RETRIES = 2;
+const COMPLETION_RETRY_DELAY_MS = 100;
+
+async function withRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: any;
+  for (let attempt = 0; attempt <= COMPLETION_RETRIES; attempt++) {
+    try {
+      return await operation();
+    } catch (error: any) {
+      lastError = error;
+    }
+    if (attempt < COMPLETION_RETRIES) {
+      await setTimeout(COMPLETION_RETRY_DELAY_MS);
+    }
+  }
+  throw lastError;
+}
+
 type CompletionData = {
   id: string;
   path: string;
@@ -44,7 +79,42 @@ type CompletionData = {
 };
 
 @Injectable()
-export class AssetUploadService extends BaseService {
+export class AssetUploadService {
+  // The repositories are injected directly, as Immich's DatabaseBackupService does, so that Immich's BaseService does
+  // not have to carry the fork's repository.
+  constructor(
+    private readonly logger: LoggingRepository,
+    private readonly accessRepository: AccessRepository,
+    private readonly albumRepository: AlbumRepository,
+    private readonly assetRepository: AssetRepository,
+    private readonly assetUploadRepository: AssetUploadRepository,
+    private readonly configRepository: ConfigRepository,
+    private readonly cryptoRepository: CryptoRepository,
+    private readonly eventRepository: EventRepository,
+    private readonly jobRepository: JobRepository,
+    private readonly sharedLinkRepository: SharedLinkRepository,
+    private readonly storageRepository: StorageRepository,
+    private readonly systemMetadataRepository: SystemMetadataRepository,
+    private readonly telemetryRepository: TelemetryRepository,
+    private readonly websocketRepository: WebsocketRepository,
+  ) {
+    this.logger.setContext(this.constructor.name);
+  }
+
+  // The two BaseService helpers the upload uses, with the same arguments.
+  private getConfig(options: { withCache: boolean }) {
+    const repos = {
+      configRepo: this.configRepository,
+      metadataRepo: this.systemMetadataRepository,
+      logger: this.logger,
+    };
+    return getConfig(repos, options);
+  }
+
+  private requireAccess(request: AccessRequest) {
+    return requireAccess(this.accessRepository, request);
+  }
+
   // This is used to proactively abort previous requests for the same asset
   // when a new one arrives. The previous request still holds the asset lock
   // and will prevent the new request from proceeding until the previous one
@@ -147,7 +217,7 @@ export class AssetUploadService extends BaseService {
           res,
           location,
           version,
-          this.getUploadLimits(backup, started.updatedAt, await this.databaseRepository.now()),
+          this.getUploadLimits(backup, started.updatedAt, await this.assetUploadRepository.now()),
         );
         // A second resumable start answers 409 with the address and the current offset, so a client that lost the
         // first answer (for example because the interim 104 did not pass a proxy such as Cloudflare) can find and
@@ -163,8 +233,8 @@ export class AssetUploadService extends BaseService {
     // The id of a new upload exists only after onStart, so this request cannot be put on the list before its first
     // query; from here it takes the place of an older request and aborts it (see registerRequest/confirmRequest).
     const registration = this.registerRequest(id, req);
-    this.confirmRequest(id, registration, await this.databaseRepository.now());
-    await this.databaseRepository.withUuidLock(id, async () => {
+    this.confirmRequest(id, registration, await this.assetUploadRepository.now());
+    await this.assetUploadRepository.withUuidLock(id, async () => {
       // conventional upload, check status again with lock acquired before overwriting
       if (isDuplicate) {
         // The upload is unfinished as long as its record exists.
@@ -286,8 +356,8 @@ export class AssetUploadService extends BaseService {
       this.unregisterRequest(id, registration);
       return this.sendNoUpload(auth, id, res);
     }
-    this.confirmRequest(id, registration, await this.databaseRepository.now());
-    return this.databaseRepository.withUuidLock(id, async () => {
+    this.confirmRequest(id, registration, await this.assetUploadRepository.now());
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       const completionData = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!completionData) {
         return this.sendNoUpload(auth, id, res);
@@ -432,8 +502,8 @@ export class AssetUploadService extends BaseService {
     if (!(await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id))) {
       return this.sendNoUpload(auth, assetId, res);
     }
-    this.abortExistingRequest(assetId, await this.databaseRepository.now());
-    return this.databaseRepository.withUuidLock(assetId, async () => {
+    this.abortExistingRequest(assetId, await this.assetUploadRepository.now());
+    return this.assetUploadRepository.withUuidLock(assetId, async () => {
       const upload = await this.assetUploadRepository.get(assetId, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
         return this.sendNoUpload(auth, assetId, res);
@@ -461,7 +531,7 @@ export class AssetUploadService extends BaseService {
       return this.sendNoUpload(auth, id, res);
     }
 
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // Scoped to the guest's link.
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
       if (!upload) {
@@ -476,7 +546,7 @@ export class AssetUploadService extends BaseService {
         return this.sendTargetOutOfRange(res, target, current);
       }
 
-      const now = await this.databaseRepository.now();
+      const now = await this.assetUploadRepository.now();
       const sendTruncated = () => {
         res
           .status(204)
@@ -535,7 +605,7 @@ export class AssetUploadService extends BaseService {
       res.status(404).send('Asset not found');
       return;
     }
-    const now = await this.databaseRepository.now();
+    const now = await this.assetUploadRepository.now();
     // With `x-rufh-peek: ?1` a client watches a running upload without stopping it; a plain HEAD still aborts.
     if (peek) {
       // A peek answers without the upload lock: a PATCH holds that lock while its piece arrives, so waiting for it
@@ -545,7 +615,7 @@ export class AssetUploadService extends BaseService {
       return this.sendUploadStatus(res, found, upload?.updatedAt, !upload, version, now, backup);
     }
     this.abortExistingRequest(id, now);
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // An unfinished upload is a record in `asset_upload`. When there is none, an asset with this id means the
       // upload completed (the asset keeps the id of the upload).
       const upload = await this.assetUploadRepository.get(id, auth.user.id, auth.sharedLink?.id);
@@ -612,7 +682,7 @@ export class AssetUploadService extends BaseService {
 
   @OnJob({ name: JobName.PartialAssetCleanup, queue: QueueName.BackgroundTask })
   removeStaleUpload({ id, ownerId }: JobOf<JobName.PartialAssetCleanup>): Promise<JobStatus> {
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       // Staleness is checked in the database inside the lock, with the same clock that stamps `updatedAt`. A PATCH
       // records its activity under the same lock (touch), so when the job holds the lock the time it reads is final;
       // a resume between the listing and the job run returns no row and is skipped. Doing the comparison in the
@@ -680,13 +750,13 @@ export class AssetUploadService extends BaseService {
     await this.onComplete({ ...data, sharedLink: { id: link.sharedLinkId, albumId: link.albumId } });
   }
 
-  // Finishes a whole file left over by a crash during the final re-hash. The startup round-down
+  // Finishes a whole file left over by a crash during the final re-hash. The startup pass
   // (AssetUploadBootstrapService) queues this only for a file whose size already equals its stored `Upload-Length`.
   // It reuses the whole-file check and completion path of removeStaleUpload above, but without the staleness
   // filter: the file is known whole and must complete now, not after maxAgeHours.
   @OnJob({ name: JobName.PartialAssetFinalise, queue: QueueName.BackgroundTask })
   finaliseUpload({ id, ownerId }: JobOf<JobName.PartialAssetFinalise>): Promise<JobStatus> {
-    return this.databaseRepository.withUuidLock(id, async () => {
+    return this.assetUploadRepository.withUuidLock(id, async () => {
       const upload = await this.assetUploadRepository.get(id, ownerId);
       if (!upload) {
         return JobStatus.Skipped;
@@ -730,9 +800,7 @@ export class AssetUploadService extends BaseService {
     | { id: string; path: string; isDuplicate: boolean; isComplete: boolean; updatedAt?: Date }
   > {
     const assetId = this.cryptoRepository.randomUUID();
-    const folder = StorageCore.getNestedFolder(StorageFolder.Upload, auth.user.id, assetId);
-    const extension = extname(assetData.filename);
-    const path = join(folder, `${assetId}${extension}`);
+    const path = getPartialUploadPath(auth.user.id, assetId, extname(assetData.filename));
     const type = mimeTypes.assetType(path);
 
     if (type === AssetType.Other) {
@@ -883,10 +951,18 @@ export class AssetUploadService extends BaseService {
       }
     }
     const type = mimeTypes.assetType(path);
+    // The file moves to the path of the asset before the asset row exists, and back when no asset is created, so the
+    // asset never names a file that is not there. A crash in between is undone at the next start (bootstrap service).
+    const finalPath = getFinalUploadPath(ownerId, id, extname(path));
+    await moveUploadFile(this.storageRepository, path, finalPath);
+    const moveBack = () =>
+      moveUploadFile(this.storageRepository, finalPath, path).catch((error: Error) =>
+        this.logger.error(`Failed to move upload ${id} back to ${path}: ${error.message}`),
+      );
     let isDuplicate = false;
     const asset = await withRetry(async () => {
       try {
-        return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink);
+        return await this.assetUploadRepository.complete(id, type, ownerId, sharedLink, finalPath);
       } catch (error: any) {
         // Caught here so that withRetry does not repeat a failure that cannot go away.
         if (!isAssetChecksumConstraint(error)) {
@@ -894,7 +970,13 @@ export class AssetUploadService extends BaseService {
         }
         isDuplicate = true;
       }
+    }).catch(async (error: Error) => {
+      await moveBack();
+      throw error;
     });
+    if (!asset) {
+      await moveBack();
+    }
     if (isDuplicate) {
       // A finished asset with the same checksum appeared while this upload was running (for example a legacy upload
       // of the same file). The upload is removed and the client is told "already completed". The rolled-back
@@ -945,9 +1027,9 @@ export class AssetUploadService extends BaseService {
     // committed and cannot be rolled back, so each failure is logged.
     const { livePhotoVideoHidden, ...created } = asset;
     try {
-      await withRetry(() => this.storageRepository.utimes(path, new Date(), fileModifiedAt));
+      await withRetry(() => this.storageRepository.utimes(finalPath, new Date(), fileModifiedAt));
     } catch (error: any) {
-      this.logger.error(`Failed to set the file time of ${path}: ${error.message ?? error}`);
+      this.logger.error(`Failed to set the file time of ${finalPath}: ${error.message ?? error}`);
     } finally {
       const jobData = { name: JobName.AssetExtractMetadata, data: { id, source: 'upload' } } as const;
       try {
@@ -1089,17 +1171,15 @@ export class AssetUploadService extends BaseService {
   private pipe(req: Readable, writeStream: Writable, size: number, maxBytes?: number) {
     const guard = { tooLarge: false };
     let receivedLength = 0;
-    // Sync the file at each rollback boundary as the part arrives. `flush: true` only syncs when the stream closes,
-    // so a part that is still arriving can lose everything written since the last close on a host crash, and the
-    // startup round-down would then keep a tail that never reached the disk. Write callbacks run in order, so once a
-    // sync resolves every byte written up to that point is durable. The interval is the span the startup pass
-    // discards. A sync that is slower than the data can leave more than that unproven; the checksum at completion
-    // catches it rather than storing bad bytes.
+    // Sync the file every UPLOAD_SYNC_BYTES as the part arrives. `flush: true` only syncs when the stream closes, so a
+    // part that is still arriving could lose everything written since the last close on a host crash. Write callbacks
+    // run in order, so once a sync resolves every byte written up to that point is durable. A sync that is slower than
+    // the data can leave more unproven; the checksum at completion catches it rather than storing bad bytes.
     let written = 0;
     let synced = 0;
     let syncing = false;
     const syncIfDue = () => {
-      if (syncing || Math.floor(written / UPLOAD_ROLLBACK_BYTES) <= Math.floor(synced / UPLOAD_ROLLBACK_BYTES)) {
+      if (syncing || Math.floor(written / UPLOAD_SYNC_BYTES) <= Math.floor(synced / UPLOAD_SYNC_BYTES)) {
         return;
       }
       const upTo = written;
@@ -1359,7 +1439,7 @@ export class AssetUploadService extends BaseService {
   // would answer its size, Locked and trashed ones included. A guest's own finished upload is in the link's album or
   // on the link, so it still answers.
   private async getCompletedUpload(auth: AuthDto, id: string) {
-    const asset = await this.assetRepository.getCompletionMetadata(id, auth.user.id);
+    const asset = await this.assetUploadRepository.getCompletionMetadata(id, auth.user.id);
     if (!asset || !auth.sharedLink) {
       return asset;
     }
@@ -1408,7 +1488,7 @@ export class AssetUploadService extends BaseService {
       // The caller opted in, so the file and the row stay and the answer carries the authoritative offset (the size
       // of the file on disk) for a bounded tail rollback. There is no onCancel here; that is what would delete them.
       const offset = await this.getCurrentOffset(path);
-      const now = await this.databaseRepository.now();
+      const now = await this.assetUploadRepository.now();
       this.logger.warn(`Keeping upload asset ${assetId} after a checksum mismatch`);
       res
         .status(460)

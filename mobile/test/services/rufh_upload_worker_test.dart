@@ -9,8 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/data/db/main/table/asset/rufh_upload.drift.dart';
 import 'package:immich_mobile/data/db/main/table/local/asset.drift.dart';
+import 'package:immich_mobile/data/db/rufh/database.dart';
+import 'package:immich_mobile/data/db/rufh/table/rufh_upload.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/upload_capability.model.dart';
@@ -38,22 +39,25 @@ String _sha1OfBytes(List<int> bytes) => base64Encode(sha1.convert(bytes).bytes);
 
 void main() {
   late Drift db;
+  late RufhDrift rufhDb;
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     db = Drift(drift.DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
+    rufhDb = RufhDrift(drift.DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
     await StoreService.init(storeRepository: StoreRepository(db), listenUpdates: false);
   });
 
   tearDownAll(() async {
     await Store.clear();
     await db.close();
+    await rufhDb.close();
   });
 
   setUp(() async {
     await Store.clear();
     await Store.put(StoreKey.serverEndpoint, _endpoint);
-    await db.delete(db.rufhUploadEntity).go();
+    await rufhDb.delete(rufhDb.rufhUploadEntity).go();
     await db.delete(db.localAssetEntity).go();
   });
 
@@ -78,7 +82,7 @@ void main() {
   Future<void> seedReservation(File file, {String uploadId = 'uuid-1', String? checksum}) async {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -125,7 +129,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -146,7 +150,7 @@ void main() {
 
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-1');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -178,7 +182,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -200,7 +204,7 @@ void main() {
     expect(pieces, [(0, 40), (40, 40), (80, 20)]);
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-1');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -223,7 +227,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -244,7 +248,7 @@ void main() {
 
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-share');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('1531070539'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('1531070539'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -258,7 +262,7 @@ void main() {
     final stat = await file.stat();
 
     // Seed a stored reservation at offset 40, same file (size/mtime/checksum).
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -283,7 +287,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -305,7 +309,7 @@ void main() {
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-1');
     expect(patchCount, 1); // a single PATCH from offset 40 to 99
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -322,7 +326,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -352,7 +356,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -374,7 +378,7 @@ void main() {
     expect(result.isSuccess, true);
     expect(headCount, 1); // resumed via HEAD at offset 40
     expect(postCount, 0); // the reservation was kept: no fresh create
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -389,7 +393,7 @@ void main() {
     final stat = await file.stat();
 
     // Seed a stored reservation at offset 40 for the first export.
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -430,7 +434,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -454,7 +458,7 @@ void main() {
     expect(creates, 0);
     expect(heads, 1);
     expect(patches, 1); // a single PATCH from offset 40 to 99
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -472,7 +476,7 @@ void main() {
     // The run is handed the path the cleanup deleted; the row still names the
     // upload the server holds at offset 40.
     final missing = File('${tempDir.path}/cleaned/asset.bin');
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -510,7 +514,7 @@ void main() {
 
     var reacquires = 0;
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -541,7 +545,7 @@ void main() {
     expect(headPaths.single, '/api/upload/uuid-1'); // the stored upload, not a new one
     expect(appendOffsets, [40]); // resumes from the server offset
     expect(creates, 0); // no second reservation
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -560,7 +564,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -603,7 +607,7 @@ void main() {
 
     var reacquires = 0;
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -634,7 +638,7 @@ void main() {
     expect(appendOffsets, [40]); // resumed from the server offset, same upload
     expect(creates, 0); // no second reservation
     expect(deletes, 0); // the reservation was never released
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -648,7 +652,7 @@ void main() {
     final stat = await file.stat();
 
     // The server holds all 100 bytes but never finalised the upload.
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -679,7 +683,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -703,7 +707,7 @@ void main() {
     expect(patches, hasLength(1));
     expect(patches.single.headers['upload-offset'], '100');
     expect(patches.single.headers['upload-complete'], '?1');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -717,7 +721,7 @@ void main() {
     final stat = await file.stat();
 
     // Seed a stored reservation at offset 40, same file (size/mtime/checksum).
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -753,7 +757,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -777,7 +781,7 @@ void main() {
     expect(result.remoteAssetId, 'asset-1');
     expect(patches, 2); // first PATCH dropped, retry completed from offset 40
     expect(heads, 3); // initial re-sync + dropped recovery HEAD + recovered HEAD
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -791,7 +795,7 @@ void main() {
     final stat = await file.stat();
 
     // A stale reservation (checksum mismatch) forces _discard.
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -815,7 +819,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -837,7 +841,7 @@ void main() {
     expect(result.isCancelled, true);
     // The row must survive so a later run can re-attempt the DELETE; dropping it
     // here would leak the server reservation with no local record to retry from.
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -863,7 +867,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -874,7 +878,7 @@ void main() {
     expect(result.isQuotaExceeded, false);
     expect(deletes, 2); // one retry, then give up
     expect(creates, 0);
-    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    final row = await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1');
     expect(row, isNotNull);
     expect(row!.uploadUrl, 'uuid-stale');
 
@@ -898,7 +902,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -906,7 +910,7 @@ void main() {
 
     expect(result.isDeferred, true);
     expect(creates, 0);
-    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    final row = await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1');
     expect(row?.uploadUrl, 'uuid-stale');
 
     await dir.delete(recursive: true);
@@ -935,13 +939,13 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
     final first = await runWorker(worker, file);
     expect(first.isDeferred, true);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     deleteStatus = 204;
     final second = await runWorker(worker, file);
@@ -949,7 +953,7 @@ void main() {
     expect(second.isSuccess, true);
     expect(deletePaths.last, '/api/upload/uuid-stale');
     expect(creates, 1);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -990,7 +994,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1000,7 +1004,7 @@ void main() {
     expect(deletes, 2);
     expect(truncates, 0);
     expect(creates, 0);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await dir.delete(recursive: true);
   });
@@ -1012,7 +1016,7 @@ void main() {
     await seedLocalAsset('local-1');
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: 'http://lan.immich.app/api',
@@ -1053,7 +1057,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1073,7 +1077,7 @@ void main() {
     await seedLocalAsset('local-1');
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: 'http://lan.immich.app/api',
@@ -1105,7 +1109,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1145,7 +1149,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1190,7 +1194,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1218,7 +1222,7 @@ void main() {
       return http.Response('', 404);
     });
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client, headTimeout: const Duration(milliseconds: 10)),
       headRetryDelay: const Duration(milliseconds: 1),
     );
@@ -1226,7 +1230,7 @@ void main() {
     final result = await runWorker(worker, file);
 
     expect(result.isSuccess, false);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await dir.delete(recursive: true);
   });
@@ -1238,7 +1242,7 @@ void main() {
     await seedLocalAsset('local-1');
     final server = _ScriptedClient();
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
     );
 
@@ -1248,7 +1252,7 @@ void main() {
     expect(result.isCancelled, false);
     expect(server.deletes, 0);
     expect(server.heads, 0); // no in-run HEAD retry after a stall
-    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    final row = await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1');
     expect(row?.uploadUrl, 'uuid-1');
 
     await dir.delete(recursive: true);
@@ -1259,7 +1263,7 @@ void main() {
     await seedLocalAsset('local-1');
     final server = _ScriptedClient();
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
     );
 
@@ -1277,7 +1281,7 @@ void main() {
     expect(second.remoteAssetId, 'asset-1');
     expect(server.creates, 1); // the resumed run reuses the stored id
     expect(appendOffsets.first, 40);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -1288,7 +1292,7 @@ void main() {
     await seedReservation(file, uploadId: 'uuid-1');
     final server = _ScriptedClient(checksumFirst: true);
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: server, appendStallTimeout: const Duration(milliseconds: 30)),
     );
 
@@ -1297,7 +1301,7 @@ void main() {
     expect(result.isDeferred, true);
     expect(server.deletes, 0);
     expect(server.creates, 0);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await dir.delete(recursive: true);
   });
@@ -1342,7 +1346,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1397,7 +1401,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1453,7 +1457,7 @@ void main() {
       });
 
       final worker = RufhUploadWorker(
-        uploads: db.rufhUploadRepository,
+        uploads: rufhDb.rufhUploadRepository,
         client: RufhClient(httpClient: client),
         minPieceSize: 100,
       );
@@ -1516,7 +1520,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1572,7 +1576,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1611,7 +1615,7 @@ void main() {
 
     var piece = 0;
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
       stopwatchFactory: () => _FakeStopwatch(piece++ == 0 ? const Duration(seconds: 61) : Duration.zero),
@@ -1657,7 +1661,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1695,7 +1699,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
     );
@@ -1756,7 +1760,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       minPieceSize: 100,
       stopwatchFactory: () {
@@ -1805,7 +1809,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -1837,7 +1841,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1858,7 +1862,7 @@ void main() {
 
     expect(result.isCancelled, true);
     expect(deleteCount, 0); // a pause must not release the server reservation
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -1892,7 +1896,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -1915,7 +1919,7 @@ void main() {
     expect(result.remoteAssetId, 'asset-1');
     expect(createCount, 2); // fresh create + one restart after the 460
     expect(patchCount, 2); // 460'd PATCH + the re-created upload's PATCH
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -1928,7 +1932,7 @@ void main() {
     // ignore: avoid_slow_async_io
     final stat = await file.stat();
 
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -1963,7 +1967,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -1986,7 +1990,7 @@ void main() {
     expect(result.isSuccess, false); // a busy server is not a silent success
     expect(postCount, 0); // no fresh create: the reservation was not abandoned
     expect(result.errorMessage, contains('busy'));
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // kept for a later resume
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // kept for a later resume
 
     await tempDir.delete(recursive: true);
   });
@@ -2017,7 +2021,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2080,7 +2084,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2102,7 +2106,7 @@ void main() {
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-1');
     expect(busyByOffset, {0: 4, 40: 1});
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2139,7 +2143,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2164,7 +2168,7 @@ void main() {
     expect(patches, 5);
     expect(heads, 5);
     // The reservation survives so a later run resumes via HEAD.
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2198,7 +2202,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2222,7 +2226,7 @@ void main() {
     expect(result.statusCode, 500);
     // One PATCH reaches offset 50; five more fail without passing it.
     expect(patches, 6);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2253,7 +2257,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2276,7 +2280,7 @@ void main() {
     expect(patches, 5);
     expect(result.isSuccess, false);
     expect(result.statusCode, 409);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2307,7 +2311,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2369,7 +2373,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2396,7 +2400,7 @@ void main() {
     expect(patches, 1); // the empty completing PATCH, answered 500 here
     expect(result.isSuccess, false);
     // The reservation survives so a later run can learn the outcome via HEAD.
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2440,7 +2444,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2465,7 +2469,7 @@ void main() {
     expect(deletes, 1);
     expect(posts, 2);
     expect(digests.last, 'sha=:${await _sha1Of(file)}:');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -2503,7 +2507,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2538,7 +2542,7 @@ void main() {
     await seedLocalAsset('local-1');
 
     // Seed a stored reservation whose checksum does not match the (fresh) hash.
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -2566,7 +2570,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2620,7 +2624,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file, checksum: cached);
@@ -2659,7 +2663,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       localAssets: db.localAssetRepository,
       client: RufhClient(httpClient: client),
     );
@@ -2698,7 +2702,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       localAssets: db.localAssetRepository,
       client: RufhClient(httpClient: client),
     );
@@ -2731,7 +2735,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -2754,7 +2758,7 @@ void main() {
     expect(result.isSuccess, false);
     expect(result.isDeferred, true);
     expect(result.isLegacyFallback, false);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull); // nothing reserved
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull); // nothing reserved
 
     await dir.delete(recursive: true);
   });
@@ -2784,7 +2788,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       localAssets: db.localAssetRepository,
       client: RufhClient(httpClient: client),
     );
@@ -2806,7 +2810,7 @@ void main() {
     // The still's in-flight reservation lives under plain 'local-1'. Its size
     // (999) differs from the video's (100) so, if the video keyed on the same
     // deviceAssetId, it would discard and cancel the still's upload.
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -2836,7 +2840,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2859,8 +2863,8 @@ void main() {
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-video');
     expect(deletedStill, false); // the still's reservation was not cancelled
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // still row untouched
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1:livePhotoVideo'), isNull); // video row cleared
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull); // still row untouched
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1:livePhotoVideo'), isNull); // video row cleared
 
     await tempDir.delete(recursive: true);
   });
@@ -2884,7 +2888,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2930,7 +2934,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -2987,7 +2991,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3009,7 +3013,7 @@ void main() {
     // Same answer as the legacy upload's duplicate.
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -3051,7 +3055,7 @@ void main() {
     await seedLocalAsset('local-1');
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: finalPatchDuplicateServer()),
     );
 
@@ -3073,7 +3077,7 @@ void main() {
     // The server removed upload uuid-1; the asset is the existing one.
     expect(result.isSuccess, true);
     expect(result.remoteAssetId, 'asset-9');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -3085,7 +3089,7 @@ void main() {
     await seedLocalAsset('local-1');
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: finalPatchDuplicateServer(bulkCheckStatus: 500)),
     );
 
@@ -3109,7 +3113,7 @@ void main() {
     expect(result.isSuccess, false);
     expect(result.remoteAssetId, isNull);
     expect(result.errorMessage, 'Asset already uploaded');
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -3133,7 +3137,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3158,7 +3162,7 @@ void main() {
     expect(result.statusCode, 400);
     expect(result.errorMessage, 'Quota has been exceeded!');
     expect(result.isQuotaExceeded, true);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await tempDir.delete(recursive: true);
   });
@@ -3177,7 +3181,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3212,7 +3216,7 @@ void main() {
     final stat = await file.stat();
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -3231,7 +3235,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       headRetryDelay: Duration.zero,
     );
@@ -3256,7 +3260,7 @@ void main() {
     // The route is gone, so the reservation is released with a DELETE before
     // the caller retries through the legacy uploader.
     expect(methods, ['HEAD', 'DELETE']);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
     expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.legacy);
 
     await tempDir.delete(recursive: true);
@@ -3271,7 +3275,7 @@ void main() {
     final stat = await file.stat();
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -3293,7 +3297,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3315,7 +3319,7 @@ void main() {
     // A PATCH 405 releases the reservation and drops the row too.
     expect(result.isLegacyFallback, true);
     expect(methods, ['HEAD', 'PATCH', 'DELETE']);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
     expect(UploadCapabilityService().cached()?.mode, UploadCapabilityMode.legacy);
 
     await tempDir.delete(recursive: true);
@@ -3339,7 +3343,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3387,7 +3391,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3421,7 +3425,7 @@ void main() {
     final stat = await file.stat();
     const rufh = UploadCapability(mode: UploadCapabilityMode.rufh, resumeRecover: true);
     await Store.put(StoreKey.uploadCapability, jsonEncode(rufh.toJson()));
-    await db.rufhUploadRepository.upsert(
+    await rufhDb.rufhUploadRepository.upsert(
       RufhUploadEntityCompanion.insert(
         localAssetId: 'local-1',
         server: _endpoint,
@@ -3450,7 +3454,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
 
@@ -3518,7 +3522,7 @@ void main() {
       });
 
       final worker = RufhUploadWorker(
-        uploads: db.rufhUploadRepository,
+        uploads: rufhDb.rufhUploadRepository,
         client: RufhClient(httpClient: client),
         recoveryRollbackTiers: [rollback],
       );
@@ -3530,7 +3534,7 @@ void main() {
       expect(appendLengths, [1000, rollback], reason: 'tier $rollback');
 
       await dir.delete(recursive: true);
-      await db.delete(db.rufhUploadEntity).go();
+      await rufhDb.delete(rufhDb.rufhUploadEntity).go();
     }
   });
 
@@ -3578,7 +3582,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: [10],
     );
@@ -3587,7 +3591,7 @@ void main() {
     expect(result.isSuccess, true, reason: result.errorMessage);
     expect(result.remoteAssetId, 'asset-9');
     expect(duplicateChecks, 1);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -3623,7 +3627,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -3663,7 +3667,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -3707,7 +3711,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: tiers,
     );
@@ -3758,7 +3762,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: tiers,
       headRetryDelay: Duration.zero,
@@ -3801,7 +3805,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: tiers,
     );
@@ -3848,7 +3852,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -3857,7 +3861,7 @@ void main() {
     expect(result.isSuccess, true);
     expect(deletes, 1);
     expect(creates, 1);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -3898,7 +3902,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -3945,7 +3949,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -3955,7 +3959,7 @@ void main() {
     expect(result.remoteAssetId, 'uuid-1');
     expect(deletes, 0);
     expect(creates, 0);
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -3998,7 +4002,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -4041,7 +4045,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file);
@@ -4080,7 +4084,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file);
@@ -4089,7 +4093,7 @@ void main() {
     expect(result.isSuccess, false);
     expect(deletes, 2); // one retry, then the item waits for the next run
     expect(creates, 0);
-    final row = await db.rufhUploadRepository.getByLocalAssetId('local-1');
+    final row = await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1');
     expect(row?.uploadUrl, 'uuid-1');
 
     await dir.delete(recursive: true);
@@ -4125,7 +4129,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file);
@@ -4134,7 +4138,7 @@ void main() {
     expect(result.remoteAssetId, 'uuid-1');
     expect(deletes, 1);
     expect(creates, 0); // terminal success, no replacement
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNull);
 
     await dir.delete(recursive: true);
   });
@@ -4165,7 +4169,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
     );
     final result = await runWorker(worker, file);
@@ -4173,7 +4177,7 @@ void main() {
     expect(result.isSuccess, false);
     expect(deletes, 2); // one retry
     expect(creates, 0); // never create while the old reservation may survive
-    expect(await db.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
+    expect(await rufhDb.rufhUploadRepository.getByLocalAssetId('local-1'), isNotNull);
 
     await dir.delete(recursive: true);
   });
@@ -4219,7 +4223,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       localAssets: db.localAssetRepository,
       client: RufhClient(httpClient: client),
     );
@@ -4283,7 +4287,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: tiers,
     );
@@ -4326,7 +4330,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -4372,7 +4376,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
       headRetryDelay: Duration.zero,
@@ -4419,7 +4423,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
       headRetryDelay: Duration.zero,
@@ -4470,7 +4474,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10, 100],
       headRetryDelay: Duration.zero,
@@ -4521,7 +4525,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
       headRetryDelay: Duration.zero,
@@ -4561,7 +4565,7 @@ void main() {
       return http.Response('', 404);
     });
     final workerLow = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: clientLow),
       recoveryRollbackTiers: const [1000],
     );
@@ -4570,7 +4574,7 @@ void main() {
     expect(truncatesLow, [0]);
     expect(appendsLow, [0, 0]);
     await dirLow.delete(recursive: true);
-    await db.delete(db.rufhUploadEntity).go();
+    await rufhDb.delete(rufhDb.rufhUploadEntity).go();
 
     // A 460 reporting an offset above S: min(O, S) keeps the target <= S.
     final (dirHigh, fileHigh) = await tempFile(100);
@@ -4596,7 +4600,7 @@ void main() {
       return http.Response('', 404);
     });
     final workerHigh = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: clientHigh),
       recoveryRollbackTiers: const [10],
     );
@@ -4646,7 +4650,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -4706,7 +4710,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [1000],
     );
@@ -4751,7 +4755,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: const [10],
     );
@@ -4836,7 +4840,7 @@ void main() {
     });
 
     final worker = RufhUploadWorker(
-      uploads: db.rufhUploadRepository,
+      uploads: rufhDb.rufhUploadRepository,
       client: RufhClient(httpClient: client),
       recoveryRollbackTiers: tiers,
     );

@@ -51,6 +51,8 @@ def area(path):
                          ("packages/", "API description and SDK"), ("e2e/", "End-to-end tests")):
         if path.startswith(prefix):
             return name
+    if path == "rufh/Dockerfile":
+        return "Server"
     if kind(path) == "Docs":
         return "Documentation"
     if path.startswith(".github/") or (path.startswith("rufh/") and path.endswith(".sh")):

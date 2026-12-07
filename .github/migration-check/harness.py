@@ -22,6 +22,8 @@ import zlib
 DB_CONTAINER = "rufh-migtest-db"
 SERVER_CONTAINER = "rufh-migtest-server"
 UPLOAD_VOLUME = "rufh-migtest-upload"
+# Where the fork keeps unfinished uploads; a start moves an older release's unfinished files there.
+PARTIAL_FOLDER = "rufh-partial"
 # Records that a pre-release build kept in Immich's own migration list (the old layout). A current build moves them
 # into the fork's own schema; their going away on that upgrade is the move, not a loss.
 MOVED_FORK_MIGRATIONS = {
@@ -502,8 +504,8 @@ def unfinished_files():
     return []
 
 
-def file_hashes():
-    inner = "cd /data && find upload -type f -print0 | sort -z | xargs -0 -r md5sum"
+def file_hashes(folder="upload"):
+    inner = f"cd /data && if [ -d {folder} ]; then find {folder} -type f -print0 | sort -z | xargs -0 -r md5sum; fi"
     if server_running():
         cmd = ["docker", "exec", SERVER_CONTAINER, "sh", "-c", inner]
     else:
@@ -550,6 +552,8 @@ def cmd_fingerprint(args):
         fh.write(files)
     report["filesMd5"] = hashlib.md5(files.encode()).hexdigest()
     report["fileCount"] = len([line for line in files.splitlines() if line.strip()])
+    with open(os.path.join(outdir, "partial.md5"), "w") as fh:
+        fh.write(file_hashes(PARTIAL_FOLDER))
 
     if server_running():
         proc = subprocess.run(
@@ -562,6 +566,12 @@ def cmd_fingerprint(args):
     with open(os.path.join(outdir, "fingerprint.json"), "w") as fh:
         json.dump(report, fh, indent=2)
     print(json.dumps({k: report[k] for k in ("phase", "migrationCount", "fileCount", "filesMd5")}, indent=2))
+
+
+def read_md5(path, optional=False):
+    if optional and not os.path.exists(path):
+        return {}
+    return {line.split()[1]: line.split()[0] for line in open(path) if line.strip()}
 
 
 def cmd_compare(args):
@@ -587,20 +597,23 @@ def cmd_compare(args):
             )
         result["tables"][table] = entry
 
-    b_files = {
-        line.split()[1]: line.split()[0]
-        for line in open(os.path.join(args.outdir, args.before, "files.md5"))
-        if line.strip()
-    }
-    a_files = {
-        line.split()[1]: line.split()[0]
-        for line in open(os.path.join(args.outdir, args.after, "files.md5"))
-        if line.strip()
-    }
+    b_files = read_md5(os.path.join(args.outdir, args.before, "files.md5"))
+    a_files = read_md5(os.path.join(args.outdir, args.after, "files.md5"))
+    a_partial = read_md5(os.path.join(args.outdir, args.after, "partial.md5"), optional=True)
+    removed_files = sorted(set(b_files) - set(a_files))
+    # An unfinished upload's file that left the upload tree counts as kept only when the same bytes are at the
+    # matching path in the partials folder.
+    moved = [
+        path
+        for path in removed_files
+        if path in before["unfinished"]
+        and a_partial.get(PARTIAL_FOLDER + "/" + path.removeprefix("upload/")) == b_files[path]
+    ]
     result["files"] = {
         "removed": sorted(set(b_files) - set(a_files))[:10],
         "removedCount": len(set(b_files) - set(a_files)),
-        "allRemoved": sorted(set(b_files) - set(a_files)),
+        "allRemoved": removed_files,
+        "movedToPartialFolder": moved,
         "addedFiles": sorted(set(a_files) - set(b_files))[:20],
         "addedCount": len(set(a_files) - set(b_files)),
         "changed": sorted(
@@ -629,7 +642,7 @@ def cmd_compare(args):
                 problems.append(f"{table}: {entry['removed']} row(s) removed or changed")
             if identical and entry["added"]:
                 problems.append(f"{table}: {entry['added']} row(s) added")
-        allowed = set(args.removed_file)
+        allowed = set(args.removed_file) | set(moved)
         removed = [path for path in result["files"]["allRemoved"] if path not in allowed]
         if removed:
             problems.append(f"upload tree: {len(removed)} file(s) removed")

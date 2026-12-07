@@ -1,5 +1,5 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
-import { CliService } from 'src/services/cli.service.js';
+import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
 
 // Admin commands for the resumable-upload state: report what this database keeps, and remove all of it. Returning
 // to stock Immich needs neither; they exist for checking a server and for removing every trace of the fork for good.
@@ -9,7 +9,7 @@ import { CliService } from 'src/services/cli.service.js';
   description: 'Report what the resumable-upload fork keeps in this database',
 })
 export class RufhDoctorCommand extends CommandRunner {
-  constructor(private service: CliService) {
+  constructor(private service: AssetUploadCliService) {
     super();
   }
 
@@ -46,7 +46,7 @@ export class RufhDoctorCommand extends CommandRunner {
   description: 'Remove everything the resumable-upload fork keeps: unfinished uploads, their files and its schema',
 })
 export class RufhPurgeCommand extends CommandRunner {
-  constructor(private service: CliService) {
+  constructor(private service: AssetUploadCliService) {
     super();
   }
 
@@ -71,11 +71,11 @@ export class RufhPurgeCommand extends CommandRunner {
         `Removed ${result.uploads} unfinished upload(s), ${result.filesRemoved} file(s) and the "rufh" schema.`,
       );
       console.log(
-        'A fork server that is still running now fails on resumable uploads, the storage usage job and the integrity ' +
-          'check: switch it to the standard image, or restart it to start the fork afresh.',
+        'A fork server that is still running now fails on resumable uploads and the storage usage job: switch it to ' +
+          'the standard image, or restart it to start the fork afresh.',
       );
       for (const path of result.skipped) {
-        console.log(`Not deleted (outside the upload folder): ${path}`);
+        console.log(`Not deleted (outside the fork's folders, or a photo uses it): ${path}`);
       }
     } catch (error) {
       console.error(error);

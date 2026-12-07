@@ -60,12 +60,12 @@ We were deliberately cautious about how these changes would be reviewed and main
 Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
 forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
 could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's
-database repository and in the Android application's upload service, where the app chooses between the resumable and the
-standard upload.
+storage repository, which gains the file methods an upload needs, and in the Android application's upload service, which
+hands each upload to our router.
 
-Of Immich's own source files, about 32 change: around 24 on the server and 8 in the application. About 88% of the source
-lines we added are in some 26 new files that standard Immich does not have, and about 92% once the tests are counted.
-Counting tests, generated files, configuration and documentation as well, about 73 of Immich's files change and about 107
+Of Immich's own source files, about 25 change: around 17 on the server and 8 in the application. About 94% of the source
+lines we added are in some 32 new files that standard Immich does not have, and about 98% once the tests are counted.
+Counting tests, generated files, configuration and documentation as well, about 53 of Immich's files change and about 127
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
 
@@ -491,6 +491,12 @@ the proxy's request limit will still fail.
 A new release may apply Immich migrations. After that, the previous release may no longer start against the database;
 going back then means restoring the backup.
 
+Going back to `rufh-v30` or older after this release has run: an upload that was unfinished at the switch has its
+file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in that
+folder. It works from there, and the next start of this release or a later one moves it into Immich's upload folder.
+`rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses: they remove only the unfinished uploads'
+files and the folders left empty, and list anything else they leave in `rufh-partial`.
+
 ## Leaving the fork
 
 Returning to standard Immich is designed to be straightforward.
@@ -527,8 +533,8 @@ The fork stores its additional database information in the separate `rufh` schem
 own migration list. Standard Immich can therefore start against the same database without requiring the RUFH schema.
 Your completed photographs, videos and albums remain normal Immich data.
 
-If you do not purge, the `rufh` schema, its unfinished upload records and their partial files stay behind unused.
-Standard Immich does not remove them, and may list the partial files as untracked files.
+If you do not purge, the `rufh` schema, its unfinished upload records and their partial files (in the `rufh-partial`
+folder of the media folder) stay behind unused. Standard Immich does not remove them and does not look into that folder.
 
 ### Removing RUFH data completely
 
@@ -550,11 +556,12 @@ Then, if you are certain:
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-This removes unfinished uploads, their files inside Immich's upload folder and the RUFH database schema. A file recorded
-outside the upload folder is listed and left untouched. It does not remove completed photographs or videos.
+This removes unfinished uploads, their files, the folders of `rufh-partial` left empty and the RUFH database schema. A
+file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and left untouched. It does
+not remove completed photographs or videos.
 
 Switch back to standard Immich immediately afterwards. Until you do, the running RUFH server cannot accept resumable
-uploads, and its storage-usage job and integrity check fail.
+uploads, and its storage-usage job fails.
 
 To inspect the fork's current data at any time:
 
@@ -578,8 +585,8 @@ remains on the server. Anything that had not yet been uploaded remains on your p
   Immich changes it. RUFH for Immich then resumes each upload from the server's offset instead of starting again.
 - An unfinished upload holds its allocated storage quota until it completes, is cancelled or is cleaned up after 72
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
-- Unfinished uploads take real disk space in Immich's upload folder until then, up to the size of each file. Leave room
-  for your largest files.
+- Unfinished uploads take real disk space in the `rufh-partial` folder of Immich's media folder until then, up to the
+  size of each file. Leave room for your largest files.
 - A server process handles at most five concurrent resumable upload requests. Additional requests receive a
   try-again-later response. A small number of very slow transfers can therefore temporarily restrict other resumable
   uploads, although the rest of Immich continues working.

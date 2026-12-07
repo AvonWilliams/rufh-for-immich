@@ -32,3 +32,9 @@ export interface AssetUploadTable {
   // Written by the `updated_at()` trigger function; nothing reads it.
   updateId: Generated<string>;
 }
+
+// The fork's table, added to Immich's database type with `db.withTables<RufhTables>()` where a query needs it, so that
+// Immich's own `DB` interface (schema/index.ts) stays unchanged.
+export type RufhTables = {
+  'rufh.asset_upload': AssetUploadTable;
+};

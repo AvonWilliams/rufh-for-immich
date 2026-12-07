@@ -1,16 +1,24 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { sql, type Insertable, type Kysely, type SqlBool } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
+import { DummyValue, GenerateSql } from 'src/decorators.js';
+import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+import { AssetUploadTable, RufhTables } from 'src/schema/tables/asset-upload.table.js';
+import { LEGACY_RUFH_MIGRATIONS } from 'src/utils/rufh-schema.js';
 import {
   UPLOAD_MAX_OPEN_PER_LINK,
   UPLOAD_MAX_OPEN_PER_USER,
   UPLOAD_MAX_RESERVED_BYTES_PER_LINK,
   UPLOAD_MAX_RESERVED_BYTES_PER_USER,
-} from 'src/constants.js';
-import { DummyValue, GenerateSql } from 'src/decorators.js';
-import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
-import { DB } from 'src/schema/index.js';
-import { AssetUploadTable } from 'src/schema/tables/asset-upload.table.js';
+  createUploadLockLimit,
+} from 'src/utils/upload-limit.js';
+import { releaseUploadLockIfHeld } from 'src/utils/upload-lock.js';
+
+// The longest a request waits for an upload lock; see `acquireUuidLock`.
+const UUID_LOCK_TIMEOUT = '10s';
+const POSTGRES_LOCK_NOT_AVAILABLE = '55P03';
 
 // Whether the shared link an upload was started through can still take an upload: the link exists, has not expired
 // (database clock), still allows uploads and, for an album link, its album is not deleted. A row whose link was
@@ -52,7 +60,21 @@ const DEFAULT_UPLOAD_CAPS: UploadCaps = {
 // size and its links appear together or not at all.
 @Injectable()
 export class AssetUploadRepository {
-  constructor(@InjectKysely() private db: Kysely<DB>) {}
+  private readonly limitUploadLocks = createUploadLockLimit();
+  private typedDb?: Kysely<DB & RufhTables>;
+
+  constructor(
+    @InjectKysely() private kysely: Kysely<DB>,
+    private logger: LoggingRepository,
+  ) {
+    this.logger.setContext(AssetUploadRepository.name);
+  }
+
+  // Immich's database type with the fork's table added, built on first use.
+  private get db() {
+    this.typedDb ??= this.kysely.withTables<RufhTables>();
+    return this.typedDb;
+  }
 
   // Reserves the full declared size against the quota when the upload starts, not when it completes, so uploads that
   // all pass an initial check cannot overrun the quota together. The conditional UPDATE increments the usage only
@@ -220,10 +242,23 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
+  // `originalPath` is where the service has moved the file for the asset.
   @GenerateSql({
-    params: [DummyValue.UUID, AssetType.Image, DummyValue.UUID, { albumId: DummyValue.UUID, id: DummyValue.UUID }],
+    params: [
+      DummyValue.UUID,
+      AssetType.Image,
+      DummyValue.UUID,
+      { albumId: DummyValue.UUID, id: DummyValue.UUID },
+      DummyValue.STRING,
+    ],
   })
-  complete(id: string, type: AssetType, ownerId: string, sharedLink?: { albumId?: string | null; id: string }) {
+  complete(
+    id: string,
+    type: AssetType,
+    ownerId: string,
+    sharedLink: { albumId?: string | null; id: string } | undefined,
+    originalPath: string,
+  ) {
     return this.db.transaction().execute(async (tx) => {
       // Deleting the row first makes a second call a no-op; scoped to the owner.
       const upload = await tx
@@ -268,7 +303,7 @@ export class AssetUploadRepository {
           libraryId: null,
           checksum: upload.checksum,
           checksumAlgorithm: ChecksumAlgorithm.sha1File,
-          originalPath: upload.path,
+          originalPath,
           originalFileName: upload.originalFileName,
           fileCreatedAt: upload.fileCreatedAt,
           fileModifiedAt: upload.fileModifiedAt,
@@ -338,6 +373,66 @@ export class AssetUploadRepository {
     });
   }
 
+  // Points the upload at the new place of its file (see AssetUploadBootstrapService).
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING] })
+  async setPath(id: string, ownerId: string, path: string): Promise<void> {
+    await this.db
+      .updateTable('rufh.asset_upload as asset_upload')
+      .set({ path })
+      .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
+      .execute();
+  }
+
+  // The finished files that Immich's tables place under `folder` (a path ending in a separator): asset originals, and
+  // the files of `asset_file`, such as a sidecar written next to its original. See AssetUploadBootstrapService.
+  @GenerateSql({ params: [DummyValue.STRING] })
+  async getFilesInFolder(folder: string) {
+    const originals = await this.db
+      .selectFrom('asset')
+      .select(['id', 'originalPath as path'])
+      .where(sql<boolean>`starts_with("originalPath", ${folder})`)
+      .execute();
+    const files = await this.db
+      .selectFrom('asset_file')
+      .select(['id', 'path'])
+      .where(sql<boolean>`starts_with("path", ${folder})`)
+      .execute();
+    return [
+      ...originals.map((file) => ({ table: 'asset' as const, ...file })),
+      ...files.map((file) => ({ table: 'asset_file' as const, ...file })),
+    ];
+  }
+
+  // Points a finished file at its new place, only while its row still names the old one; false when it does not.
+  @GenerateSql({ params: ['asset', DummyValue.UUID, DummyValue.STRING, DummyValue.STRING] })
+  async setFilePath(table: 'asset' | 'asset_file', id: string, from: string, to: string): Promise<boolean> {
+    const result =
+      table === 'asset'
+        ? await this.db
+            .updateTable('asset')
+            .set({ originalPath: to })
+            .where('id', '=', id)
+            .where('originalPath', '=', from)
+            .executeTakeFirst()
+        : await this.db
+            .updateTable('asset_file')
+            .set({ path: to })
+            .where('id', '=', id)
+            .where('path', '=', from)
+            .executeTakeFirst();
+    return Number(result.numUpdatedRows) > 0;
+  }
+
+  // Whether an asset, or a file of one, uses the path. The purge never deletes such a file.
+  @GenerateSql({ params: [DummyValue.STRING] })
+  async isAssetFile(path: string): Promise<boolean> {
+    const { rows } = await sql<{ used: boolean }>`
+      SELECT exists(SELECT 1 FROM "asset" WHERE "originalPath" = ${path})
+        OR exists(SELECT 1 FROM "asset_file" WHERE "path" = ${path}) AS "used"`.execute(this.db);
+    return rows[0].used;
+  }
+
   // Records that data arrived for the upload; `updatedAt` is its time of last activity.
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
   async touch(id: string, ownerId: string): Promise<void> {
@@ -366,10 +461,158 @@ export class AssetUploadRepository {
     );
   }
 
-  // Iterates every unfinished upload at startup. The round-down uses it to recover a torn tail from a crash mid-PATCH
-  // and to queue the finalise job for a file that is already whole.
+  // The upload service uses this to answer a request for an upload whose `asset_upload` record is gone because it
+  // already became an asset.
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
+  getCompletionMetadata(assetId: string, ownerId: string) {
+    return this.db
+      .selectFrom('asset')
+      .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+      .select(['originalPath as path', 'fileModifiedAt', 'createdAt', 'checksum', 'fileSizeInByte as size'])
+      .where('id', '=', assetId)
+      .where('ownerId', '=', ownerId)
+      .executeTakeFirst();
+  }
+
+  // Iterates every unfinished upload at startup. The startup pass uses it to seed the partial-bytes gauge and to queue
+  // the finalise job for a file that is already whole.
   @GenerateSql({ params: [], stream: true })
   streamAll() {
     return this.db.selectFrom('rufh.asset_upload as asset_upload').select(['id', 'ownerId']).stream();
+  }
+
+  // The database clock, for timestamps that must agree across API processes. The upload service stamps the start time
+  // of a request and the abort time of its successor from this one clock, so a difference between the clocks of two
+  // hosts cannot make an abort compare wrong.
+  @GenerateSql()
+  async now(): Promise<Date> {
+    const { rows } = await sql<{ now: Date }>`SELECT now() AS "now"`.execute(this.db);
+    return rows[0].now;
+  }
+
+  // At most UPLOAD_LOCK_LIMIT callers of this process hold or wait for an upload lock; one more gets 503 at once. Each
+  // caller keeps a pooled connection and needs a second one for its queries, so a few of them would stall the whole
+  // pool for every client. The limit: utils/upload-limit.ts. The value is provisional.
+  withUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
+    return this.limitUploadLocks(() => this.withUnlimitedUuidLock(uuid, callback));
+  }
+
+  private async withUnlimitedUuidLock<R>(uuid: string, callback: () => Promise<R>): Promise<R> {
+    let res;
+    await this.db.connection().execute(async (connection) => {
+      // Acquire outside the try block: a lock that was not taken must not be released.
+      await this.acquireUuidLock(uuid, connection);
+      try {
+        res = await callback();
+      } finally {
+        await this.releaseUuidLock(uuid, connection);
+      }
+    });
+
+    return res as R;
+  }
+
+  // Bounds the wait for the per-upload lock. Every waiter holds a pooled database connection, so requests retrying
+  // behind one stuck or slow upload could use up the whole pool and take the server down. After the timeout the
+  // request answers 503 and the client retries. The timeout value is provisional; 10s can also be hit legitimately
+  // while another request hashes a very large file under the lock.
+  private async acquireUuidLock(uuid: string, connection: Kysely<DB>): Promise<void> {
+    await sql`SELECT set_config('lock_timeout', ${UUID_LOCK_TIMEOUT}, false)`.execute(connection);
+    try {
+      await sql`SELECT pg_advisory_lock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
+    } catch (error) {
+      if ((error as { code?: string })?.code === POSTGRES_LOCK_NOT_AVAILABLE) {
+        // The one log line of this timeout; the query log skips its dump: utils/upload-lock.ts.
+        this.logger.warn(`Upload ${uuid} is busy: gave up waiting for its lock after ${UUID_LOCK_TIMEOUT}`);
+        // Postgres can grant the lock at the moment it cancels the wait, leaving the connection to go back to the pool
+        // holding it. Give it back here, on the same connection, if this session holds it; utils/upload-lock.ts.
+        await releaseUploadLockIfHeld(uuid, connection);
+        throw new ServiceUnavailableException('Upload is busy, try again later');
+      }
+      throw error;
+    } finally {
+      // the connection goes back to the pool, do not leave the timeout on it
+      await sql`RESET lock_timeout`.execute(connection);
+    }
+  }
+
+  private async releaseUuidLock(uuid: string, connection: Kysely<DB>): Promise<void> {
+    await sql`SELECT pg_advisory_unlock(uuid_hash_extended(${uuid}, 0))`.execute(connection);
+  }
+
+  // What the fork has left in this database, for `immich-admin rufh-doctor` and `rufh-purge`. Works on any layout:
+  // the old one (records in Immich's track, table in public), the new one, or none.
+  async getRufhState() {
+    const { rows } = await sql<{
+      legacyRecords: number;
+      legacyTable: boolean;
+      forkSchema: boolean;
+      forkTable: boolean;
+    }>`
+      SELECT
+        (SELECT count(*)::int FROM "kysely_migrations" WHERE "name" IN (${sql.join(LEGACY_RUFH_MIGRATIONS)})) AS "legacyRecords",
+        to_regclass('public.asset_upload') IS NOT NULL AS "legacyTable",
+        to_regnamespace('rufh') IS NOT NULL AS "forkSchema",
+        to_regclass('rufh.asset_upload') IS NOT NULL AS "forkTable"`.execute(this.db);
+    const state = rows[0];
+
+    let migrations: string[] = [];
+    if (state.forkSchema) {
+      const { rows: tracked } = await sql<{ found: boolean }>`
+        SELECT to_regclass('rufh.rufh_migrations') IS NOT NULL AS "found"`.execute(this.db);
+      if (tracked[0].found) {
+        const { rows: names } = await sql<{ name: string }>`
+          SELECT "name" FROM "rufh"."rufh_migrations" ORDER BY "name"`.execute(this.db);
+        migrations = names.map(({ name }) => name);
+      }
+    }
+
+    type Upload = { id: string; ownerId: string; path: string; size: string | number; createdAt: Date };
+    let uploads: Upload[] = [];
+    if (state.forkTable) {
+      uploads = await this.db
+        .selectFrom('rufh.asset_upload as asset_upload')
+        .select(['id', 'ownerId', 'path', 'size', 'createdAt'])
+        .orderBy('createdAt')
+        .execute();
+    } else if (state.legacyTable && state.legacyRecords > 0) {
+      // The old layout keeps them in public until this build starts once and moves the table
+      const { rows: legacy } = await sql<Upload>`
+        SELECT "id", "ownerId", "path", "size", "createdAt" FROM "public"."asset_upload" ORDER BY "createdAt"`.execute(
+        this.db,
+      );
+      uploads = legacy;
+    }
+
+    return { ...state, migrations, uploads };
+  }
+
+  // Removes the fork's schema, with its migration records; nothing in Immich's own schema is touched. Answers false
+  // and removes nothing when the table holds an upload that is not in `exceptIds`, or when a lock is taken right now.
+  // Every table that the drop needs is locked first and without waiting: the server's own statements take these locks
+  // in different orders, so a drop that waited for one while it held another could deadlock with an upload.
+  async dropRufhSchema(exceptIds: string[]): Promise<boolean> {
+    try {
+      return await this.db.transaction().execute(async (tx) => {
+        const { rows: found } = await sql<{ table: boolean }>`
+          SELECT to_regclass('rufh.asset_upload') IS NOT NULL AS "table"`.execute(tx);
+        if (found[0].table) {
+          await sql`LOCK TABLE "public"."user", "public"."shared_link", "rufh"."asset_upload"
+            IN ACCESS EXCLUSIVE MODE NOWAIT`.execute(tx);
+          const { rows } = await sql<{ count: number }>`SELECT count(*)::int AS "count" FROM "rufh"."asset_upload"
+            WHERE NOT ("id" = ANY(${exceptIds}::uuid[]))`.execute(tx);
+          if (rows[0].count > 0) {
+            return false;
+          }
+        }
+        await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
+        return true;
+      });
+    } catch (error: any) {
+      if (error.code === '55P03') {
+        return false;
+      }
+      throw error;
+    }
   }
 }

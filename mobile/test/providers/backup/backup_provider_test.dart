@@ -88,27 +88,6 @@ void main() {
       expect(notifier.state.backupCount, 1);
     });
 
-    test('a quota abort does not poison the next start', () async {
-      // A quota rejection aborts the run by completing its cancel token (the service's
-      // _abortRun). Restarting must not complete that token a second time.
-      mockCounts(total: 2, remainder: 2);
-      final runTokens = <Completer<void>>[];
-      when(() => foregroundUploadService.uploadCandidates(any(), any(), callbacks: any(named: 'callbacks'))).thenAnswer((
-        invocation,
-      ) async {
-        runTokens.add(invocation.positionalArguments[1] as Completer<void>);
-      });
-
-      await notifier.startForegroundBackup('user-1');
-      runTokens.single.complete();
-
-      await expectLater(notifier.startForegroundBackup('user-1'), completes);
-      await expectLater(notifier.startForegroundBackup('user-1'), completes);
-      verify(
-        () => foregroundUploadService.uploadCandidates(any(), any(), callbacks: any(named: 'callbacks')),
-      ).called(3);
-    });
-
     test('a drifted counter state heals at run start', () async {
       mockCounts(total: 91, remainder: 7);
       notifier.state = notifier.state.copyWith(totalCount: 91, backupCount: 103, remainderCount: -12);

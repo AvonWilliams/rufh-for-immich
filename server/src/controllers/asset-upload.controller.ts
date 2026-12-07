@@ -1,4 +1,17 @@
-import { Controller, Delete, Head, HttpCode, HttpStatus, Options, Param, Patch, Post, Req, Res } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Delete,
+  Head,
+  HttpCode,
+  HttpStatus,
+  Options,
+  Param,
+  Patch,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBody,
@@ -15,6 +28,7 @@ import {
   ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import { type Request, type Response } from 'express';
+import z from 'zod';
 import {
   GetUploadStatusDto,
   Header,
@@ -27,9 +41,18 @@ import { type AuthDto } from 'src/dtos/auth.dto.js';
 import { ImmichHeader, Permission } from 'src/enum.js';
 import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
-import { validateSyncOrReject } from 'src/utils/request.js';
 import { UploadRetryAfter } from 'src/utils/upload-retry.js';
 import { UUIDParamDto } from 'src/validation.js';
+
+// The upload routes read their headers from the request, so they are validated here rather than by a parameter pipe.
+// A bad header answers with the same 400 body as the global validation pipe (src/middleware/global-validation.pipe.ts).
+function validateSyncOrReject<T>(cls: { schema: z.ZodType<T> }, obj: unknown): T {
+  const result = cls.schema.safeParse(obj);
+  if (result.success) {
+    return result.data;
+  }
+  throw new BadRequestException({ message: 'Validation failed', errors: result.error.issues });
+}
 
 const apiInteropVersion = {
   name: Header.InteropVersion,

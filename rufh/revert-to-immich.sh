@@ -8,14 +8,20 @@
 #   rufh/revert-to-immich.sh --yes      removes it
 #
 # It removes:
-#   - every unfinished resumable upload, and its partial file in Immich's upload folder;
+#   - every unfinished resumable upload, and its partial file: in the fork's `rufh-partial` folder of the media
+#     folder, or in Immich's upload folder for an upload that an older fork build started;
+#   - the folders of `rufh-partial` left empty. A file there that is not an unfinished upload's is never deleted: after
+#     a rollback to rufh-v30 or older mid-upload, a photo that the older server completed keeps its original there
+#     (this fork moves it into the upload folder when it starts again); such files are listed;
 #   - the fork's `rufh` schema (the current layout);
-#   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds).
+#   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds);
+#   - the fork's settings in Immich's system config (`backup.upload`, `nightlyTasks.removeStaleUploads`), which standard
+#     Immich would otherwise report as unknown keys at every start.
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
 #
 # Options:
 #   --yes                     make the changes (without it, nothing is changed)
-#   --keep-files              leave the partial files on disk (they are listed)
+#   --keep-files              leave the partial files and the `rufh-partial` folders on disk (the files are listed)
 #   --env-file FILE           Immich's .env (default ./.env); gives DB_USERNAME, DB_DATABASE_NAME and UPLOAD_LOCATION
 #   --db-container NAME       the database container (default immich_postgres)
 #   --db-user NAME            overrides DB_USERNAME (default postgres)
@@ -95,19 +101,23 @@ sql 'SELECT 1' >/dev/null || die "cannot reach database $DB_NAME as $DB_USER in 
 [ "$(sql "SELECT to_regclass('public.kysely_migrations') IS NOT NULL")" = t ] \
   || die "$DB_NAME in $DB_CONTAINER is not an Immich database"
 
+# Whether Immich's stored system config still holds a setting only the fork knows.
+FORK_SETTINGS="EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
+  AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))"
 LEGACY="'1792998482788-AddAssetUploadTable','1793045122648-AddAssetUploadVisibility','1794048433474-AddAssetUploadSharedLink','1794700000000-AddAssetUploadMetadata'"
 state=$(sql "SELECT
   (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) || ' ' ||
   (to_regclass('public.asset_upload') IS NOT NULL) || ' ' ||
   (to_regnamespace('rufh') IS NOT NULL) || ' ' ||
-  (to_regclass('rufh.asset_upload') IS NOT NULL)")
-read -r legacy_records legacy_table fork_schema fork_table <<< "$state"
+  (to_regclass('rufh.asset_upload') IS NOT NULL) || ' ' ||
+  ($FORK_SETTINGS)")
+read -r legacy_records legacy_table fork_schema fork_table fork_settings <<< "$state"
 
 # A public.asset_upload table is the fork's only when the fork's migration records are there too.
 legacy=0
 [ "$legacy_records" -gt 0 ] && legacy=1
 
-if [ "$legacy" = 0 ] && [ "$fork_schema" = false ]; then
+if [ "$legacy" = 0 ] && [ "$fork_schema" = false ] && [ "$fork_settings" = false ]; then
   echo "Nothing of the fork is left in $DB_NAME. Standard Immich can start on it."
   if [ "$legacy_table" = true ]; then
     echo "A table public.asset_upload exists without the fork's migration records, so it is not treated as the fork's"
@@ -158,14 +168,14 @@ check_upload_location() {
   fi
 }
 
-# The path of an upload file inside the media folder, and only when it is a file named after its id inside the upload
-# folder. Prints nothing for any other path.
+# The path of an upload file inside the media folder, and only when it is a file named after its id inside the fork's
+# partials folder or the upload folder. Prints nothing for any other path.
 media_path() {
   local id=$1 path=$2 media rel medias=(/data /usr/src/app/upload)
   [ -n "$MEDIA_LOCATION" ] && medias=("$MEDIA_LOCATION")
   for media in "${medias[@]}"; do
     media=${media%/}
-    case "$path" in "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
+    case "$path" in "$media"/rufh-partial/* | "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
     case "/$rel/" in */../*|*/./*) return 0 ;; esac
     case "$(basename "$rel")" in "$id"*) ;; *) return 0 ;; esac
     printf '%s\n' "$rel"
@@ -209,7 +219,7 @@ plan() {
       for rel in "${rels[@]}"; do echo "    $UPLOAD_LOCATION/$rel (could not be checked)"; done
     fi
   fi
-  for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
+  for path in "${outside[@]}"; do echo "    $path (not in the partials or upload folder: left alone)"; done
 }
 
 [ -z "$UPLOAD_LOCATION" ] || check_upload_location
@@ -220,9 +230,14 @@ if [ "$legacy" = 1 ]; then
   echo "- old layout: $legacy_records fork migration record(s) in Immich's list will be removed"
   [ "$legacy_table" = true ] && echo "- old layout: the table public.asset_upload will be dropped"
 fi
+[ "$fork_settings" = true ] \
+  && echo "- the fork's settings in Immich's system config (backup.upload, nightlyTasks.removeStaleUploads): will be removed"
 echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
+if [ -n "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
+  echo "- the empty folders of $UPLOAD_LOCATION/rufh-partial (the fork's unfinished files): will be deleted"
+fi
 
 [ "$PROBE_FAILED" = 0 ] || die "could not look into the upload location $UPLOAD_LOCATION; nothing was changed"
 if [ "$UPLOADS" -gt 0 ] && [ -z "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
@@ -251,6 +266,12 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;"
 fi
+# Immich stores only the settings that differ from its defaults, so a section left empty goes too.
+settings_sql="UPDATE public.system_metadata SET value = value #- '{backup,upload}' #- '{nightlyTasks,removeStaleUploads}'
+  WHERE key = 'system-config';
+UPDATE public.system_metadata SET value = value - 'backup' WHERE key = 'system-config' AND value -> 'backup' = '{}';
+UPDATE public.system_metadata SET value = value - 'nightlyTasks'
+  WHERE key = 'system-config' AND value -> 'nightlyTasks' = '{}';"
 removed_rows=
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
@@ -261,6 +282,7 @@ LOCK TABLE $locks IN ACCESS EXCLUSIVE MODE NOWAIT;
 $(upload_query);
 DROP SCHEMA IF EXISTS rufh CASCADE;
 $legacy_sql
+$settings_sql
 COMMIT;
 SQL
   ); then
@@ -273,7 +295,7 @@ SQL
   cat "$err" >&2
   # A connection lost after COMMIT reports an error for a change that was made: look before saying which.
   left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-    (to_regnamespace('rufh') IS NOT NULL)::int" 2>/dev/null) || left=unknown
+    (to_regnamespace('rufh') IS NOT NULL)::int + ($FORK_SETTINGS)::int" 2>/dev/null) || left=unknown
   if [ "$left" = 0 ]; then
     echo "The database change was committed although psql reported an error; the uploads to remove are read again." >&2
     removed_rows=$rows
@@ -286,7 +308,8 @@ done
 # From here on the database has been changed.
 die_changed() { echo "STOP: $*" >&2; exit 2; }
 left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-  (to_regnamespace('rufh') IS NOT NULL)::int") || die_changed "the database was changed but could not be checked"
+  (to_regnamespace('rufh') IS NOT NULL)::int + ($FORK_SETTINGS)::int") \
+  || die_changed "the database was changed but could not be checked"
 [ "$left" = 0 ] || die_changed "the database was changed but something of the fork is still in it"
 
 # Drops any listed upload whose path a finished photo or video owns by now (the list read before the transaction, in
@@ -336,6 +359,18 @@ if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
     exit 3
   fi
   removed=${#files[@]}
+fi
+# Only the folders left empty: a file still in rufh-partial is not an unfinished upload's (a photo may use it).
+if [ "$KEEP_FILES" = 0 ] && [ -n "$UPLOAD_LOCATION" ]; then
+  left_over=$(in_media "" '[ -d /media/rufh-partial ] || exit 0
+    find /media/rufh-partial -depth -type d -empty -delete
+    [ -d /media/rufh-partial ] && find /media/rufh-partial -type f | sed "s#^/media/##"; exit 0') \
+    || left_over="(could not look into rufh-partial)"
+  if [ -n "$left_over" ]; then
+    echo
+    echo "Left in place in rufh-partial (not unfinished uploads; a photo may use them):"
+    while IFS= read -r f; do printf '    %s/%s\n' "$UPLOAD_LOCATION" "$f"; done <<< "$left_over"
+  fi
 fi
 echo
 echo "Removed $UPLOADS unfinished upload(s), $removed partial file(s) and the fork's database objects."

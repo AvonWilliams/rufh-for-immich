@@ -1,6 +1,7 @@
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  AssetFileType,
   AssetMetadataKey,
   AssetStatus,
   AssetType,
@@ -13,8 +14,11 @@ import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { BaseService } from 'src/services/base.service.js';
-import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/upload-database.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -26,7 +30,7 @@ const setup = (db?: Kysely<DB>) => {
     real: [],
     mock: [LoggingRepository],
   });
-  return { ctx, sut: ctx.get(AssetUploadRepository) };
+  return { ctx, sut: newMediumAssetUploadRepository(ctx.database) };
 };
 
 const newUpload = (ownerId: string) => {
@@ -79,6 +83,7 @@ const newLinkRow = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) 
 
 const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
   const rows = await ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select('id')
     .where('ownerId', '=', ownerId)
@@ -89,6 +94,7 @@ const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: strin
 // The `streamStale` tests later in this file count every row, so each cap test takes its rows away.
 const removeAll = async (sut: AssetUploadRepository, ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
   const rows = await ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select('id')
     .where('ownerId', '=', ownerId)
@@ -368,6 +374,7 @@ describe(AssetUploadRepository.name, () => {
       await ctx.database.deleteFrom('shared_link').where('id', '=', sharedLink.id).execute();
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
@@ -416,6 +423,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
@@ -425,13 +433,25 @@ describe(AssetUploadRepository.name, () => {
   });
 
   describe('complete', () => {
+    // The service moves the file out of the partials folder first and passes the path it moved it to.
+    it('should create the asset at the path it is given, not at the path of the unfinished file', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const upload = { ...newUpload(user.id), path: `/data/rufh-partial/${user.id}/ab/cd/photo.jpg` };
+      await sut.create(upload);
+
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id, undefined, '/data/upload/final.jpg');
+
+      expect(asset).toMatchObject({ id: upload.id, originalPath: '/data/upload/final.jpg' });
+    });
+
     it('should turn the upload into an asset and keep the reserved quota', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = { ...newUpload(user.id), isFavorite: true, iCloudId: 'icloud-1' };
       await sut.create(upload);
 
-      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       expect(asset).toMatchObject({
         id: upload.id,
@@ -475,7 +495,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = { ...newUpload(user.id), visibility: AssetVisibility.Hidden };
       await sut.create(upload);
 
-      const asset = await sut.complete(upload.id, AssetType.Video, user.id);
+      const asset = await sut.complete(upload.id, AssetType.Video, user.id, undefined, upload.path);
 
       expect(asset).toMatchObject({ id: upload.id, visibility: AssetVisibility.Hidden });
       const stored = await ctx.database
@@ -493,13 +513,14 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select('visibility')
         .where('id', '=', upload.id)
         .executeTakeFirstOrThrow();
       expect(row).toEqual({ visibility: AssetVisibility.Timeline });
 
-      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       expect(asset).toMatchObject({ id: upload.id, visibility: AssetVisibility.Timeline });
     });
@@ -510,7 +531,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image, user.id);
+      await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       const metadata = await ctx.database
         .selectFrom('asset_metadata')
@@ -525,11 +546,13 @@ describe(AssetUploadRepository.name, () => {
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
       await sut.create(upload);
-      await sut.complete(upload.id, AssetType.Image, user.id);
+      await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       // Completing twice must not create or charge anything a second time.
-      await expect(sut.complete(upload.id, AssetType.Image, user.id)).resolves.toBeUndefined();
-      await expect(sut.complete(randomUUID(), AssetType.Image, user.id)).resolves.toBeUndefined();
+      await expect(sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path)).resolves.toBeUndefined();
+      await expect(
+        sut.complete(randomUUID(), AssetType.Image, user.id, undefined, '/data/upload/missing.jpg'),
+      ).resolves.toBeUndefined();
       await expect(countAssets(ctx, user.id)).resolves.toBe(1);
       await expect(getQuota(ctx, user.id)).resolves.toBe(upload.size);
     });
@@ -542,7 +565,7 @@ describe(AssetUploadRepository.name, () => {
       // A standard (non-resumable) upload of the same file finished in the meantime.
       await ctx.newAsset({ ownerId: user.id, checksum: upload.checksum });
 
-      await expect(sut.complete(upload.id, AssetType.Image, user.id)).rejects.toMatchObject({
+      await expect(sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path)).rejects.toMatchObject({
         constraint_name: ASSET_CHECKSUM_CONSTRAINT,
       });
 
@@ -559,7 +582,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image, user.id, { id: randomUUID(), albumId: album.id });
+      await sut.complete(upload.id, AssetType.Image, user.id, { id: randomUUID(), albumId: album.id }, upload.path);
 
       const albumAssets = await ctx.database
         .selectFrom('album_asset')
@@ -580,7 +603,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = newUpload(user.id);
       await sut.create(upload);
 
-      await sut.complete(upload.id, AssetType.Image, user.id, { id: sharedLink.id, albumId: null });
+      await sut.complete(upload.id, AssetType.Image, user.id, { id: sharedLink.id, albumId: null }, upload.path);
 
       const linkAssets = await ctx.database
         .selectFrom('shared_link_asset')
@@ -601,7 +624,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Timeline });
 
-      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id, livePhotoVideoHidden: true });
       await expect(getVisibility()).resolves.toEqual({ visibility: AssetVisibility.Hidden });
@@ -619,7 +642,7 @@ describe(AssetUploadRepository.name, () => {
       const upload = { ...newUpload(user.id), livePhotoVideoId: video.id };
       await sut.create(upload);
 
-      const asset = await sut.complete(upload.id, AssetType.Image, user.id);
+      const asset = await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       expect(asset).toMatchObject({ id: upload.id, livePhotoVideoId: video.id, livePhotoVideoHidden: false });
       const { visibility } = await ctx.database
@@ -641,8 +664,10 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(first);
       await sut.create(second);
 
-      await expect(sut.complete(first.id, AssetType.Image, user.id)).resolves.toMatchObject({ livePhotoVideoId: null });
-      await expect(sut.complete(second.id, AssetType.Image, user.id)).resolves.toMatchObject({
+      await expect(sut.complete(first.id, AssetType.Image, user.id, undefined, first.path)).resolves.toMatchObject({
+        livePhotoVideoId: null,
+      });
+      await expect(sut.complete(second.id, AssetType.Image, user.id, undefined, second.path)).resolves.toMatchObject({
         livePhotoVideoId: null,
       });
 
@@ -671,7 +696,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
       queries.length = 0;
 
-      await sut.complete(upload.id, AssetType.Image, user.id);
+      await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       expect(queries).toEqual(
         expect.arrayContaining([
@@ -853,12 +878,14 @@ describe(AssetUploadRepository.name, () => {
       await sut.create({ ...upload, createdAt, updatedAt: createdAt });
 
       await ctx.database
+        .withTables<RufhTables>()
         .updateTable('rufh.asset_upload as asset_upload')
         .set({ isFavorite: true })
         .where('id', '=', upload.id)
         .execute();
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['isFavorite', 'createdAt', 'updatedAt'])
         .where('id', '=', upload.id)
@@ -891,6 +918,57 @@ describe(AssetUploadRepository.name, () => {
     });
   });
 
+  describe('files of finished assets in a folder', () => {
+    it('should list the originals and asset files under the folder, and only those', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset: inside } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial/u/a.jpg' });
+      const { asset: outside } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial-x/b.jpg' });
+      await ctx.newAssetFile({ assetId: outside.id, type: AssetFileType.Sidecar, path: '/data/rufh-partial/u/b.xmp' });
+
+      const files = await sut.getFilesInFolder('/data/rufh-partial/');
+
+      expect(files).toEqual(
+        expect.arrayContaining([
+          { table: 'asset', id: inside.id, path: '/data/rufh-partial/u/a.jpg' },
+          { table: 'asset_file', id: expect.any(String), path: '/data/rufh-partial/u/b.xmp' },
+        ]),
+      );
+      expect(files).toHaveLength(2);
+    });
+
+    it('should set the new path only while the row still names the old one', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id, originalPath: '/data/rufh-partial/u/c.jpg' });
+
+      await expect(sut.setFilePath('asset', asset.id, '/data/other.jpg', '/data/upload/c.jpg')).resolves.toBe(false);
+      await expect(
+        sut.setFilePath('asset', asset.id, '/data/rufh-partial/u/c.jpg', '/data/upload/c.jpg'),
+      ).resolves.toBe(true);
+      await expect(sut.isAssetFile('/data/upload/c.jpg')).resolves.toBe(true);
+      await expect(sut.isAssetFile('/data/rufh-partial/u/c.jpg')).resolves.toBe(false);
+    });
+  });
+
+  describe('setPath', () => {
+    it('should point only the given upload of the owner at the new path', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { user: other } = await ctx.newUser();
+      const upload = newUpload(user.id);
+      const untouched = newUpload(user.id);
+      await sut.create(upload);
+      await sut.create(untouched);
+
+      await sut.setPath(upload.id, other.id, '/data/elsewhere.jpg');
+      await sut.setPath(upload.id, user.id, '/data/rufh-partial/moved.jpg');
+
+      await expect(sut.get(upload.id, user.id)).resolves.toMatchObject({ path: '/data/rufh-partial/moved.jpg' });
+      await expect(sut.get(untouched.id, user.id)).resolves.toMatchObject({ path: untouched.path });
+    });
+  });
+
   describe('touch', () => {
     it('should set updatedAt to now and take the upload out of the stale ones', async () => {
       const { ctx, sut } = setup();
@@ -910,6 +988,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.touch(upload.id, user.id);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['createdAt', 'updatedAt'])
         .where('id', '=', upload.id)

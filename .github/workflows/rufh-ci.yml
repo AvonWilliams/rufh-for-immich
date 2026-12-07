@@ -175,7 +175,8 @@ jobs:
           RUFH_E2E_SKIP_JXL_DERIVATIVES: '1'
         run: |
           mise exec -- pnpm exec vitest run --config vitest.config.ts \
-            src/specs/server/api/asset-upload.e2e-spec.ts
+            src/specs/server/api/asset-upload.e2e-spec.ts \
+            src/specs/server/api/asset-upload.rufh.e2e-spec.ts
 
       - name: Server log on failure
         if: failure()

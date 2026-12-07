@@ -52,16 +52,6 @@ describe(QueueService.name, () => {
         { name: JobName.PartialAssetCleanupQueueAll },
       ]);
     });
-
-    it('should not queue the stale partial upload cleanup when it is disabled', async () => {
-      mocks.systemMetadata.get.mockResolvedValue({ nightlyTasks: { removeStaleUploads: false } });
-
-      await sut.handleNightlyJobs();
-
-      expect(mocks.job.queueAll).toHaveBeenCalledWith(
-        expect.not.arrayContaining([{ name: JobName.PartialAssetCleanupQueueAll }]),
-      );
-    });
   });
 
   describe('getAllJobStatus', () => {

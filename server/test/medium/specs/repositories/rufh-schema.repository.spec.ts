@@ -1,5 +1,6 @@
 import { Kysely, sql } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { DatabaseRepository } from 'src/repositories/database.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -145,7 +146,7 @@ describe('fork schema layout', () => {
     await sql`INSERT INTO "rufh"."asset_upload"
       ("ownerId", "checksum", "size", "path", "originalFileName", "fileCreatedAt", "fileModifiedAt")
       VALUES (${ownerId}, ${randomBytes(20)}, 1234, '/data/upload/x.jpg', 'x.jpg', now(), now())`.execute(db);
-    const repository = new DatabaseRepository(db, LoggingRepository.create(), new ConfigRepository());
+    const repository = new AssetUploadRepository(db, LoggingRepository.create());
 
     await expect(repository.getRufhState()).resolves.toEqual(
       expect.objectContaining({
@@ -179,7 +180,7 @@ describe('fork schema layout', () => {
     await toLegacyLayout(db);
     const ownerId = await newOwner(db);
     await insertLegacyUpload(db, ownerId);
-    const repository = new DatabaseRepository(db, LoggingRepository.create(), new ConfigRepository());
+    const repository = new AssetUploadRepository(db, LoggingRepository.create());
 
     const state = await repository.getRufhState();
 

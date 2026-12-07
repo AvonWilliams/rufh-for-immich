@@ -8,5 +8,7 @@ upload folder, switch between images, and compare before with after. Every conta
 - `harness.py`: the API client and the comparison. Python standard library only.
 - `static_checks.py`: checks of the migration files across releases.
 - `summary.py`: turns a comparison into the table in the job summary.
+- `test_harness.py`: tests of the comparison, run by hand with
+  `python3 -m unittest discover -s .github/migration-check`.
 
 For a local run, set `MIGTEST_OUT` and `MIGTEST_IMAGE_DIR` to a disk with room. `run.sh down` removes everything.
