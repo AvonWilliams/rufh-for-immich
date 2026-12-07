@@ -255,7 +255,9 @@ immich-admin rufh-purge --yes
 ```
 
 Removes unfinished uploads, their files, the `rufh-partial` folder and the RUFH database schema. A file recorded outside
-that folder and Immich's upload folder is listed and left untouched.
+that folder and Immich's upload folder is listed and left untouched. The folder is deleted whole: a photo that a server
+older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its original there and loses it. This
+is a known, accepted limitation of rolling back mid-upload.
 
 These operations are designed to leave completed Immich media untouched.
 

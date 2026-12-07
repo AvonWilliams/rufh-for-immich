@@ -486,6 +486,12 @@ the proxy's request limit will still fail.
 A new release may apply Immich migrations. After that, the previous release may no longer start against the database;
 going back then means restoring the backup.
 
+Going back to `rufh-v30` or older after this release has run: an upload that was unfinished at the switch has its
+file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in that
+folder. `rufh-purge` and `revert-to-immich.sh` delete the whole folder, and with it such a photo's original; the photo
+then remains in the library without its file. Before going back, let backups finish or stop them; after going back and
+before purging or reverting, upload such photos again from the phone.
+
 ## Leaving the fork
 
 Returning to standard Immich is designed to be straightforward.
@@ -576,6 +582,8 @@ remains on the server. Anything that had not yet been uploaded remains on your p
   hours of inactivity (the default, set by `backup.upload.maxAgeHours`).
 - Unfinished uploads take real disk space in the `rufh-partial` folder of Immich's media folder until then, up to the
   size of each file. Leave room for your largest files.
+- After going back to `rufh-v30` or older mid-upload, a photo that the older server completes keeps its original in
+  `rufh-partial`, and a later purge or revert deletes it (see [Upgrading to a new release](#upgrading-to-a-new-release)).
 - A server process handles at most five concurrent resumable upload requests. Additional requests receive a
   try-again-later response. A small number of very slow transfers can therefore temporarily restrict other resumable
   uploads, although the rest of Immich continues working.

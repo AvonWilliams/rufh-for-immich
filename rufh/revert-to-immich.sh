@@ -10,7 +10,8 @@
 # It removes:
 #   - every unfinished resumable upload, and its partial file: in the fork's `rufh-partial` folder of the media
 #     folder, or in Immich's upload folder for an upload that an older fork build started;
-#   - the `rufh-partial` folder itself;
+#   - the `rufh-partial` folder itself, whole. After a rollback to rufh-v30 or older mid-upload, a photo that the older
+#     server completed keeps its original there and loses it (a known, documented limitation);
 #   - the fork's `rufh` schema (the current layout);
 #   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds).
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
