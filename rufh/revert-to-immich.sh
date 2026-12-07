@@ -14,7 +14,9 @@
 #     a rollback to rufh-v30 or older mid-upload, a photo that the older server completed keeps its original there
 #     (this fork moves it into the upload folder when it starts again); such files are listed;
 #   - the fork's `rufh` schema (the current layout);
-#   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds).
+#   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds);
+#   - the fork's settings in Immich's system config (`backup.upload`, `nightlyTasks.removeStaleUploads`), which standard
+#     Immich would otherwise report as unknown keys at every start.
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
 #
 # Options:
@@ -99,19 +101,23 @@ sql 'SELECT 1' >/dev/null || die "cannot reach database $DB_NAME as $DB_USER in 
 [ "$(sql "SELECT to_regclass('public.kysely_migrations') IS NOT NULL")" = t ] \
   || die "$DB_NAME in $DB_CONTAINER is not an Immich database"
 
+# Whether Immich's stored system config still holds a setting only the fork knows.
+FORK_SETTINGS="EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
+  AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))"
 LEGACY="'1792998482788-AddAssetUploadTable','1793045122648-AddAssetUploadVisibility','1794048433474-AddAssetUploadSharedLink','1794700000000-AddAssetUploadMetadata'"
 state=$(sql "SELECT
   (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) || ' ' ||
   (to_regclass('public.asset_upload') IS NOT NULL) || ' ' ||
   (to_regnamespace('rufh') IS NOT NULL) || ' ' ||
-  (to_regclass('rufh.asset_upload') IS NOT NULL)")
-read -r legacy_records legacy_table fork_schema fork_table <<< "$state"
+  (to_regclass('rufh.asset_upload') IS NOT NULL) || ' ' ||
+  ($FORK_SETTINGS)")
+read -r legacy_records legacy_table fork_schema fork_table fork_settings <<< "$state"
 
 # A public.asset_upload table is the fork's only when the fork's migration records are there too.
 legacy=0
 [ "$legacy_records" -gt 0 ] && legacy=1
 
-if [ "$legacy" = 0 ] && [ "$fork_schema" = false ]; then
+if [ "$legacy" = 0 ] && [ "$fork_schema" = false ] && [ "$fork_settings" = false ]; then
   echo "Nothing of the fork is left in $DB_NAME. Standard Immich can start on it."
   if [ "$legacy_table" = true ]; then
     echo "A table public.asset_upload exists without the fork's migration records, so it is not treated as the fork's"
@@ -224,6 +230,8 @@ if [ "$legacy" = 1 ]; then
   echo "- old layout: $legacy_records fork migration record(s) in Immich's list will be removed"
   [ "$legacy_table" = true ] && echo "- old layout: the table public.asset_upload will be dropped"
 fi
+[ "$fork_settings" = true ] \
+  && echo "- the fork's settings in Immich's system config (backup.upload, nightlyTasks.removeStaleUploads): will be removed"
 echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
@@ -258,6 +266,12 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;"
 fi
+# Immich stores only the settings that differ from its defaults, so a section left empty goes too.
+settings_sql="UPDATE public.system_metadata SET value = value #- '{backup,upload}' #- '{nightlyTasks,removeStaleUploads}'
+  WHERE key = 'system-config';
+UPDATE public.system_metadata SET value = value - 'backup' WHERE key = 'system-config' AND value -> 'backup' = '{}';
+UPDATE public.system_metadata SET value = value - 'nightlyTasks'
+  WHERE key = 'system-config' AND value -> 'nightlyTasks' = '{}';"
 removed_rows=
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
@@ -268,6 +282,7 @@ LOCK TABLE $locks IN ACCESS EXCLUSIVE MODE NOWAIT;
 $(upload_query);
 DROP SCHEMA IF EXISTS rufh CASCADE;
 $legacy_sql
+$settings_sql
 COMMIT;
 SQL
   ); then
@@ -280,7 +295,7 @@ SQL
   cat "$err" >&2
   # A connection lost after COMMIT reports an error for a change that was made: look before saying which.
   left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-    (to_regnamespace('rufh') IS NOT NULL)::int" 2>/dev/null) || left=unknown
+    (to_regnamespace('rufh') IS NOT NULL)::int + ($FORK_SETTINGS)::int" 2>/dev/null) || left=unknown
   if [ "$left" = 0 ]; then
     echo "The database change was committed although psql reported an error; the uploads to remove are read again." >&2
     removed_rows=$rows
@@ -293,7 +308,8 @@ done
 # From here on the database has been changed.
 die_changed() { echo "STOP: $*" >&2; exit 2; }
 left=$(sql "SELECT (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) +
-  (to_regnamespace('rufh') IS NOT NULL)::int") || die_changed "the database was changed but could not be checked"
+  (to_regnamespace('rufh') IS NOT NULL)::int + ($FORK_SETTINGS)::int") \
+  || die_changed "the database was changed but could not be checked"
 [ "$left" = 0 ] || die_changed "the database was changed but something of the fork is still in it"
 
 # Drops any listed upload whose path a finished photo or video owns by now (the list read before the transaction, in
