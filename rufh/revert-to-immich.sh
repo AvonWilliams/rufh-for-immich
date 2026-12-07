@@ -8,14 +8,16 @@
 #   rufh/revert-to-immich.sh --yes      removes it
 #
 # It removes:
-#   - every unfinished resumable upload, and its partial file in Immich's upload folder;
+#   - every unfinished resumable upload, and its partial file: in the fork's `rufh-partial` folder of the media
+#     folder, or in Immich's upload folder for an upload that an older fork build started;
+#   - the `rufh-partial` folder itself;
 #   - the fork's `rufh` schema (the current layout);
 #   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds).
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
 #
 # Options:
 #   --yes                     make the changes (without it, nothing is changed)
-#   --keep-files              leave the partial files on disk (they are listed)
+#   --keep-files              leave the partial files and the `rufh-partial` folder on disk (the files are listed)
 #   --env-file FILE           Immich's .env (default ./.env); gives DB_USERNAME, DB_DATABASE_NAME and UPLOAD_LOCATION
 #   --db-container NAME       the database container (default immich_postgres)
 #   --db-user NAME            overrides DB_USERNAME (default postgres)
@@ -27,7 +29,7 @@
 #
 # Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 2 the database was changed
 # but the result could not be checked (the message says what to look at); 3 the database was reverted but some
-# partial files could not be deleted (they are listed).
+# partial files, or the `rufh-partial` folder, could not be deleted (they are listed).
 
 set -euo pipefail
 
@@ -158,14 +160,14 @@ check_upload_location() {
   fi
 }
 
-# The path of an upload file inside the media folder, and only when it is a file named after its id inside the upload
-# folder. Prints nothing for any other path.
+# The path of an upload file inside the media folder, and only when it is a file named after its id inside the fork's
+# partials folder or the upload folder. Prints nothing for any other path.
 media_path() {
   local id=$1 path=$2 media rel medias=(/data /usr/src/app/upload)
   [ -n "$MEDIA_LOCATION" ] && medias=("$MEDIA_LOCATION")
   for media in "${medias[@]}"; do
     media=${media%/}
-    case "$path" in "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
+    case "$path" in "$media"/rufh-partial/* | "$media"/upload/*) rel=${path#"$media"/} ;; *) continue ;; esac
     case "/$rel/" in */../*|*/./*) return 0 ;; esac
     case "$(basename "$rel")" in "$id"*) ;; *) return 0 ;; esac
     printf '%s\n' "$rel"
@@ -209,7 +211,7 @@ plan() {
       for rel in "${rels[@]}"; do echo "    $UPLOAD_LOCATION/$rel (could not be checked)"; done
     fi
   fi
-  for path in "${outside[@]}"; do echo "    $path (not in the upload folder: left alone)"; done
+  for path in "${outside[@]}"; do echo "    $path (not in the partials or upload folder: left alone)"; done
 }
 
 [ -z "$UPLOAD_LOCATION" ] || check_upload_location
@@ -223,6 +225,9 @@ fi
 echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
+if [ -n "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
+  echo "- the folder $UPLOAD_LOCATION/rufh-partial (the fork's unfinished files), if present: will be deleted"
+fi
 
 [ "$PROBE_FAILED" = 0 ] || die "could not look into the upload location $UPLOAD_LOCATION; nothing was changed"
 if [ "$UPLOADS" -gt 0 ] && [ -z "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
@@ -336,6 +341,14 @@ if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
     exit 3
   fi
   removed=${#files[@]}
+fi
+# The fork's own folder: nothing in it belongs to Immich.
+if [ "$KEEP_FILES" = 0 ] && [ -n "$UPLOAD_LOCATION" ] \
+  && ! in_media "" 'rm -rf /media/rufh-partial && [ ! -e /media/rufh-partial ]'; then
+  echo
+  echo "The fork's database objects are removed, but the folder $UPLOAD_LOCATION/rufh-partial could not be deleted." >&2
+  echo "Delete it by hand. Standard Immich can start on this database." >&2
+  exit 3
 fi
 echo
 echo "Removed $UPLOADS unfinished upload(s), $removed partial file(s) and the fork's database objects."
