@@ -8,7 +8,6 @@ import { EventRepository } from 'src/repositories/event.repository.js';
 import { IntegrityRepository } from 'src/repositories/integrity.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
@@ -27,7 +26,7 @@ const setup = () => {
   return newMediumService(IntegrityService, {
     database: defaultDatabase,
     real: [IntegrityRepository, AssetRepository, ConfigRepository, SystemMetadataRepository, UserRepository],
-    mock: [LoggingRepository, EventRepository, StorageRepository, JobRepository, ResourceRepository],
+    mock: [LoggingRepository, EventRepository, StorageRepository, JobRepository],
   });
 };
 
