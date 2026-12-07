@@ -10,15 +10,16 @@
 # It removes:
 #   - every unfinished resumable upload, and its partial file: in the fork's `rufh-partial` folder of the media
 #     folder, or in Immich's upload folder for an upload that an older fork build started;
-#   - the `rufh-partial` folder itself, whole. After a rollback to rufh-v30 or older mid-upload, a photo that the older
-#     server completed keeps its original there and loses it (a known, documented limitation);
+#   - the folders of `rufh-partial` left empty. A file there that is not an unfinished upload's is never deleted: after
+#     a rollback to rufh-v30 or older mid-upload, a photo that the older server completed keeps its original there
+#     (this fork moves it into the upload folder when it starts again); such files are listed;
 #   - the fork's `rufh` schema (the current layout);
 #   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds).
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
 #
 # Options:
 #   --yes                     make the changes (without it, nothing is changed)
-#   --keep-files              leave the partial files and the `rufh-partial` folder on disk (the files are listed)
+#   --keep-files              leave the partial files and the `rufh-partial` folders on disk (the files are listed)
 #   --env-file FILE           Immich's .env (default ./.env); gives DB_USERNAME, DB_DATABASE_NAME and UPLOAD_LOCATION
 #   --db-container NAME       the database container (default immich_postgres)
 #   --db-user NAME            overrides DB_USERNAME (default postgres)
@@ -30,7 +31,7 @@
 #
 # Exit status: 0 done (or nothing to do, or a dry run); 1 stopped, the database unchanged; 2 the database was changed
 # but the result could not be checked (the message says what to look at); 3 the database was reverted but some
-# partial files, or the `rufh-partial` folder, could not be deleted (they are listed).
+# partial files could not be deleted (they are listed).
 
 set -euo pipefail
 
@@ -227,7 +228,7 @@ echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
 if [ -n "$UPLOAD_LOCATION" ] && [ "$KEEP_FILES" = 0 ]; then
-  echo "- the folder $UPLOAD_LOCATION/rufh-partial (the fork's unfinished files), if present: will be deleted"
+  echo "- the empty folders of $UPLOAD_LOCATION/rufh-partial (the fork's unfinished files): will be deleted"
 fi
 
 [ "$PROBE_FAILED" = 0 ] || die "could not look into the upload location $UPLOAD_LOCATION; nothing was changed"
@@ -343,13 +344,17 @@ if [ "$KEEP_FILES" = 0 ] && [ "${#files[@]}" -gt 0 ]; then
   fi
   removed=${#files[@]}
 fi
-# The fork's own folder: nothing in it belongs to Immich.
-if [ "$KEEP_FILES" = 0 ] && [ -n "$UPLOAD_LOCATION" ] \
-  && ! in_media "" 'rm -rf /media/rufh-partial && [ ! -e /media/rufh-partial ]'; then
-  echo
-  echo "The fork's database objects are removed, but the folder $UPLOAD_LOCATION/rufh-partial could not be deleted." >&2
-  echo "Delete it by hand. Standard Immich can start on this database." >&2
-  exit 3
+# Only the folders left empty: a file still in rufh-partial is not an unfinished upload's (a photo may use it).
+if [ "$KEEP_FILES" = 0 ] && [ -n "$UPLOAD_LOCATION" ]; then
+  left_over=$(in_media "" '[ -d /media/rufh-partial ] || exit 0
+    find /media/rufh-partial -depth -type d -empty -delete
+    [ -d /media/rufh-partial ] && find /media/rufh-partial -type f | sed "s#^/media/##"; exit 0') \
+    || left_over="(could not look into rufh-partial)"
+  if [ -n "$left_over" ]; then
+    echo
+    echo "Left in place in rufh-partial (not unfinished uploads; a photo may use them):"
+    while IFS= read -r f; do printf '    %s/%s\n' "$UPLOAD_LOCATION" "$f"; done <<< "$left_over"
+  fi
 fi
 echo
 echo "Removed $UPLOADS unfinished upload(s), $removed partial file(s) and the fork's database objects."

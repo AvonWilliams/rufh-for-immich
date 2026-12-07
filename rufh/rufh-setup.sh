@@ -311,7 +311,7 @@ do_uninstall() {
     --upload-location "${mount%%|*}" --media-location "${mount#*|}" || status=$?
   case "$status" in
     0) ;;
-    3) echo "The database is reverted; the partial files or the folder listed above are left for you to delete." ;;
+    3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
     2)
       echo "STOP: the database was changed but its state could not be checked (see the message above). The server is" >&2
       echo "stopped and was not started again." >&2
