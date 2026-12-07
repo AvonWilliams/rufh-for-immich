@@ -55,12 +55,12 @@ We were deliberately cautious about how these changes would be reviewed and main
 Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
 forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
 could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's
-database repository and in the Android application's upload service, where the app chooses between the resumable and the
-standard upload.
+storage repository, which gains the file methods an upload needs, and in the Android application's upload service, which
+hands each upload to our router.
 
-Of Immich's own source files, about 32 change: around 24 on the server and 8 in the application. About 88% of the source
-lines we added are in some 26 new files that standard Immich does not have, and about 92% once the tests are counted.
-Counting tests, generated files, configuration and documentation as well, about 73 of Immich's files change and about 107
+Of Immich's own source files, about 25 change: around 17 on the server and 8 in the application. About 94% of the source
+lines we added are in some 32 new files that standard Immich does not have, and about 98% once the tests are counted.
+Counting tests, generated files, configuration and documentation as well, about 53 of Immich's files change and about 127
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
 

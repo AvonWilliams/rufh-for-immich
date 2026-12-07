@@ -12,7 +12,3 @@ WHERE
 
 -- DatabaseRepository.getPostgresVersion
 SHOW server_version
-
--- DatabaseRepository.now
-SELECT
-  now() AS "now"

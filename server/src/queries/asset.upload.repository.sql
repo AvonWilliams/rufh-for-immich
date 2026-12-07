@@ -191,9 +191,27 @@ where
     )
   )
 
+-- AssetUploadRepository.getCompletionMetadata
+select
+  "originalPath" as "path",
+  "fileModifiedAt",
+  "createdAt",
+  "checksum",
+  "fileSizeInByte" as "size"
+from
+  "asset"
+  inner join "asset_exif" on "asset"."id" = "asset_exif"."assetId"
+where
+  "id" = $1
+  and "ownerId" = $2
+
 -- AssetUploadRepository.streamAll
 select
   "id",
   "ownerId"
 from
   "rufh"."asset_upload" as "asset_upload"
+
+-- AssetUploadRepository.now
+SELECT
+  now() AS "now"

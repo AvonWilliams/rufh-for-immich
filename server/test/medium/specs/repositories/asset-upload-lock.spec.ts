@@ -1,11 +1,12 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
-import { DatabaseRepository } from 'src/repositories/database.repository.js';
+import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { UPLOAD_LOCK_LIMIT } from 'src/utils/upload-limit.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -17,14 +18,14 @@ const setup = () => {
     real: [],
     mock: [LoggingRepository],
   });
-  return { ctx, sut: ctx.get(DatabaseRepository) };
+  return { ctx, sut: newMediumAssetUploadRepository(ctx.database) };
 };
 
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
-describe(DatabaseRepository.name, () => {
+describe(AssetUploadRepository.name, () => {
   describe('withUuidLock', () => {
     // A request must not wait forever (and pin a database connection) behind a held upload lock.
     it('should give up when the lock is held by another connection for too long', async () => {

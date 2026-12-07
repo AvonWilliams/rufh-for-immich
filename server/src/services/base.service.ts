@@ -15,7 +15,6 @@ import { AppRepository } from 'src/repositories/app.repository.js';
 import { AssetEditRepository } from 'src/repositories/asset-edit.repository.js';
 import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { AssetJobRepository } from 'src/repositories/asset-job.repository.js';
-import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { AuthChallengeRepository } from 'src/repositories/auth-challenge.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -91,8 +90,6 @@ export const BASE_SERVICE_DEPENDENCIES = [
   AssetEditRepository,
   AssetFileRepository,
   AssetJobRepository,
-  // Every service can reach the repository for unfinished uploads.
-  AssetUploadRepository,
   AuthChallengeRepository,
   ClusterGroupRepository,
   ConfigRepository,
@@ -159,7 +156,6 @@ export class BaseService {
     protected assetEditRepository: AssetEditRepository,
     protected assetFileRepository: AssetFileRepository,
     protected assetJobRepository: AssetJobRepository,
-    protected assetUploadRepository: AssetUploadRepository,
     protected authChallengeRepository: AuthChallengeRepository,
     protected clusterGroupRepository: ClusterGroupRepository,
     protected configRepository: ConfigRepository,
@@ -235,7 +231,6 @@ export class BaseService {
       ctx.assetEditRepository,
       ctx.assetFileRepository,
       ctx.assetJobRepository,
-      ctx.assetUploadRepository,
       ctx.authChallengeRepository,
       ctx.clusterGroupRepository,
       ctx.configRepository,

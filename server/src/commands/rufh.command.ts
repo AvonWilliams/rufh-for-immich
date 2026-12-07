@@ -1,5 +1,5 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
-import { CliService } from 'src/services/cli.service.js';
+import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
 
 // Admin commands for the resumable-upload state: report what this database keeps, and remove all of it. Returning
 // to stock Immich needs neither; they exist for checking a server and for removing every trace of the fork for good.
@@ -9,7 +9,7 @@ import { CliService } from 'src/services/cli.service.js';
   description: 'Report what the resumable-upload fork keeps in this database',
 })
 export class RufhDoctorCommand extends CommandRunner {
-  constructor(private service: CliService) {
+  constructor(private service: AssetUploadCliService) {
     super();
   }
 
@@ -46,7 +46,7 @@ export class RufhDoctorCommand extends CommandRunner {
   description: 'Remove everything the resumable-upload fork keeps: unfinished uploads, their files and its schema',
 })
 export class RufhPurgeCommand extends CommandRunner {
-  constructor(private service: CliService) {
+  constructor(private service: AssetUploadCliService) {
     super();
   }
 

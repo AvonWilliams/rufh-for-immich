@@ -4,7 +4,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { UPLOAD_MAX_OPEN_PER_LINK } from 'src/constants.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AssetMediaStatus, AssetRejectReason, AssetUploadAction } from 'src/dtos/asset-media-response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
@@ -20,7 +19,6 @@ import {
 } from 'src/enum.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
-import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CryptoRepository } from 'src/repositories/crypto.repository.js';
@@ -35,9 +33,12 @@ import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
-import { UPLOAD_LOCK_LIMIT } from 'src/utils/upload-limit.js';
+import { UPLOAD_LOCK_LIMIT, UPLOAD_MAX_OPEN_PER_LINK } from 'src/utils/upload-limit.js';
+import { newMediumAssetUploadService } from 'test/asset-upload.medium.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { SyncTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -60,12 +61,11 @@ const quotaExceededProblem = {
 // and the CLI use) work on the same real database. The disk, the job queue, the events, the
 // websocket, telemetry and random ids are mocked.
 const setup = (database = defaultDatabase) => {
-  const { sut, ctx } = newMediumService(AssetUploadService, {
+  const { sut, ctx, uploads } = newMediumAssetUploadService({
     database,
     real: [
       // The live-photo access check reads the real access queries.
       AccessRepository,
-      AssetUploadRepository,
       AssetRepository,
       ConfigRepository,
       DatabaseRepository,
@@ -107,7 +107,7 @@ const setup = (database = defaultDatabase) => {
   ctx.getMock(JobRepository).queue.mockResolvedValue();
   ctx.getMock(JobRepository).queueAll.mockResolvedValue();
 
-  return { sut, ctx, legacy, storage, crypto };
+  return { sut, ctx, uploads, legacy, storage, crypto };
 };
 
 type Context = ReturnType<typeof setup>;
@@ -232,6 +232,7 @@ const getAssets = ({ ctx }: Context, ownerId: string) =>
 
 const getUploads = ({ ctx }: Context, ownerId: string) =>
   ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select(['id', 'path'])
     .where('ownerId', '=', ownerId)
@@ -259,7 +260,7 @@ const bulkCheck = ({ legacy }: Context, auth: AuthDto, checksum: Buffer) =>
 const newGuestUpload = async (test: Context, ownerId: string, sharedLinkId: string) => {
   const id = randomUUID();
   const checksum = randomBytes(20);
-  await test.ctx.get(AssetUploadRepository).create({
+  await test.uploads.create({
     id,
     ownerId,
     checksum,
@@ -727,7 +728,7 @@ describe(AssetUploadService.name, () => {
     const holding = new Promise<void>((resolve) => (acquired = resolve));
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const holdingLock = test.ctx.get(DatabaseRepository).withUuidLock(id, async () => {
+    const holdingLock = test.uploads.withUuidLock(id, async () => {
       acquired();
       await held;
     });
@@ -804,7 +805,7 @@ describe(AssetUploadService.name, () => {
     const { test, auth, id, req, appending } = await receivingPatch();
     const { user: stranger } = await test.ctx.newUser();
     const strangerAuth = factory.auth({ user: { id: stranger.id } });
-    const repository = test.ctx.get(AssetUploadRepository);
+    const repository = test.uploads;
     const read = repository.get.bind(repository);
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -1134,7 +1135,7 @@ describe(AssetUploadService.name, () => {
     const longAgo = new Date('2020-01-01T00:00:00.000Z');
     const newOldUpload = async () => {
       const id = randomUUID();
-      await test.ctx.get(AssetUploadRepository).create({
+      await test.uploads.create({
         id,
         ownerId: user.id,
         checksum: randomBytes(20),
@@ -1185,7 +1186,7 @@ describe(AssetUploadService.name, () => {
     const wholeChecksum = randomBytes(20);
     const newStaleUpload = async (checksum: Buffer) => {
       const id = randomUUID();
-      await test.ctx.get(AssetUploadRepository).create({
+      await test.uploads.create({
         id,
         ownerId: user.id,
         checksum,
@@ -1475,7 +1476,7 @@ describe(`${AssetUploadService.name} cleanup job and the upload lock`, () => {
     // As many callers inside the lock as the limit allows: the job is turned away at once.
     let letGo!: () => void;
     const held = new Promise<void>((resolve) => (letGo = resolve));
-    const lock = test.ctx.get(DatabaseRepository);
+    const lock = test.uploads;
     const callers = Array.from({ length: UPLOAD_LOCK_LIMIT }, () => lock.withUuidLock(randomUUID(), () => held));
     await expect(failure(test.sut.removeStaleUpload({ id, ownerId: user.id }))).resolves.toEqual({
       message: 'Too many uploads are running, try again later',
@@ -1512,7 +1513,7 @@ describe(`${AssetUploadService.name} and the sync stream`, () => {
   it('should not sync an unfinished or cancelled upload, and sync the asset once when the upload completes', async () => {
     const ctx = new SyncTestContext(defaultDatabase);
     const { auth } = await ctx.newSyncAuthUser();
-    const uploads = ctx.get(AssetUploadRepository);
+    const uploads = newMediumAssetUploadRepository(defaultDatabase);
     const newUpload = () => {
       const id = randomUUID();
       return {

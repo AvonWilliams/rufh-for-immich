@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/data/db/logger/database.dart';
 import 'package:immich_mobile/data/db/main/dao/person.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
+import 'package:immich_mobile/data/db/rufh/main_database_repair.dart';
 import 'package:immich_mobile/data/server/activity.dart';
 import 'package:immich_mobile/data/server/person.dart';
 import 'package:immich_mobile/domain/services/store.service.dart';
@@ -24,6 +25,8 @@ class DataController {
     await configureSqliteCache();
 
     final (db, updatePool) = await openSqliteConnectionWithUpdatePool(name: 'immich');
+    // RUFH for Immich: moves the table the fork's v3 app kept in this database to the fork's own database.
+    await repairMainDatabaseForRufh(db);
     final drift = Drift.sqlite(db, updatePool);
 
     final (logDb, wasRecreated) = await _openLoggerDatabase();

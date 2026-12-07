@@ -124,7 +124,7 @@ export class StorageRepository {
   }
 
   // Shortens a partial upload and makes the result durable before the route answers. This is separate from
-  // `truncate` above, which is for the startup round-down and does not sync.
+  // `truncate` above, which is for the startup cut to the stored size and does not sync.
   async truncateAndSync(filepath: string, size: number): Promise<void> {
     const handle = await fs.open(filepath, 'r+');
     try {
@@ -257,8 +257,9 @@ export class StorageRepository {
   }
 
   mkdirSync(filepath: string): void {
-    // Does not throw an error if the folder already exists.
-    mkdirSync(filepath, { recursive: true });
+    if (!existsSync(filepath)) {
+      mkdirSync(filepath, { recursive: true });
+    }
   }
 
   existsSync(filepath: string) {

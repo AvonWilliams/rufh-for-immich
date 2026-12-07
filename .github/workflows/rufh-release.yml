@@ -36,8 +36,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # The docker driver keeps the first build's image in the local daemon, where the second build finds it.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
@@ -52,8 +55,8 @@ jobs:
           echo "name=$REGISTRY/${GITHUB_REPOSITORY,,}-server" >> "$GITHUB_OUTPUT"
           echo "public=$REGISTRY/${PUBLIC_REPOSITORY,,}-server" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push the candidate
-        id: build
+      # Immich's own image, from its unchanged server/Dockerfile; kept local, never pushed.
+      - name: Build Immich's image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -62,11 +65,28 @@ jobs:
           provenance: false
           build-args: |
             BUILD_ID=${{ github.ref_name }}
-            BUILD_URL=https://github.com/${{ env.PUBLIC_REPOSITORY }}/releases/tag/${{ github.ref_name }}
             BUILD_IMAGE=${{ steps.image.outputs.public }}:${{ github.ref_name }}
+            BUILD_SOURCE_REF=${{ github.ref_name }}
+            BUILD_SOURCE_COMMIT=${{ github.sha }}
+          load: true
+          push: false
+          tags: rufh-immich-base:${{ github.sha }}
+
+      # The fork's layer on top (rufh/Dockerfile): its icons and the links to its repository.
+      - name: Build and push the candidate
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: rufh/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          build-args: |
+            IMMICH_IMAGE=rufh-immich-base:${{ github.sha }}
+            BUILD_ID=${{ github.ref_name }}
+            BUILD_URL=https://github.com/${{ env.PUBLIC_REPOSITORY }}/releases/tag/${{ github.ref_name }}
             BUILD_IMAGE_URL=https://github.com/${{ env.PUBLIC_REPOSITORY }}
             BUILD_REPOSITORY=${{ env.PUBLIC_REPOSITORY }}
-            BUILD_SOURCE_REF=${{ github.ref_name }}
             BUILD_SOURCE_COMMIT=${{ github.sha }}
           labels: |
             org.opencontainers.image.title=rufh-for-immich-server

@@ -13,8 +13,11 @@ import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { RufhTables } from 'src/schema/tables/asset-upload.table.js';
 import { BaseService } from 'src/services/base.service.js';
-import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/upload-database.js';
+import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -26,7 +29,7 @@ const setup = (db?: Kysely<DB>) => {
     real: [],
     mock: [LoggingRepository],
   });
-  return { ctx, sut: ctx.get(AssetUploadRepository) };
+  return { ctx, sut: newMediumAssetUploadRepository(ctx.database) };
 };
 
 const newUpload = (ownerId: string) => {
@@ -79,6 +82,7 @@ const newLinkRow = async (ctx: ReturnType<typeof setup>['ctx'], userId: string) 
 
 const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
   const rows = await ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select('id')
     .where('ownerId', '=', ownerId)
@@ -89,6 +93,7 @@ const countUploads = async (ctx: ReturnType<typeof setup>['ctx'], ownerId: strin
 // The `streamStale` tests later in this file count every row, so each cap test takes its rows away.
 const removeAll = async (sut: AssetUploadRepository, ctx: ReturnType<typeof setup>['ctx'], ownerId: string) => {
   const rows = await ctx.database
+    .withTables<RufhTables>()
     .selectFrom('rufh.asset_upload as asset_upload')
     .select('id')
     .where('ownerId', '=', ownerId)
@@ -368,6 +373,7 @@ describe(AssetUploadRepository.name, () => {
       await ctx.database.deleteFrom('shared_link').where('id', '=', sharedLink.id).execute();
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
@@ -416,6 +422,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['sharedLinkId', 'startedByLink'])
         .where('id', '=', upload.id)
@@ -493,6 +500,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.create(upload);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select('visibility')
         .where('id', '=', upload.id)
@@ -853,12 +861,14 @@ describe(AssetUploadRepository.name, () => {
       await sut.create({ ...upload, createdAt, updatedAt: createdAt });
 
       await ctx.database
+        .withTables<RufhTables>()
         .updateTable('rufh.asset_upload as asset_upload')
         .set({ isFavorite: true })
         .where('id', '=', upload.id)
         .execute();
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['isFavorite', 'createdAt', 'updatedAt'])
         .where('id', '=', upload.id)
@@ -910,6 +920,7 @@ describe(AssetUploadRepository.name, () => {
       await sut.touch(upload.id, user.id);
 
       const row = await ctx.database
+        .withTables<RufhTables>()
         .selectFrom('rufh.asset_upload as asset_upload')
         .select(['createdAt', 'updatedAt'])
         .where('id', '=', upload.id)

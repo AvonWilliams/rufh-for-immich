@@ -49,7 +49,7 @@ import { DB } from 'src/schema/index.js';
 import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
 import type { AudioStreamInfo, VectorExtension, VideoFormat, VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { fromChecksum } from 'src/utils/request.js';
-import { isUploadLockTimeout } from 'src/utils/upload-lock.js';
+import { isExpectedUploadQueryError } from 'src/utils/upload-database.js';
 
 export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyConfig => {
   return {
@@ -68,13 +68,11 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         return;
       }
 
-      // An expected duplicate start of an unfinished upload, like the duplicate of an asset.
-      if (isAssetChecksumConstraint(event.error) || isAssetUploadChecksumConstraint(event.error)) {
+      if (isAssetChecksumConstraint(event.error)) {
         return;
       }
 
-      // No dump for a timed-out wait for an upload lock, which logs one line: utils/upload-lock.ts.
-      if (isUploadLockTimeout(event.error, event.query.sql)) {
+      if (isExpectedUploadQueryError(event.error, event.query.sql)) {
         return;
       }
 
@@ -107,15 +105,10 @@ export const removeUndefinedKeys = <T extends object>(update: T, template: unkno
 };
 
 export const ASSET_CHECKSUM_CONSTRAINT = 'UQ_assets_owner_checksum';
-// The rule "one unfinished upload per user and file" on the `asset_upload` table.
-export const ASSET_UPLOAD_CHECKSUM_CONSTRAINT = 'UQ_asset_upload_owner_checksum';
 export const VIDEO_STREAM_SESSION_PK_CONSTRAINT = 'video_stream_session_pkey';
 
 export const isAssetChecksumConstraint = (error: unknown) =>
   (error as PostgresError)?.constraint_name === ASSET_CHECKSUM_CONSTRAINT;
-
-export const isAssetUploadChecksumConstraint = (error: unknown) =>
-  (error as PostgresError)?.constraint_name === ASSET_UPLOAD_CHECKSUM_CONSTRAINT;
 
 export const isVideoStreamSessionPkConstraint = (error: unknown) =>
   (error as PostgresError)?.constraint_name === VIDEO_STREAM_SESSION_PK_CONSTRAINT;

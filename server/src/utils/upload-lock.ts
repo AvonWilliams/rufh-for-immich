@@ -2,7 +2,7 @@ import { Kysely, sql } from 'kysely';
 import { DB } from 'src/schema/index.js';
 
 // Gives the per-upload lock back when a wait for it has ended with the lock timeout
-// (`DatabaseRepository.acquireUuidLock`, error 55P03). A lock timeout does not mean the lock was not taken: when the
+// (`AssetUploadRepository.acquireUuidLock`, error 55P03). A lock timeout does not mean the lock was not taken: when the
 // holder releases at the moment the waiter's timeout fires, Postgres has already given the lock to the waiter, keeps it
 // there (it belongs to the database session, not to the statement) and still fails the statement. Unless the lock is
 // released, the caller answers 503, the connection goes back to the pool holding the lock, and every later request for
@@ -40,7 +40,7 @@ export const releaseUploadLockIfHeld = async (uuid: string, connection: Kysely<D
 // later"` and the client tries again. Without this, the query log prints it like a broken query, with `console.error`
 // and a full dump (the error with its stack, the statement, the id) for an answer that is not a fault, and clients that
 // retry behind one busy upload fill the log with it. The query log leaves this one event out, and
-// `DatabaseRepository.acquireUuidLock` writes one line with the id of the upload instead, at `warn`: a lock that
+// `AssetUploadRepository.acquireUuidLock` writes one line with the id of the upload instead, at `warn`: a lock that
 // stays busy is something an operator has to see with the default log level, as the dump was.
 //
 // Both conditions must hold, the error code alone is not enough: Postgres answers 55P03 to every statement that

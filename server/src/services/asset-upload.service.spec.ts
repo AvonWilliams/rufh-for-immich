@@ -3,16 +3,17 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createWriteStream } from 'node:fs';
 import { PassThrough, Writable } from 'node:stream';
-import { UPLOAD_MAX_SIZE } from 'src/constants.js';
 import { AssetType, AssetVisibility, JobName, JobStatus } from 'src/enum.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
-import { ASSET_CHECKSUM_CONSTRAINT, ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
+import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 import { holdUploadRequest } from 'src/utils/upload-abort.js';
+import { ASSET_UPLOAD_CHECKSUM_CONSTRAINT } from 'src/utils/upload-database.js';
+import { UPLOAD_MAX_SIZE } from 'src/utils/upload-limit.js';
 import { UPLOAD_MAX_KEPT_MISMATCHES } from 'src/utils/upload-mismatch.js';
 import { armUploadRequestTimers } from 'src/utils/upload-timer.js';
+import { UploadServiceMocks, newAssetUploadTestService } from 'test/asset-upload.utils.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { factory } from 'test/small.factory.js';
-import { ServiceMocks, newTestService } from 'test/utils.js';
 
 const createRes = () => {
   const res: any = {};
@@ -119,10 +120,10 @@ const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
 
 describe(AssetUploadService.name, () => {
   let sut: AssetUploadService;
-  let mocks: ServiceMocks;
+  let mocks: UploadServiceMocks;
 
   beforeEach(() => {
-    ({ sut, mocks } = newTestService(AssetUploadService));
+    ({ sut, mocks } = newAssetUploadTestService());
     mocks.assetUpload.complete.mockResolvedValue({ id: factory.uuid() } as any);
     // create reserves the quota and returns 'created' | 'quota-exceeded'.
     mocks.assetUpload.create.mockResolvedValue('created');
@@ -137,10 +138,10 @@ describe(AssetUploadService.name, () => {
       albumId: null,
       linkUsable: false,
     });
-    // start and abort times come from the database clock (DatabaseRepository.now), one call per handler. The mock
+    // start and abort times come from the database clock (AssetUploadRepository.now), one call per handler. The mock
     // returns an increasing time so an abort that arrives after a request is newer than it.
     let clock = Date.now();
-    mocks.database.now.mockImplementation(() => Promise.resolve(new Date(++clock)));
+    mocks.assetUpload.now.mockImplementation(() => Promise.resolve(new Date(++clock)));
   });
 
   // the upload service must reject shared links that do not allow uploads, like asset-media does
@@ -161,19 +162,19 @@ describe(AssetUploadService.name, () => {
       await expect(sut.resumeUpload(noUploadLink, req, res, factory.uuid(), {} as any)).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     it('should not cancel an upload for a shared link without upload access', async () => {
       await expect(sut.cancelUpload(noUploadLink, factory.uuid(), res)).rejects.toBeInstanceOf(UnauthorizedException);
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     it('should not return the upload status for a shared link without upload access', async () => {
       await expect(sut.getUploadStatus(noUploadLink, res, factory.uuid(), {} as any)).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
   });
 
@@ -186,8 +187,8 @@ describe(AssetUploadService.name, () => {
     const patchDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
     });
 
     it('should look an upload up within the link of the guest on HEAD, PATCH, DELETE and truncate', async () => {
@@ -241,7 +242,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 to a guest HEAD on a completed asset its link cannot reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
 
       await sut.getUploadStatus(guest, res, id, { version: 8 } as any);
@@ -254,7 +255,7 @@ describe(AssetUploadService.name, () => {
     it('should answer HEAD for a completed asset the link can reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set([id]));
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
@@ -267,7 +268,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404, not completed-upload, to a guest DELETE of an asset its link cannot reach', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.access.asset.checkSharedLinkAccess.mockResolvedValue(new Set());
 
       await sut.cancelUpload(guest, id, res);
@@ -278,7 +279,7 @@ describe(AssetUploadService.name, () => {
     it('should not consult the link access for the owner', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
@@ -293,7 +294,7 @@ describe(AssetUploadService.name, () => {
     const req = { on: vitest.fn() } as any;
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
     });
 
     it('should reject a patch that goes past the stored size when the client does not send an upload length', async () => {
@@ -384,7 +385,7 @@ describe(AssetUploadService.name, () => {
     };
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
       // the client declared the checksum of the bytes it really sends, so the checksum check alone passes
@@ -483,14 +484,14 @@ describe(AssetUploadService.name, () => {
     const id = factory.uuid();
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
     });
 
     it('should not keep a resume request on the list', async () => {
       const req = new PassThrough();
-      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.assetUpload.now.mockImplementation(closeOnCall(req));
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       const appendDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, version: 8 };
@@ -498,7 +499,7 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, req, createRes(), id, appendDto as any).catch(() => {});
 
       expect(req.closed).toBe(true);
-      expect(mocks.database.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
+      expect(mocks.assetUpload.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
       expect((sut as any).activeRequests.has(id)).toBe(false);
     });
 
@@ -506,7 +507,7 @@ describe(AssetUploadService.name, () => {
       const older = new PassThrough();
       (sut as any).activeRequests.set(id, holdUploadRequest(older, new Date(Date.now() - 60_000)));
       const req = new PassThrough();
-      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.assetUpload.now.mockImplementation(closeOnCall(req));
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       const appendDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, version: 8 };
@@ -519,7 +520,7 @@ describe(AssetUploadService.name, () => {
 
     it('should not keep a start request on the list', async () => {
       const req = new PassThrough();
-      mocks.database.now.mockImplementation(closeOnCall(req));
+      mocks.assetUpload.now.mockImplementation(closeOnCall(req));
       mocks.crypto.randomUUID.mockReturnValue(id);
       const data = 'data';
 
@@ -542,7 +543,7 @@ describe(AssetUploadService.name, () => {
         .catch(() => {});
 
       expect(req.closed).toBe(true);
-      expect(mocks.database.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
+      expect(mocks.assetUpload.withUuidLock).toHaveBeenCalledWith(id, expect.any(Function));
       expect((sut as any).activeRequests.has(id)).toBe(false);
     });
   });
@@ -555,10 +556,10 @@ describe(AssetUploadService.name, () => {
     const patchDto = { uploadOffset: 0, contentLength: 4, uploadComplete: false, uploadLength: undefined, version: 8 };
 
     beforeEach(() => {
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
     });
 
     it('should let a HEAD of the owner abort a PATCH that is still checking its ownership', async () => {
@@ -701,7 +702,7 @@ describe(AssetUploadService.name, () => {
     it('should fail the upload and close the file instead of waiting forever', async () => {
       const req = new PassThrough();
       const writeStream = newWriteStream();
-      mocks.database.withUuidLock.mockImplementation(async (_id, callback) => {
+      mocks.assetUpload.withUuidLock.mockImplementation(async (_id, callback) => {
         // the client goes away (or a newer request aborts this one) while this request is queued on the lock
         req.destroy();
         await once(req, 'close');
@@ -748,7 +749,7 @@ describe(AssetUploadService.name, () => {
     beforeEach(() => {
       assetId = factory.uuid();
       mocks.crypto.randomUUID.mockReturnValue(assetId);
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
       // an incomplete start answers the size of the file it wrote; a start with no body writes none
@@ -795,7 +796,7 @@ describe(AssetUploadService.name, () => {
       expect(res.set).not.toHaveBeenCalledWith('Location', expect.anything());
       expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
       expect(res.setHeader).not.toHaveBeenCalledWith('Retry-After', expect.anything());
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
@@ -903,7 +904,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     // the duplicate answer at start relies on the checksum the client declares, so it must not add the existing asset
@@ -934,7 +935,7 @@ describe(AssetUploadService.name, () => {
       expect(res.status).toHaveBeenCalledWith(409);
       expect(res.set).toHaveBeenCalledWith('Location', `/api/upload/${existingId}`);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     // a declared length above the largest upload the server takes is refused before anything is reserved
@@ -956,7 +957,7 @@ describe(AssetUploadService.name, () => {
         'max-size': UPLOAD_MAX_SIZE,
       });
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     it('should take a declared length of exactly the largest upload', async () => {
@@ -990,7 +991,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
       expect(res.socket.write).not.toHaveBeenCalled();
       expect(mocks.assetUpload.create).toHaveBeenCalledTimes(1);
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     it('should point a guest at the unfinished upload its own link started', async () => {
@@ -1018,7 +1019,7 @@ describe(AssetUploadService.name, () => {
       const existingId = factory.uuid();
       const res = createRes();
       res.socket = { destroyed: false, write: vitest.fn() };
-      mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+      mocks.assetUpload.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
       mocks.assetUpload.create.mockRejectedValue(newChecksumError(ASSET_UPLOAD_CHECKSUM_CONSTRAINT));
       mocks.assetUpload.getByChecksum.mockResolvedValue({
         id: existingId,
@@ -1128,7 +1129,7 @@ describe(AssetUploadService.name, () => {
     const finalDto = { uploadOffset: 100, contentLength: 0, uploadComplete: true, uploadLength: undefined, version: 8 };
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
     });
 
@@ -1148,7 +1149,7 @@ describe(AssetUploadService.name, () => {
       });
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '4');
-      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.getCompletionMetadata).not.toHaveBeenCalled();
       expect(mocks.assetUpload.complete).not.toHaveBeenCalled();
     });
 
@@ -1415,7 +1416,7 @@ describe(AssetUploadService.name, () => {
         // this compares the two answers header by header, so the time they read must not move between them: the
         // suite clock steps one millisecond per read, which would make max-age differ by one. Pin it, as the
         // upload-lifetime tests do.
-        mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+        mocks.assetUpload.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
         mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), updatedAt: new Date('2026-01-01T11:00:00Z') });
 
         await sut.resumeUpload(authStub.user1, newRequest(), first, id, recoveringDto as any);
@@ -1513,11 +1514,11 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
-      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
       expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
@@ -1526,7 +1527,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
@@ -1609,7 +1610,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is no upload and no completed asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
@@ -1620,7 +1621,7 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
@@ -1663,7 +1664,7 @@ describe(AssetUploadService.name, () => {
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
       const read = mocks.assetUpload.get.mock.invocationCallOrder[0];
-      const lock = mocks.database.withUuidLock.mock.invocationCallOrder[0];
+      const lock = mocks.assetUpload.withUuidLock.mock.invocationCallOrder[0];
       expect(read).toBeLessThan(lock);
       expect(res.status).toHaveBeenCalledWith(204);
     });
@@ -1671,12 +1672,12 @@ describe(AssetUploadService.name, () => {
     it('should not take the lock at all for a caller without the upload', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.truncateUpload(authStub.admin, res, id, { target: 64, expected: 100 } as any);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
   });
 
@@ -1684,7 +1685,7 @@ describe(AssetUploadService.name, () => {
     const id = factory.uuid();
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
     });
 
     it('should remove the file and the upload', async () => {
@@ -1711,7 +1712,7 @@ describe(AssetUploadService.name, () => {
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
 
       await sut.cancelUpload(authStub.user1, id, res);
 
@@ -1724,7 +1725,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.cancelUpload(authStub.user1, id, res);
 
@@ -1737,7 +1738,7 @@ describe(AssetUploadService.name, () => {
     const id = factory.uuid();
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
     });
 
     it('should answer HEAD for an unfinished upload from the upload', async () => {
@@ -1748,7 +1749,7 @@ describe(AssetUploadService.name, () => {
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
-      expect(mocks.asset.getCompletionMetadata).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.getCompletionMetadata).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?0');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
@@ -1768,12 +1769,12 @@ describe(AssetUploadService.name, () => {
     it('should answer HEAD for a completed upload from the asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(newCompletedAsset());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
-      expect(mocks.asset.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
+      expect(mocks.assetUpload.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Complete', '?1');
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
@@ -1783,7 +1784,7 @@ describe(AssetUploadService.name, () => {
     // HEAD on an existing upload advertises the time it has left, counted from its last activity
     it('should advertise what is left of the upload lifetime', async () => {
       const res = createRes();
-      mocks.database.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
+      mocks.assetUpload.now.mockResolvedValue(new Date('2026-01-01T12:00:00Z'));
       mocks.assetUpload.get.mockResolvedValue({ ...newUpload(), updatedAt: new Date('2026-01-01T11:00:00Z') });
       mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
 
@@ -1817,7 +1818,7 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
       // and it does not wait for the upload lock a running PATCH holds
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
     });
 
     // the lock a running PATCH holds must not delay or refuse a peek
@@ -1828,11 +1829,11 @@ describe(AssetUploadService.name, () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 40 } as any);
       // a PATCH holds the lock for the whole piece: the callback never runs while it is open
-      mocks.database.withUuidLock.mockImplementation(() => new Promise(() => {}));
+      mocks.assetUpload.withUuidLock.mockImplementation(() => new Promise(() => {}));
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8, peek: true } as any);
 
-      expect(mocks.database.withUuidLock).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '40');
       expect(held.destroyed).toBe(false);
@@ -1841,7 +1842,7 @@ describe(AssetUploadService.name, () => {
     it('should answer 404 when there is neither an upload nor an asset', async () => {
       const res = createRes();
       mocks.assetUpload.get.mockResolvedValue(void 0);
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
 
       await sut.getUploadStatus(authStub.user1, res, id, { version: 8 } as any);
 
@@ -1913,7 +1914,7 @@ describe(AssetUploadService.name, () => {
       mocks.assetUpload.get.mockImplementation((_id, userId) =>
         Promise.resolve(userId === owner.user.id ? newUpload() : undefined),
       );
-      mocks.asset.getCompletionMetadata.mockResolvedValue(void 0);
+      mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
 
@@ -2039,7 +2040,7 @@ describe(AssetUploadService.name, () => {
     beforeEach(() => {
       // a lock that lets one request in at a time, like the real one
       let queue: Promise<unknown> = Promise.resolve();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => {
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => {
         const result = queue.then(callback);
         queue = result.catch(() => {});
         return result;
@@ -2048,7 +2049,7 @@ describe(AssetUploadService.name, () => {
       // the upload record is there until the completion has made an asset of it
       isCompleted = false;
       mocks.assetUpload.get.mockImplementation(() => Promise.resolve(isCompleted ? undefined : newUpload()));
-      mocks.asset.getCompletionMetadata.mockImplementation(() =>
+      mocks.assetUpload.getCompletionMetadata.mockImplementation(() =>
         Promise.resolve(isCompleted ? newCompletedAsset() : undefined),
       );
       mocks.assetUpload.complete.mockImplementation(() => {
@@ -2192,7 +2193,7 @@ describe(AssetUploadService.name, () => {
 
       // a lock that lets one request in at a time, like the real one
       let queue: Promise<unknown> = Promise.resolve();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => {
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => {
         const result = queue.then(callback).finally(() => void events.push('lock released'));
         queue = result.catch(() => {});
         return result;
@@ -2327,7 +2328,7 @@ describe(AssetUploadService.name, () => {
       res = createRes();
       res.send.mockImplementation(() => void events.push('answer sent'));
 
-      mocks.database.withUuidLock.mockImplementation((_id, callback) =>
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) =>
         Promise.resolve(callback()).finally(() => void events.push('lock released')),
       );
 
@@ -3353,8 +3354,8 @@ describe(AssetUploadService.name, () => {
   });
 
   // finaliseUpload finishes a whole file left over by a crash during the final re-hash. Unlike removeStaleUpload it
-  // has no staleness filter and never deletes a file that is not whole (the startup round-down already handled the
-  // torn tail); a not-whole file is skipped, left for the client to finish.
+  // has no staleness filter and never deletes a file that is not whole (a torn tail is found by the checksum at
+  // completion); a not-whole file is skipped, left for the client to finish.
   // The jobs complete a guest's upload only through a link that can still take it.
   describe('guest uploads completed by a job', () => {
     const assetId = factory.uuid();
@@ -3367,7 +3368,7 @@ describe(AssetUploadService.name, () => {
     };
 
     beforeEach(() => {
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.assetUpload.getForCleanupJob.mockResolvedValue(newUpload());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
@@ -3568,7 +3569,7 @@ describe(AssetUploadService.name, () => {
 
   // Telemetry for the resumable-upload lifecycle. The partial-bytes gauge is an up/down counter seeded at bootstrap
   // (asset-upload-bootstrap.service.spec.ts) and adjusted here: +on start, -on completion and -on cancel. The
-  // counters cover resumes, checksum mismatches and the bootstrap round-downs/cutoffs.
+  // counters cover resumes, checksum mismatches and the bootstrap cuts to the stored size.
   describe('upload telemetry', () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
@@ -3602,7 +3603,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count a resume when a PATCH writes data', async () => {
       const res = createRes();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
@@ -3620,7 +3621,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count a checksum mismatch', async () => {
       const res = createRes();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
@@ -3715,7 +3716,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count a checksum mismatch refusal, keeping its own counter', async () => {
       const res = createRes();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
@@ -3762,7 +3763,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count the bytes a resumed PATCH actually wrote, not the declared length', async () => {
       const res = createRes();
-      mocks.database.withUuidLock.mockImplementation((_id, callback) => callback());
+      mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
       mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any);

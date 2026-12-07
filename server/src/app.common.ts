@@ -10,10 +10,10 @@ import { MaintenanceWorkerService } from 'src/maintenance/maintenance-worker.ser
 import { WebSocketAdapter } from 'src/middleware/websocket.adapter.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { TelemetryRepository, bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
+import { bootstrapTelemetry } from 'src/repositories/telemetry.repository.js';
 import { ApiService } from 'src/services/api.service.js';
 import { useSwagger } from 'src/utils/misc.js';
-import { countUploadFallbacks } from 'src/utils/upload-fallback.js';
+import { UPLOAD_EXPOSED_HEADERS, useUploadFallbackCounter } from 'src/utils/upload-app.js';
 
 export function configureTelemetry() {
   const { telemetry } = new ConfigRepository().getEnv();
@@ -57,36 +57,12 @@ export async function configureExpress(
   app.use(json({ limit: '10mb' }));
   app.use(urlencoded({ limit: '10mb' }));
 
-  // Count legacy uploads that the client falls back to when it cannot use the resumable protocol. API only: the
-  // maintenance app provides no telemetry repository and has no upload routes. See utils/upload-fallback.ts.
   if (ssr === ApiService) {
-    const telemetry = app.get(TelemetryRepository);
-    const fallbackLogger = await app.resolve(LoggingRepository);
-    fallbackLogger.setContext('UploadFallback');
-    app.use(
-      countUploadFallbacks((reason) => {
-        telemetry.api.addToCounter(`immich.uploads.legacy_fallbacks.${reason}`, 1);
-        fallbackLogger.log(`Legacy upload made as a fallback from the resumable upload: ${reason}`);
-      }),
-    );
+    await useUploadFallbackCounter(app);
   }
 
   if (configRepository.isDev()) {
-    // The resumable-upload protocol returns its state in headers (Upload-Offset, Location, Retry-After,
-    // Upload-Complete, Upload-Limit, Upload-Length, Accept-Patch). A browser client on another origin (the dev web
-    // app runs on its own port) can read them only when the server lists them here; otherwise the browser gets the
-    // answer but not these headers. Native and same-origin clients do not use CORS.
-    app.enableCors({
-      exposedHeaders: [
-        'Upload-Offset',
-        'Upload-Limit',
-        'Upload-Complete',
-        'Upload-Length',
-        'Retry-After',
-        'Location',
-        'Accept-Patch',
-      ],
-    });
+    app.enableCors({ exposedHeaders: UPLOAD_EXPOSED_HEADERS });
   }
 
   app.setGlobalPrefix('api', { exclude: excludePaths });

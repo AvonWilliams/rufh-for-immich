@@ -1,6 +1,6 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 
-// Limits how many callers may be inside the per-upload lock (`DatabaseRepository.withUuidLock`) of one process at the
+// Limits how many callers may be inside the per-upload lock (`AssetUploadRepository.withUuidLock`) of one process at the
 // same time, holding the lock or waiting for it. Every such caller keeps one pooled database connection for the whole
 // request (the lock belongs to a database session) and needs a second one from the same pool for each of its queries.
 // POST, PATCH, HEAD and DELETE of `/upload` all take the lock, so a handful of them in flight on one API process can
@@ -41,3 +41,19 @@ export const createUploadLockLimit = (limit = UPLOAD_LOCK_LIMIT): UploadLockLimi
     }
   };
 };
+
+// An append request starts an fsync when it crosses a multiple of this size, unless one is still running, so a host
+// crash loses at most about this much of a part that was still arriving. Bytes that never reached the disk are found by
+// the completion checksum (460), and the client's recovery re-sends them.
+export const UPLOAD_SYNC_BYTES = 1024 * 1024; // 1 MiB
+
+// Caps on unfinished uploads, so one caller cannot hold an unbounded number of rows or bytes. The per-user caps
+// apply once to the uploads the owner started and once to the uploads guests started through all of the owner's
+// shared links; the per-link caps apply to the uploads one link started.
+export const UPLOAD_MAX_OPEN_PER_USER = 50; // provisional
+export const UPLOAD_MAX_RESERVED_BYTES_PER_USER = 2 ** 40; // 1 TiB; provisional
+export const UPLOAD_MAX_OPEN_PER_LINK = 10; // provisional
+export const UPLOAD_MAX_RESERVED_BYTES_PER_LINK = 25 * 2 ** 30; // 25 GiB; provisional
+// The largest declared Upload-Length a resumable start may claim: the per-user reservation cap, since a larger file
+// could never be reserved anyway. Refused with 413 before anything is reserved.
+export const UPLOAD_MAX_SIZE = UPLOAD_MAX_RESERVED_BYTES_PER_USER;
