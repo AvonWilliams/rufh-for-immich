@@ -57,13 +57,13 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 32        | 7,370              | 25                   | +435 / −77                    | 94.4%                             |
-| Tests     | 37        | 20,392             | 8                    | +109 / −23                    | 99.5%                             |
+| Source    | 32        | 7,354              | 25                   | +435 / −77                    | 94.4%                             |
+| Tests     | 37        | 20,377             | 8                    | +109 / −23                    | 99.5%                             |
 | Generated | 1         | 217                | 6                    | +1,195 / −29                  | 15.4%                             |
 | CI        | 20        | 3,095              | 0                    | +0 / −0                       | 100.0%                            |
 | Docs      | 23        | 1,846              | 4                    | +665 / −271                   | 73.5%                             |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **127**   | **33,040**         | **53**               | **+2,421 / −412**             | **93.2%**                         |
+| **All**   | **127**   | **33,009**         | **53**               | **+2,421 / −412**             | **93.2%**                         |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 33 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -73,7 +73,7 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 45                                                           | 14,239                              | 25                   |
+| Server                  | 46                                                           | 14,240                              | 25                   |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 34                                                           | 11,274                              | 19                   |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
@@ -81,7 +81,7 @@ The same totals by area, to show that they add up:
 | CI and scripts          | 22 (2 are the installation scripts, counted as source above) | 3,785 (690 counted as source above) | 0                    |
 | Documentation           | 23                                                           | 1,846                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **127**                                                      | **33,040**                          | **53**               |
+| **All**                 | **127**                                                      | **33,009**                          | **53**               |
 
 ## Server
 
@@ -91,16 +91,16 @@ Nineteen hand-written source files, about 3,600 lines:
 
 | File                                                                                                                     | Lines | Purpose                                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------- |
-| [`src/services/asset-upload.service.ts`](../server/src/services/asset-upload.service.ts)                                 | 1,533 | The resumable upload protocol: start, append, complete, cancel and cleanup.                  |
+| [`src/services/asset-upload.service.ts`](../server/src/services/asset-upload.service.ts)                                 | 1,531 | The resumable upload protocol: start, append, complete, cancel and cleanup.                  |
 | [`src/repositories/asset-upload.repository.ts`](../server/src/repositories/asset-upload.repository.ts)                   | 545   | All reads and writes of the fork's table, its locks and state; completion inserts the asset. |
 | [`src/controllers/asset-upload.controller.ts`](../server/src/controllers/asset-upload.controller.ts)                     | 397   | The HTTP routes under `/upload`.                                                             |
 | [`src/dtos/asset-upload.dto.ts`](../server/src/dtos/asset-upload.dto.ts)                                                 | 274   | Request and response schemas for those routes.                                               |
 | [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 138   | The fork's migration runner; moves the earlier layout out of Immich's migration table.       |
-| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 106   | The startup pass: the finalise queue and the partial-bytes gauge.                                 |
+| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 93    | The startup pass: the finalise queue and the partial-bytes gauge.                            |
 | [`src/commands/rufh.command.ts`](../server/src/commands/rufh.command.ts)                                                 | 85    | The `rufh-doctor` and `rufh-purge` administrative commands.                                  |
 | [`src/services/asset-upload-cli.service.ts`](../server/src/services/asset-upload-cli.service.ts)                         | 79    | The service behind those commands.                                                           |
 | [`src/utils/upload-retry.ts`](../server/src/utils/upload-retry.ts)                                                       | 76    | Retry and back-off headers, with telemetry.                                                  |
-| [`src/utils/upload-limit.ts`](../server/src/utils/upload-limit.ts)                                                       | 60    | Caps concurrent upload locks, and the upload's size constants.                               |
+| [`src/utils/upload-limit.ts`](../server/src/utils/upload-limit.ts)                                                       | 59    | Caps concurrent upload locks, and the upload's size constants.                               |
 | [`src/utils/upload-lock.ts`](../server/src/utils/upload-lock.ts)                                                         | 59    | Advisory lock helpers on a database connection.                                              |
 | [`src/schema/rufh-migrations/0001-CreateAssetUpload.ts`](../server/src/schema/rufh-migrations/0001-CreateAssetUpload.ts) | 44    | Creates the fork's table in the fork's schema.                                               |
 | [`src/utils/upload-mismatch.ts`](../server/src/utils/upload-mismatch.ts)                                                 | 43    | Remembers checksum mismatches so a client can recover.                                       |
