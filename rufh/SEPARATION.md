@@ -57,13 +57,13 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 33        | 7,473              | 24                   | +417 / −77                    | 94.7%                             |
-| Tests     | 37        | 20,854             | 8                    | +109 / −23                    | 99.5%                             |
-| Generated | 1         | 225                | 5                    | +1,180 / −29                  | 16.0%                             |
+| Source    | 33        | 7,580              | 24                   | +417 / −77                    | 94.8%                             |
+| Tests     | 37        | 21,071             | 8                    | +109 / −23                    | 99.5%                             |
+| Generated | 1         | 268                | 5                    | +1,180 / −29                  | 18.5%                             |
 | CI        | 20        | 3,097              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 23        | 1,848              | 4                    | +674 / −271                   | 73.3%                             |
+| Docs      | 23        | 1,848              | 4                    | +672 / −271                   | 73.3%                             |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **128**   | **33,617**         | **51**               | **+2,397 / −412**             | **93.3%**                         |
+| **All**   | **128**   | **33,984**         | **51**               | **+2,395 / −412**             | **93.4%**                         |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 32 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -73,44 +73,44 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 47                                                           | 14,801                              | 23                   |
+| Server                  | 47                                                           | 15,163                              | 23                   |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 34                                                           | 11,274                              | 19                   |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
-| CI and scripts          | 22 (2 are the installation scripts, counted as source above) | 3,801 (704 counted as source above) | 0                    |
+| CI and scripts          | 22 (2 are the installation scripts, counted as source above) | 3,806 (709 counted as source above) | 0                    |
 | Documentation           | 23                                                           | 1,848                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **128**                                                      | **33,617**                          | **51**               |
+| **All**                 | **128**                                                      | **33,984**                          | **51**               |
 
 ## Server
 
 ### New files
 
-Twenty hand-written source files, about 3,650 lines:
+Twenty hand-written source files, about 3,750 lines:
 
-| File                                                                                                                     | Lines | Purpose                                                                                      |
-| ------------------------------------------------------------------------------------------------------------------------ | ----- | -------------------------------------------------------------------------------------------- |
-| [`src/services/asset-upload.service.ts`](../server/src/services/asset-upload.service.ts)                                 | 1,531 | The resumable upload protocol: start, append, complete, cancel and cleanup.                  |
-| [`src/repositories/asset-upload.repository.ts`](../server/src/repositories/asset-upload.repository.ts)                   | 545   | All reads and writes of the fork's table, its locks and state; completion inserts the asset. |
-| [`src/controllers/asset-upload.controller.ts`](../server/src/controllers/asset-upload.controller.ts)                     | 397   | The HTTP routes under `/upload`.                                                             |
-| [`src/dtos/asset-upload.dto.ts`](../server/src/dtos/asset-upload.dto.ts)                                                 | 274   | Request and response schemas for those routes.                                               |
-| [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 138   | The fork's migration runner; moves the earlier layout out of Immich's migration table.       |
-| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 93    | The startup pass: files into the partials folder, the finalise queue and the gauge.          |
-| [`src/commands/rufh.command.ts`](../server/src/commands/rufh.command.ts)                                                 | 85    | The `rufh-doctor` and `rufh-purge` administrative commands.                                  |
-| [`src/services/asset-upload-cli.service.ts`](../server/src/services/asset-upload-cli.service.ts)                         | 79    | The service behind those commands.                                                           |
-| [`src/utils/upload-retry.ts`](../server/src/utils/upload-retry.ts)                                                       | 76    | Retry and back-off headers, with telemetry.                                                  |
-| [`src/utils/upload-limit.ts`](../server/src/utils/upload-limit.ts)                                                       | 59    | Caps concurrent upload locks, and the upload's size constants.                               |
-| [`src/utils/upload-lock.ts`](../server/src/utils/upload-lock.ts)                                                         | 59    | Advisory lock helpers on a database connection.                                              |
-| [`src/schema/rufh-migrations/0001-CreateAssetUpload.ts`](../server/src/schema/rufh-migrations/0001-CreateAssetUpload.ts) | 44    | Creates the fork's table in the fork's schema.                                               |
-| [`src/utils/upload-mismatch.ts`](../server/src/utils/upload-mismatch.ts)                                                 | 43    | Remembers checksum mismatches so a client can recover.                                       |
-| [`src/utils/upload-path.ts`](../server/src/utils/upload-path.ts)                                                         | 40    | Where unfinished and finished files go, and the move between them.                           |
-| [`src/schema/tables/asset-upload.table.ts`](../server/src/schema/tables/asset-upload.table.ts)                           | 40    | Row type for the fork's table, and the database type that includes it.                       |
-| [`src/utils/upload-abort.ts`](../server/src/utils/upload-abort.ts)                                                       | 36    | Aborts the previous request on the same upload.                                              |
-| [`src/utils/upload-timer.ts`](../server/src/utils/upload-timer.ts)                                                       | 36    | Idle timer on request bodies.                                                                |
-| [`src/utils/upload-app.ts`](../server/src/utils/upload-app.ts)                                                           | 34    | The upload's Express setup: exposed headers and the fallback counter.                        |
-| [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                               |
-| [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                  |
+| File                                                                                                                     | Lines | Purpose                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------ | ----- | ---------------------------------------------------------------------------------------------- |
+| [`src/services/asset-upload.service.ts`](../server/src/services/asset-upload.service.ts)                                 | 1,531 | The resumable upload protocol: start, append, complete, cancel and cleanup.                    |
+| [`src/repositories/asset-upload.repository.ts`](../server/src/repositories/asset-upload.repository.ts)                   | 545   | All reads and writes of the fork's table, its locks and state; completion inserts the asset.   |
+| [`src/controllers/asset-upload.controller.ts`](../server/src/controllers/asset-upload.controller.ts)                     | 397   | The HTTP routes under `/upload`.                                                               |
+| [`src/dtos/asset-upload.dto.ts`](../server/src/dtos/asset-upload.dto.ts)                                                 | 274   | Request and response schemas for those routes.                                                 |
+| [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 138   | The fork's migration runner; moves the earlier layout out of Immich's migration table.         |
+| [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 93    | The startup pass: files into and out of the partials folder, the finalise queue and the gauge. |
+| [`src/commands/rufh.command.ts`](../server/src/commands/rufh.command.ts)                                                 | 85    | The `rufh-doctor` and `rufh-purge` administrative commands.                                    |
+| [`src/services/asset-upload-cli.service.ts`](../server/src/services/asset-upload-cli.service.ts)                         | 79    | The service behind those commands.                                                             |
+| [`src/utils/upload-retry.ts`](../server/src/utils/upload-retry.ts)                                                       | 76    | Retry and back-off headers, with telemetry.                                                    |
+| [`src/utils/upload-limit.ts`](../server/src/utils/upload-limit.ts)                                                       | 59    | Caps concurrent upload locks, and the upload's size constants.                                 |
+| [`src/utils/upload-lock.ts`](../server/src/utils/upload-lock.ts)                                                         | 59    | Advisory lock helpers on a database connection.                                                |
+| [`src/schema/rufh-migrations/0001-CreateAssetUpload.ts`](../server/src/schema/rufh-migrations/0001-CreateAssetUpload.ts) | 44    | Creates the fork's table in the fork's schema.                                                 |
+| [`src/utils/upload-mismatch.ts`](../server/src/utils/upload-mismatch.ts)                                                 | 43    | Remembers checksum mismatches so a client can recover.                                         |
+| [`src/utils/upload-path.ts`](../server/src/utils/upload-path.ts)                                                         | 40    | Where unfinished and finished files go, and the move between them.                             |
+| [`src/schema/tables/asset-upload.table.ts`](../server/src/schema/tables/asset-upload.table.ts)                           | 40    | Row type for the fork's table, and the database type that includes it.                         |
+| [`src/utils/upload-abort.ts`](../server/src/utils/upload-abort.ts)                                                       | 36    | Aborts the previous request on the same upload.                                                |
+| [`src/utils/upload-timer.ts`](../server/src/utils/upload-timer.ts)                                                       | 36    | Idle timer on request bodies.                                                                  |
+| [`src/utils/upload-app.ts`](../server/src/utils/upload-app.ts)                                                           | 34    | The upload's Express setup: exposed headers and the fallback counter.                          |
+| [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                                 |
+| [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                    |
 
 One generated file, about 200 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
