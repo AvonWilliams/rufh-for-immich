@@ -1,10 +1,9 @@
 import { SystemConfigService } from 'src/services/system-config.service.js';
-import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
-// The resumable upload's settings (`backup.upload`) go through Immich's layered config like any other: each one has
-// its own default, stored value and environment variable. Kept apart from Immich's own system-config.service.spec.ts,
-// so that a rebase never has to merge the two.
+// The resumable upload's settings (`backup.upload`) go through Immich's config like any other: each one has its own
+// default and stored value. Kept apart from Immich's own system-config.service.spec.ts, so that a rebase never has to
+// merge the two.
 
 describe(SystemConfigService.name, () => {
   let sut: SystemConfigService;
@@ -57,16 +56,5 @@ describe(SystemConfigService.name, () => {
     const config = await sut.getAdminConfig();
 
     expect(config.backup.upload.resumeRecover).toBe(false);
-  });
-
-  it('should set an upload setting from its own environment variable', async () => {
-    mocks.config.getEnv.mockReturnValue(
-      mockEnvData({ configOverrides: { IMMICH_CONFIG_BACKUP_UPLOAD_MAX_APPEND_SIZE: '5' } }),
-    );
-
-    const config = await sut.getAdminConfig();
-
-    expect(config.backup.upload.maxAppendSize).toBe(5);
-    expect(config.backup.upload.maxAgeHours).toBe(72);
   });
 });
