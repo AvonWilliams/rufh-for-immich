@@ -40,15 +40,16 @@ def kind(path):
         return "Docs"
     if path.startswith(".github/"):
         return "CI"
-    if re.search(r"^(server/src/|mobile/lib/)", path) or path.endswith(".sh"):
+    if re.search(r"^(server/src/|mobile/lib/|web/src/)", path) or path.endswith(".sh"):
         return "Source"
     return "Config"
 
 
 def area(path):
     """The rows of rufh/SEPARATION.md's per-area table."""
-    for prefix, name in (("server/", "Server"), ("mobile/", "Android application"), ("open-api/", "API description and SDK"),
-                         ("packages/", "API description and SDK"), ("e2e/", "End-to-end tests")):
+    for prefix, name in (("server/", "Server"), ("mobile/", "Android application"), ("web/", "Web application"),
+                         ("open-api/", "API description and SDK"), ("packages/", "API description and SDK"),
+                         ("e2e/", "End-to-end tests")):
         if path.startswith(prefix):
             return name
     if path == "rufh/Dockerfile":

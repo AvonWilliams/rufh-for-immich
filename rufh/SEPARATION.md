@@ -76,6 +76,7 @@ The same totals by area, to show that they add up:
 | Server                  | 50 | 15,576 | 21 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 34                                                           | 11,274                              | 19                   |
+| Web application | 0 | 0 | 0 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 23 (2 are the installation scripts, counted as source above) | 3,972 (749 counted as source above) | 0 |
