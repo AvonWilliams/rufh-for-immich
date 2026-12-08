@@ -259,9 +259,22 @@ The server introduces:
 - Upload checksum verification and mismatch recovery.
 - Upload cancellation and status management.
 - Management utilities for inspecting and removing RUFH data.
+- Release notices for RUFH for Immich in place of Immich's.
 
 The implementation uses a separate `rufh` database schema and does not add migrations to Immich's own migration list.
 Completed uploads are handed into Immich's existing asset-processing functionality.
+
+#### Release notices
+
+Immich's server checks for new Immich releases and tells administrators about them. This fork's server checks for new
+releases of RUFH for Immich instead. When it starts and then once an hour, it reads the latest stable release of
+`AvonWilliams/rufh-for-immich` from GitHub's API (drafts and pre-releases never count) and compares it with the release
+the server image was built from: a test pre-release `rufh-rcN-k` is told about `rufh-vN` or later, and release
+`rufh-vN` about any later release. Administrators then see the release name, linked to that release on this
+repository, in the web app's sidebar and in the server information of RUFH for Immich. Immich releases are no longer
+announced, and the official Immich app shows no update notice for this server. The server contacts GitHub for this.
+Immich's own setting turns it off (Administration, Settings, Version check), and then the server contacts nothing for
+it. A server image built from anything but a release tag does not check.
 
 ### Android application
 

@@ -18,8 +18,8 @@ that backup.
 
 ## What changed since `rufh-v30`
 
-Nothing changes in how you use it: same Immich base, same upload settings, same way back. The changes are under the
-hood, to keep the fork's code and data further apart from Immich's.
+Uploads work as before: same Immich base, same upload settings, same way back. Most changes are under the hood, to
+keep the fork's code and data further apart from Immich's; the one you will see is the release notice.
 
 - **Unfinished uploads have a folder of their own.** Their files are kept in `rufh-partial` in Immich's media folder,
   outside the folders Immich checks, so Immich's integrity check no longer reports them as untracked files. A finished
@@ -38,6 +38,12 @@ hood, to keep the fork's code and data further apart from Immich's.
   created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
   Immich's schemas before it starts and moves such tables back. `rufh-purge` and `revert-to-immich.sh` refuse, and
   list what they found, when the fork's schema holds anything but the fork's own tables.
+- **The version check announces RUFH for Immich releases instead of Immich releases.** The server reads the latest
+  stable release of `AvonWilliams/rufh-for-immich` from GitHub (drafts and pre-releases never count), compares it with
+  the release it was built from, and tells administrators the release name with a link to it, in the web app's sidebar
+  and in RUFH for Immich's server information. The server now contacts GitHub for this, when it starts and then once
+  an hour; Immich's own Version check setting turns it off. Immich releases are no longer announced, and the official
+  Immich app shows no update notice for this server.
 - **`rufh-setup.sh uninstall` also checks the fork image's Immich version**, so it no longer lets an older standard
   image through when a fork start upgraded the database but failed before recording its version.
 - The fork's server code moved out of Immich's files into files of its own; the README's "Code separation" section has
