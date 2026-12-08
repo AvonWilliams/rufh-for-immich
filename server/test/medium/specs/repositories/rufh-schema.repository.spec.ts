@@ -7,6 +7,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { getKyselyConfig } from 'src/utils/database.js';
+import { keepImmichOutOfRufhSchema } from 'src/utils/rufh-schema.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -265,12 +266,24 @@ describe('fork schema layout', () => {
   });
 });
 
-const connectAsRufh = (database: string) => {
+const asRufh = (database: string) => {
   const url = new URL(process.env.IMMICH_TEST_POSTGRES_URL!);
   url.username = 'rufh';
   url.password = 'rufh';
   url.pathname = `/${database}`;
-  return new Kysely<DB>(getKyselyConfig({ connectionType: 'url', url: url.href }));
+  return { connectionType: 'url', url: url.href } as const;
+};
+
+const newDatabaseWithRufhUser = async () => {
+  const admin = await getKyselyDB();
+  await sql`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rufh') THEN
+      CREATE ROLE "rufh" LOGIN SUPERUSER PASSWORD 'rufh';
+    END IF;
+  END $$`.execute(admin);
+  await sql`ALTER ROLE "rufh" RESET search_path`.execute(admin);
+  const { rows } = await sql<{ name: string }>`SELECT current_database() AS "name"`.execute(admin);
+  return { admin, connection: asRufh(rows[0].name) };
 };
 
 // Immich sets the search path to "$user", public, vectors. For a database user named `rufh` that finds the fork's
@@ -282,33 +295,48 @@ describe('with a database user named rufh', () => {
     '1792511451454-AddPasskeyTable',
   ];
 
-  it('creates the tables of later Immich migrations in public, for this server and any server started later', async () => {
-    const admin = await getKyselyDB();
-    await sql`DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rufh') THEN
-        CREATE ROLE "rufh" LOGIN SUPERUSER PASSWORD 'rufh';
-      END IF;
-    END $$`.execute(admin);
-    await sql`ALTER ROLE "rufh" RESET search_path`.execute(admin);
+  it('creates the tables of later Immich migrations, and any other, in public, a stock server too', async () => {
+    const { admin, connection } = await newDatabaseWithRufhUser();
     // As an earlier fork build leaves the database: the fork's schema is there, and a newer Immich brings migrations.
     for (const name of NEWEST_IMMICH_MIGRATIONS) {
       const { down } = await import(`src/schema/migrations/${name}.js`);
       await down(admin);
       await sql`DELETE FROM "kysely_migrations" WHERE "name" = ${name}`.execute(admin);
     }
-    const { rows } = await sql<{ name: string }>`SELECT current_database() AS "name"`.execute(admin);
-    const server = connectAsRufh(rows[0].name);
-    // The server's pool already has a connection open when the migrations start.
-    await sql`SELECT 1`.execute(server);
 
+    // What the server does before it starts its workers.
+    await keepImmichOutOfRufhSchema(connection);
+    const server = new Kysely<DB>(getKyselyConfig(connection));
     await runMigrations(server);
+    // A table that the server creates outside a migration, as its geodata import does.
+    await sql`CREATE TABLE "geodata_import" ("id" int)`.execute(server);
 
     expect(await exists(admin, 'public.passkey')).toBe(true);
     expect(await exists(admin, 'rufh.passkey')).toBe(false);
-    const later = connectAsRufh(rows[0].name);
-    await sql`CREATE TABLE "later_upstream" ("id" int)`.execute(later);
+    expect(await exists(admin, 'public.geodata_import')).toBe(true);
+    // A stock server started later on this database connects without the fork's code.
+    const stock = new Kysely<DB>(getKyselyConfig(connection));
+    await sql`CREATE TABLE "later_upstream" ("id" int)`.execute(stock);
     expect(await exists(admin, 'public.later_upstream')).toBe(true);
     await server.destroy();
-    await later.destroy();
+    await stock.destroy();
+  });
+
+  // rufh-v30 let Immich's geodata import put its tables in the fork's schema, where Immich no longer looks for them.
+  it('moves the tables an earlier build put in the rufh schema back to public, but not over one of the same name', async () => {
+    const { admin, connection } = await newDatabaseWithRufhUser();
+    await sql`ALTER TABLE "public"."geodata_places" SET SCHEMA "rufh"`.execute(admin);
+    await sql`ALTER TABLE "public"."naturalearth_countries" SET SCHEMA "rufh"`.execute(admin);
+    await sql`CREATE TABLE "rufh"."album" ("id" int)`.execute(admin);
+
+    await keepImmichOutOfRufhSchema(connection);
+
+    expect(await exists(admin, 'public.geodata_places')).toBe(true);
+    expect(await exists(admin, 'public.naturalearth_countries')).toBe(true);
+    expect(await exists(admin, 'rufh.album')).toBe(true);
+    const repository = new AssetUploadRepository(admin, LoggingRepository.create());
+    await expect(repository.getRufhState()).resolves.toEqual(
+      expect.objectContaining({ otherObjects: ['table rufh.album'] }),
+    );
   });
 });

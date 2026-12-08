@@ -30,7 +30,7 @@ import 'src/schema/index.js'; // make sure all schema definitions are imported f
 import { DB } from 'src/schema/index.js';
 import type { ExtensionVersion, VectorExtension } from 'src/types.js';
 import { vectorIndexQuery } from 'src/utils/database.js';
-import { keepImmichOutOfRufhSchema, moveLegacyRufhLayout, runRufhMigrations } from 'src/utils/rufh-schema.js';
+import { moveLegacyRufhLayout, runRufhMigrations } from 'src/utils/rufh-schema.js';
 
 export let cachedVectorExtension: VectorExtension | undefined;
 export async function getVectorExtension(runner: Kysely<DB>): Promise<VectorExtension> {
@@ -387,47 +387,42 @@ export class DatabaseRepository {
   async runMigrations(): Promise<number> {
     this.logger.log('Running migrations');
 
-    // Every step on one connection, so that the search path set first applies to all of them.
-    return this.db.connection().execute(async (db) => {
-      await keepImmichOutOfRufhSchema(db);
+    // Before Immich's migrator, which would stop on the fork's old records.
+    await moveLegacyRufhLayout(this.db, this.logger);
 
-      // Before Immich's migrator, which would stop on the fork's old records.
-      await moveLegacyRufhLayout(db, this.logger);
+    const migrator = this.createMigrator();
 
-      const migrator = this.createMigrator(db);
+    const { error, results = [] } = await migrator.migrateToLatest();
 
-      const { error, results = [] } = await migrator.migrateToLatest();
+    for (const result of results) {
+      if (result.status === 'Success') {
+        this.logger.log(`Migration "${result.migrationName}" succeeded`);
+      } else if (result.status === 'Error') {
+        this.logger.warn(`Migration "${result.migrationName}" failed`);
+      }
+    }
 
-      for (const result of results) {
-        if (result.status === 'Success') {
-          this.logger.log(`Migration "${result.migrationName}" succeeded`);
-        } else if (result.status === 'Error') {
-          this.logger.warn(`Migration "${result.migrationName}" failed`);
-        }
+    if (error) {
+      this.logger.error(`Migrations failed: ${error}`);
+
+      const missing =
+        error instanceof Error ? error.message.match(/previously executed migration (.+) is missing/u) : null;
+      if (missing) {
+        throw new Error(
+          `Migration "${missing[1]}" was already applied to this database but is not in this version of Immich (${serverVersion}). ` +
+            `This usually means the database was migrated by a newer version. Downgrades are not supported.`,
+          { cause: error },
+        );
       }
 
-      if (error) {
-        this.logger.error(`Migrations failed: ${error}`);
+      throw error;
+    }
 
-        const missing =
-          error instanceof Error ? error.message.match(/previously executed migration (.+) is missing/u) : null;
-        if (missing) {
-          throw new Error(
-            `Migration "${missing[1]}" was already applied to this database but is not in this version of Immich (${serverVersion}). ` +
-              `This usually means the database was migrated by a newer version. Downgrades are not supported.`,
-            { cause: error },
-          );
-        }
+    // The fork's own track, after Immich's, whose tables it references.
+    const forkCount = await runRufhMigrations(this.db, this.logger);
 
-        throw error;
-      }
-
-      // The fork's own track, after Immich's, whose tables it references.
-      const forkCount = await runRufhMigrations(db, this.logger);
-
-      this.logger.log('Finished running migrations');
-      return results.length + forkCount;
-    });
+    this.logger.log('Finished running migrations');
+    return results.length + forkCount;
   }
 
   async migrateFilePaths(sourceFolder: string, targetFolder: string): Promise<void> {
@@ -513,9 +508,9 @@ export class DatabaseRepository {
     await sql`SELECT pg_advisory_unlock(${lock})`.execute(connection);
   }
 
-  private createMigrator(db: Kysely<DB>): Migrator {
+  private createMigrator(): Migrator {
     return new Migrator({
-      db,
+      db: this.db,
       migrationLockTableName: 'kysely_migrations_lock',
       allowUnorderedMigrations: this.configRepository.isDev(),
       migrationTableName: 'kysely_migrations',
