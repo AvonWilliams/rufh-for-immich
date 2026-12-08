@@ -109,7 +109,6 @@ const tooManyUploadsProblem = {
   title: 'too many unfinished uploads',
 };
 // the arguments of a counted failure and of a resumable start, for the outcome metrics
-const uploadFailure = (reason: string) => ['immich.uploads.failed', 1, { attributes: { reason } }];
 const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
   assetData: { filename: 'test.jpg' },
   checksum: Buffer.from('checksum'),
@@ -3873,7 +3872,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('quota'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('quota');
       expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
       expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
     });
@@ -3883,7 +3882,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-many-unfinished'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-many-unfinished');
       expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
       expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
     });
@@ -3904,7 +3903,7 @@ describe(AssetUploadService.name, () => {
         version: 8,
       } as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('checksum-mismatch'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('checksum-mismatch');
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.checksum_failures', 1);
     });
 
@@ -3913,7 +3912,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest('data'), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-large');
     });
 
     it('should count a declared length above the max size refusal', async () => {
@@ -3924,7 +3923,7 @@ describe(AssetUploadService.name, () => {
         outcomeStartDto({ uploadLength: UPLOAD_MAX_SIZE + 1, contentLength: 0 }) as any,
       );
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-large');
     });
 
     it('should count an unsupported file type refusal', async () => {
@@ -3932,7 +3931,7 @@ describe(AssetUploadService.name, () => {
         sut.onStart(authStub.user1, outcomeStartDto({ assetData: { filename: 'document.xyz' } }) as any),
       ).rejects.toThrow('unsupported file type');
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('unsupported-type'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('unsupported-type');
     });
 
     it('should count the bytes a resumed PATCH actually wrote, not the declared length', async () => {
@@ -4005,7 +4004,7 @@ describe(AssetUploadService.name, () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
@@ -4023,7 +4022,7 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
       expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
@@ -4034,8 +4033,8 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest(), res, outcomeStartDto() as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('already-completed'));
-      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('already-completed');
+      expect(mocks.uploadTelemetry.countFailure).not.toHaveBeenCalledWith('other');
     });
 
     it('should count a truncate target outside the file', async () => {
@@ -4046,7 +4045,7 @@ describe(AssetUploadService.name, () => {
       await sut.truncateUpload(authStub.user1, res, assetId, { target: -1, expected: 100 } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
 
     it.each([
@@ -4069,7 +4068,7 @@ describe(AssetUploadService.name, () => {
         sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
       ).rejects.toThrow(message);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
 
     it('should count a guest completion whose link no longer reaches the motion video', async () => {
@@ -4094,7 +4093,7 @@ describe(AssetUploadService.name, () => {
         }),
       ).rejects.toThrow('Not found or no asset.update permission');
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
   });
 });

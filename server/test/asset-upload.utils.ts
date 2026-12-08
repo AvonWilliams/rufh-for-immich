@@ -3,6 +3,7 @@ import { Mocked, vitest } from 'vitest';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
+import { UploadTelemetryRepository } from 'src/repositories/upload-telemetry.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
@@ -15,6 +16,7 @@ import { AutoMocked, ServiceMocks, automock, getMocks } from 'test/utils.js';
 export type UploadServiceMocks = ServiceMocks & {
   assetUpload: AutoMocked<AssetUploadRepository>;
   uploadStorage: Mocked<RepositoryInterface<UploadStorageRepository>>;
+  uploadTelemetry: Mocked<RepositoryInterface<UploadTelemetryRepository>>;
 };
 
 export const newAssetUploadRepositoryMock = () => {
@@ -34,10 +36,15 @@ export const newUploadStorageRepositoryMock = (): Mocked<RepositoryInterface<Upl
   mkdir: vitest.fn(),
 });
 
+export const newUploadTelemetryRepositoryMock = (): Mocked<RepositoryInterface<UploadTelemetryRepository>> => ({
+  countFailure: vitest.fn(),
+});
+
 export const getUploadMocks = (): UploadServiceMocks => ({
   ...getMocks(),
   assetUpload: newAssetUploadRepositoryMock(),
   uploadStorage: newUploadStorageRepositoryMock(),
+  uploadTelemetry: newUploadTelemetryRepositoryMock(),
 });
 
 export const newAssetUploadTestService = () => {
@@ -57,6 +64,7 @@ export const newAssetUploadTestService = () => {
     mocks.systemMetadata as never,
     mocks.telemetry as never,
     mocks.uploadStorage as never,
+    mocks.uploadTelemetry as never,
     mocks.websocket as never,
   );
   return { sut, mocks };

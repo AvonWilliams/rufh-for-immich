@@ -25,6 +25,7 @@ import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
+import { UploadTelemetryRepository } from 'src/repositories/upload-telemetry.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { AccessRequest, requireAccess, requireUploadAccess } from 'src/utils/access.js';
@@ -98,6 +99,7 @@ export class AssetUploadService {
     private readonly systemMetadataRepository: SystemMetadataRepository,
     private readonly telemetryRepository: TelemetryRepository,
     private readonly uploadStorageRepository: UploadStorageRepository,
+    private readonly uploadTelemetryRepository: UploadTelemetryRepository,
     private readonly websocketRepository: WebsocketRepository,
   ) {
     this.logger.setContext(this.constructor.name);
@@ -384,9 +386,7 @@ export class AssetUploadService {
       const declaredLength = size ?? uploadLength;
       if (declaredLength !== undefined && newLength > declaredLength) {
         // A 400 refusal with no reason of its own counts as `other`.
-        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-          attributes: { reason: 'other' },
-        });
+        this.uploadTelemetryRepository.countFailure('other');
         res.status(400).send('Upload would exceed declared length');
         return;
       }
@@ -810,9 +810,7 @@ export class AssetUploadService {
 
     if (type === AssetType.Other) {
       // Count the refusal before it becomes the 400.
-      this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-        attributes: { reason: 'unsupported-type' },
-      });
+      this.uploadTelemetryRepository.countFailure('unsupported-type');
       throw new BadRequestException(`${assetData.filename} is an unsupported file type`);
     }
 
@@ -930,23 +928,17 @@ export class AssetUploadService {
       const motion = await this.assetRepository.getById(upload.livePhotoVideoId);
       if (!motion) {
         // A 400 refusal with no reason of its own counts as `other`.
-        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-          attributes: { reason: 'other' },
-        });
+        this.uploadTelemetryRepository.countFailure('other');
         throw new BadRequestException('Live photo video not found');
       }
       if (motion.ownerId !== ownerId) {
         // A 400 refusal with no reason of its own counts as `other`.
-        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-          attributes: { reason: 'other' },
-        });
+        this.uploadTelemetryRepository.countFailure('other');
         throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
       }
       if (motion.type !== AssetType.Video) {
         // A 400 refusal with no reason of its own counts as `other`.
-        this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-          attributes: { reason: 'other' },
-        });
+        this.uploadTelemetryRepository.countFailure('other');
         throw new BadRequestException('Live photo video must be a video');
       }
       // A guest upload is checked against its link again: the link must still reach the video and the video must
@@ -1272,9 +1264,7 @@ export class AssetUploadService {
 
   private sendInconsistentLength(res: Response): void {
     // A 400 refusal with no reason of its own counts as `other`.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'other' },
-    });
+    this.uploadTelemetryRepository.countFailure('other');
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#inconsistent-upload-length',
       title: 'inconsistent length values for upload',
@@ -1284,9 +1274,7 @@ export class AssetUploadService {
   // The declared length is above the largest upload the server takes.
   private sendMaxSizeExceeded(res: Response): void {
     // Count the refusal under one reason for both 413 answers.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'too-large' },
-    });
+    this.uploadTelemetryRepository.countFailure('too-large');
     res.status(413).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#max-size-exceeded',
       title: 'declared upload length exceeds the max size',
@@ -1297,9 +1285,7 @@ export class AssetUploadService {
   // The part is larger than the `max-append-size` this server advertises in `Upload-Limit`.
   private sendAppendTooLarge(res: Response): void {
     // The same `too-large` reason as a declared length above the max size.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'too-large' },
-    });
+    this.uploadTelemetryRepository.countFailure('too-large');
     res.status(413).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#max-append-size-exceeded',
       title: 'request body exceeds the max append size',
@@ -1311,9 +1297,7 @@ export class AssetUploadService {
   // client that compares it keeps working.
   private sendQuotaExceeded(res: Response): void {
     // Count the refusal.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'quota' },
-    });
+    this.uploadTelemetryRepository.countFailure('quota');
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#quota-exceeded',
       title: 'Quota has been exceeded!',
@@ -1329,9 +1313,7 @@ export class AssetUploadService {
   // before any body is read, like the quota refusal.
   private sendTooManyUploads(res: Response): void {
     // Count the refusal.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'too-many-unfinished' },
-    });
+    this.uploadTelemetryRepository.countFailure('too-many-unfinished');
     res.status(429).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#too-many-unfinished-uploads',
       title: 'too many unfinished uploads',
@@ -1374,9 +1356,7 @@ export class AssetUploadService {
     // An already-completed answer is not a failure like the others. Its own reason keeps it visible in the failed
     // counter but filterable: a retried completion or a HEAD/DELETE of a finished upload does not read as an error in
     // the aggregate.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'already-completed' },
-    });
+    this.uploadTelemetryRepository.countFailure('already-completed');
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#completed-upload',
       title: 'upload is already completed',
@@ -1404,9 +1384,7 @@ export class AssetUploadService {
       return;
     }
     // A 400 refusal with no reason of its own counts as `other`.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'other' },
-    });
+    this.uploadTelemetryRepository.countFailure('other');
     throw new BadRequestException(`Not found or no ${Permission.AssetUpdate} permission`);
   }
 
@@ -1462,9 +1440,7 @@ export class AssetUploadService {
   // recovering client this is neither `completed-upload` nor an inconsistent length.
   private sendTargetOutOfRange(res: Response, target: number, current: number): void {
     // A 400 refusal with no reason of its own counts as `other`.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'other' },
-    });
+    this.uploadTelemetryRepository.countFailure('other');
     res.status(400).contentType('application/problem+json').send({
       type: 'https://iana.org/assignments/http-problem-types#target-out-of-range',
       title: 'truncate target is outside the upload',
@@ -1492,9 +1468,7 @@ export class AssetUploadService {
     // Count every 460 checksum mismatch, whether the upload is removed or kept for recovery.
     this.telemetryRepository.api.addToCounter('immich.uploads.checksum_failures', 1);
     // And as a failed upload outcome, with both the kept and the removed mismatch counted.
-    this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-      attributes: { reason: 'checksum-mismatch' },
-    });
+    this.uploadTelemetryRepository.countFailure('checksum-mismatch');
     if (keep) {
       // The caller opted in, so the file and the row stay and the answer carries the authoritative offset (the size
       // of the file on disk) for a bounded tail rollback. There is no onCancel here; that is what would delete them.

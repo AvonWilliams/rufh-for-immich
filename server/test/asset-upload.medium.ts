@@ -16,7 +16,11 @@ import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { BASE_SERVICE_DEPENDENCIES, BaseService } from 'src/services/base.service.js';
-import { newMediumAssetUploadRepository, newUploadStorageRepositoryMock } from 'test/asset-upload.utils.js';
+import {
+  newMediumAssetUploadRepository,
+  newUploadStorageRepositoryMock,
+  newUploadTelemetryRepositoryMock,
+} from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 
 type Dependency = (typeof BASE_SERVICE_DEPENDENCIES)[number];
@@ -59,6 +63,7 @@ export const newMediumAssetUploadService = (options: {
     pick(SystemMetadataRepository) as never,
     pick(TelemetryRepository) as never,
     uploadStorage as never,
+    newUploadTelemetryRepositoryMock() as never,
     pick(WebsocketRepository) as never,
   );
   return { sut, ctx, uploads, uploadStorage: uploadStorage as ReturnType<typeof newUploadStorageRepositoryMock> };

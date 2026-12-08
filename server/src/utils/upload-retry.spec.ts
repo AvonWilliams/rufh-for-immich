@@ -6,10 +6,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { lastValueFrom, of, throwError } from 'rxjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vitest } from 'vitest';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS, UploadRetryAfterInterceptor } from 'src/utils/upload-retry.js';
-import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 
 // The two handler names whose failures the interceptor counts, and another one, which it does not count.
 const handlers = {
@@ -22,7 +21,7 @@ const handlers = {
 // caller gets.
 const intercept = (handle: CallHandler['handle'], handler: () => unknown = handlers.startUpload) => {
   const res = { setHeader: vitest.fn() };
-  const telemetry = newTelemetryRepositoryMock();
+  const telemetry = { countFailure: vitest.fn() };
   const context = {
     switchToHttp: () => ({ getResponse: () => res }),
     getHandler: () => handler,
@@ -68,9 +67,7 @@ describe(UploadRetryAfterInterceptor.name, () => {
     const { result, telemetry } = failWith(error);
 
     await expect(result).rejects.toBe(error);
-    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
-      attributes: { reason: 'lock-timeout' },
-    });
+    expect(telemetry.countFailure).toHaveBeenCalledWith('lock-timeout');
   });
 
   it('should count the upload limit refusal', async () => {
@@ -78,9 +75,7 @@ describe(UploadRetryAfterInterceptor.name, () => {
     const { result, telemetry } = failWith(error);
 
     await expect(result).rejects.toBe(error);
-    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
-      attributes: { reason: 'lock-limit' },
-    });
+    expect(telemetry.countFailure).toHaveBeenCalledWith('lock-limit');
   });
 
   it('should count a lock timeout that comes from a resume', async () => {
@@ -88,9 +83,7 @@ describe(UploadRetryAfterInterceptor.name, () => {
     const { result, telemetry } = failWith(error, handlers.resumeUpload);
 
     await expect(result).rejects.toBe(error);
-    expect(telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.failed', 1, {
-      attributes: { reason: 'lock-timeout' },
-    });
+    expect(telemetry.countFailure).toHaveBeenCalledWith('lock-timeout');
   });
 
   // The interceptor is class-scoped, so HEAD, DELETE and truncate reach it too. They wait on the same lock but are
@@ -101,7 +94,7 @@ describe(UploadRetryAfterInterceptor.name, () => {
 
     await expect(result).rejects.toBe(error);
     expect(res.setHeader).toHaveBeenCalledExactlyOnceWith('Retry-After', UPLOAD_RETRY_AFTER_SECONDS);
-    expect(telemetry.api.addToCounter).not.toHaveBeenCalled();
+    expect(telemetry.countFailure).not.toHaveBeenCalled();
   });
 
   it('should leave the status and the body of the error alone', async () => {
