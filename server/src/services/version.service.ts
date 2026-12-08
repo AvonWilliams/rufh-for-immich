@@ -127,6 +127,7 @@ export class VersionService extends BaseService {
         this.systemMetadataRepository,
         this.websocketRepository,
         this.logger,
+        newVersionCheck.channel,
       );
       const metadata: VersionCheckMetadata = { checkedAt: DateTime.utc().toISO(), releaseVersion };
 
