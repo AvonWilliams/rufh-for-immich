@@ -15,6 +15,7 @@ import { SyncAssetEditV1, SyncAssetExifV1, SyncAssetV2 } from 'src/dtos/sync.dto
 import { EventRepository, type AppRestartEvent, type ArgsOf } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { handlePromiseError } from 'src/utils/misc.js';
+import type { RufhReleaseEvent } from 'src/utils/rufh-release.js';
 
 export const serverEvents = [
   'ConfigUpdate',
@@ -47,6 +48,7 @@ export interface ClientEventMap {
   on_server_version: [ServerVersionResponseDto];
   on_config_update: [];
   on_new_release: [ReleaseEventV1];
+  on_new_rufh_release: [RufhReleaseEvent];
   on_notification: [NotificationDto];
   on_session_delete: [string];
 

@@ -16,7 +16,7 @@
 #   - the fork's `rufh` schema (the current layout); refused while it holds anything but the fork's tables;
 #   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds);
 #   - the fork's settings in Immich's system config (`backup.upload`, `nightlyTasks.removeStaleUploads`), which standard
-#     Immich would otherwise report as unknown keys at every start.
+#     Immich would otherwise report as unknown keys at every start, and the record of the fork's release check;
 # Completed photos, videos, albums and every other Immich table are not touched. Take a database backup first.
 #
 # Options:
@@ -101,9 +101,10 @@ sql 'SELECT 1' >/dev/null || die "cannot reach database $DB_NAME as $DB_USER in 
 [ "$(sql "SELECT to_regclass('public.kysely_migrations') IS NOT NULL")" = t ] \
   || die "$DB_NAME in $DB_CONTAINER is not an Immich database"
 
-# Whether Immich's stored system config still holds a setting only the fork knows.
-FORK_SETTINGS="EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
-  AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))"
+# Whether Immich's stored system config still holds a setting only the fork knows, or the fork's release-check record.
+FORK_SETTINGS="(EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
+  AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))
+  OR EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'rufh-release-check-state'))"
 LEGACY="'1792998482788-AddAssetUploadTable','1793045122648-AddAssetUploadVisibility','1794048433474-AddAssetUploadSharedLink','1794700000000-AddAssetUploadMetadata'"
 state=$(sql "SELECT
   (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($LEGACY)) || ' ' ||
@@ -246,7 +247,7 @@ if [ "$legacy" = 1 ]; then
   [ "$legacy_table" = true ] && echo "- old layout: the table public.asset_upload will be dropped"
 fi
 [ "$fork_settings" = true ] \
-  && echo "- the fork's settings in Immich's system config (backup.upload, nightlyTasks.removeStaleUploads): will be removed"
+  && echo "- the fork's settings in Immich's system config (backup.upload, nightlyTasks.removeStaleUploads) and its release-check record: will be removed"
 echo "- unfinished uploads:"
 plan "$rows"
 echo "  $UPLOADS in all"
@@ -286,7 +287,8 @@ settings_sql="UPDATE public.system_metadata SET value = value #- '{backup,upload
   WHERE key = 'system-config';
 UPDATE public.system_metadata SET value = value - 'backup' WHERE key = 'system-config' AND value -> 'backup' = '{}';
 UPDATE public.system_metadata SET value = value - 'nightlyTasks'
-  WHERE key = 'system-config' AND value -> 'nightlyTasks' = '{}';"
+  WHERE key = 'system-config' AND value -> 'nightlyTasks' = '{}';
+DELETE FROM public.system_metadata WHERE key = 'rufh-release-check-state';"
 removed_rows=
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT

@@ -2,6 +2,7 @@ import { DateTime } from 'luxon';
 import { defaults } from 'src/dtos/config.dto.js';
 import { CronJob, JobName, JobStatus, ReleaseChannel, SystemMetadataKey } from 'src/enum.js';
 import { VersionService } from 'src/services/version.service.js';
+import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
@@ -112,17 +113,16 @@ describe(VersionService.name, () => {
         checkedAt: DateTime.utc().minus({ seconds: 60 }).toISO(),
         releaseVersion: '1.0.0',
       });
-      mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v3.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(mocks.serverInfo.getLatestRelease).toHaveBeenCalled();
+      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(SystemMetadataKey.VersionCheckState, expect.any(Object));
     });
 
-    it('should run and notify if a new version is available', async () => {
+    // The fork announces its own releases instead (utils/rufh-release.spec.ts).
+    it('should not announce an Immich release', async () => {
       mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v100.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(mocks.systemMetadata.set).toHaveBeenCalled();
-      expect(mocks.logger.log).toHaveBeenCalled();
-      expect(mocks.websocket.clientBroadcast).toHaveBeenCalled();
+      expect(mocks.serverInfo.getLatestRelease).not.toHaveBeenCalled();
+      expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
     });
 
     it('should not notify if the version is equal', async () => {
@@ -136,7 +136,8 @@ describe(VersionService.name, () => {
     });
 
     it('should handle a version check error', async () => {
-      mocks.serverInfo.getLatestRelease.mockRejectedValue(new Error('Version service is down'));
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
+      vitest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Version service is down'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Failed);
       expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
       expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
