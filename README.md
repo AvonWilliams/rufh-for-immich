@@ -63,9 +63,9 @@ could: usually a registration line, a short hook or a configuration value. The l
 repository, whose quota queries count the space an unfinished upload reserves, and in the Android application's upload
 service, which hands each upload to our router.
 
-Of Immich's own source files, about 25 change: around 17 on the server and 8 in the application. About 94% of the source
-lines we added are in some 33 new files that standard Immich does not have, and about 98% once the tests are counted.
-Counting tests, generated files, configuration and documentation as well, about 53 of Immich's files change and about 133
+Of Immich's own source files, about 23 change: around 15 on the server and 8 in the application. About 96% of the source
+lines we added are in some 36 new files that standard Immich does not have, and about 98% once the tests are counted.
+Counting tests, generated files, configuration and documentation as well, about 49 of Immich's files change and about 136
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
 
