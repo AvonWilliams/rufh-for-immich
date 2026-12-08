@@ -59,9 +59,9 @@ release** ▸ _next: iOS_ ▸ _next: upstream_
 We were deliberately cautious about how these changes would be reviewed and maintained. We did not want them mixed into
 Immich's own code, where, release after release, they would be harder to find, harder to review and harder to carry
 forward. So we went out of our way to put our code in files of our own and to touch Immich's files as little as we
-could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's
-storage repository, which gains the file methods an upload needs, and in the Android application's upload service, which
-hands each upload to our router.
+could: usually a registration line, a short hook or a configuration value. The larger changes are in the server's user
+repository, whose quota queries count the space an unfinished upload reserves, and in the Android application's upload
+service, which hands each upload to our router.
 
 Of Immich's own source files, about 25 change: around 17 on the server and 8 in the application. About 94% of the source
 lines we added are in some 33 new files that standard Immich does not have, and about 98% once the tests are counted.
