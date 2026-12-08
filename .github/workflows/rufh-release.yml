@@ -120,7 +120,8 @@ jobs:
     with:
       image_tag: ${{ needs.build.outputs.digest }}
 
-  # Runs only when every check above has passed. It copies the tested image; nothing is built again.
+  # Runs only when every check above has passed and the app is built and signed. It copies the tested image; nothing is
+  # built again.
   publish:
     name: Publish the tested image
     needs: [build, server-ci, app-ci, migration, apk]
@@ -292,5 +293,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          # Only a release tag is drafted as a release; a test build is drafted as a pre-release.
+          flags=()
+          case "$GITHUB_REF_NAME" in rufh-v*) ;; *) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${flags[@]}" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
