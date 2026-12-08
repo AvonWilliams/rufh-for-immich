@@ -82,13 +82,14 @@ const fetchJson = async <T>(path: string): Promise<T> => {
   return response.json();
 };
 
-// GitHub's latest release is the newest stable one; with pre-releases, the newest tag among the recent releases.
+// GitHub's latest release is the newest stable one; with pre-releases, the newest tag among the 30 most recently
+// published releases, which iOS builds share.
 const fetchLatestRelease = async (channel: ReleaseChannel): Promise<GitHubRelease> => {
   if (channel !== ReleaseChannel.ReleaseCandidate) {
     return fetchJson<GitHubRelease>('/latest');
   }
   let latest: GitHubRelease = {};
-  for (const release of await fetchJson<GitHubRelease[]>('?per_page=10')) {
+  for (const release of await fetchJson<GitHubRelease[]>('?per_page=30')) {
     const tag = parseTag(release.tag_name);
     const current = parseTag(latest.tag_name);
     if (!release.draft && tag && (!current || isAfter(tag, current))) {

@@ -43,8 +43,9 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   administrators the release name with a link to it, in the web app's sidebar and in RUFH for Immich's server
   information. Immich's release channel setting applies: Stable counts stable releases only, Release candidate counts
   newer test pre-releases too, and drafts never count. The server now contacts GitHub (`api.github.com`) for this, when
-  it starts and then once an hour, and Immich's settings page and first-run privacy step say so; Immich's own Version
-  check setting turns it off. Immich releases are no longer announced, and the official Immich app shows no update
+  it starts and then once an hour, and Immich's settings page and first-run privacy step say so. Each check is one
+  request without a token that sends nothing about the server, its users or their photos; Immich's own Version check
+  setting turns it off. Immich releases are no longer announced, and the official Immich app shows no update
   notice for this server.
 - **`rufh-setup.sh uninstall` also checks the fork image's Immich version**, so it no longer lets an older standard
   image through when a fork start upgraded the database but failed before recording its version.

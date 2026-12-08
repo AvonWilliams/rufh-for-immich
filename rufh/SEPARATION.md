@@ -57,15 +57,15 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43 | 8,148 | 30 | +357 / −75 | 95.8% |
-| Tests     | 42 | 21,692 | 8 | +119 / −30 | 99.5% |
+| Source    | 43 | 8,161 | 30 | +357 / −75 | 95.8% |
+| Tests     | 42 | 21,743 | 8 | +127 / −30 | 99.4% |
 | Generated | 1 | 278 | 5 | +104 / −29 | 72.8% |
 | CI        | 21 | 3,228 | 0 | +0 / −0 | 100.0% |
-| Docs      | 27 | 2,299 | 4 | +745 / −258 | 75.5% |
+| Docs      | 27 | 2,301 | 4 | +747 / −258 | 75.5% |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **148** | **35,765** | **57** | **+1,342 / −404** | **96.4%** |
+| **All**   | **148** | **35,831** | **57** | **+1,352 / −404** | **96.4%** |
 
-Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 32 Immich
+Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
 change inside Immich's own files more than the code does.
 
@@ -73,16 +73,16 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 54 | 16,051 | 23 |
+| Server                  | 54 | 16,115 | 23 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 37 | 11,418 | 21 |
 | Web application | 5 | 125 | 4 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 23 (2 are the installation scripts, counted as source above) | 3,979 (751 counted as source above) | 0 |
-| Documentation           | 27 | 2,299 | 4 |
+| Documentation           | 27 | 2,301 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **148** | **35,765** | **57** |
+| **All**                 | **148** | **35,831** | **57** |
 
 ## Server
 
@@ -96,7 +96,7 @@ Twenty-five hand-written source files, about 4,200 lines:
 | [`src/repositories/asset-upload.repository.ts`](../server/src/repositories/asset-upload.repository.ts)                   | 646   | All reads and writes of the fork's table, its locks and state; completion inserts the asset.                     |
 | [`src/controllers/asset-upload.controller.ts`](../server/src/controllers/asset-upload.controller.ts)                     | 401   | The HTTP routes under `/upload`, left out of the OpenAPI description.                                            |
 | [`src/dtos/asset-upload.dto.ts`](../server/src/dtos/asset-upload.dto.ts)                                                 | 274   | Request and response schemas for those routes.                                                                   |
-| [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 196   | The fork's migration runner, the earlier layout's move, and the search path of a database user named `rufh`.     |
+| [`src/utils/rufh-schema.ts`](../server/src/utils/rufh-schema.ts)                                                         | 208   | The fork's migration runner, the earlier layout's move, and the search path of a database user named `rufh`.     |
 | [`src/services/asset-upload-bootstrap.service.ts`](../server/src/services/asset-upload-bootstrap.service.ts)             | 171   | The startup pass: files into and out of the partials folder, the finalise queue and the gauge.                   |
 | [`src/services/asset-upload-cli.service.ts`](../server/src/services/asset-upload-cli.service.ts)                         | 94    | The service behind those commands.                                                                               |
 | [`src/commands/rufh.command.ts`](../server/src/commands/rufh.command.ts)                                                 | 93    | The `rufh-doctor` and `rufh-purge` administrative commands.                                                      |
@@ -115,14 +115,14 @@ Twenty-five hand-written source files, about 4,200 lines:
 | [`src/repositories/upload-telemetry.repository.ts`](../server/src/repositories/upload-telemetry.repository.ts)           | 24    | The upload failure counter, with its reason.                                                                     |
 | [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                                                   |
 | [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                                      |
-| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 134   | The release check: the fork's latest release on Immich's channel, compared by release number, announced.        |
+| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 135   | The release check: the fork's latest release on Immich's channel, compared by release number, announced.        |
 | [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 39    | Sends a still-newer fork release to each client that connects; clears an Immich release a standard server recorded. |
 
-One generated file, about 200 lines:
+One generated file, about 280 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
 the upload repository. The build writes it afresh each time; it is never edited by hand.
 
-Twenty-seven test files and test helpers, about 11,400 lines. The largest are
+Twenty-seven test files and test helpers, about 11,600 lines. The largest are
 [`src/services/asset-upload.service.spec.ts`](../server/src/services/asset-upload.service.spec.ts) (4,099),
 [`test/medium/specs/services/asset-upload.service.spec.ts`](../server/test/medium/specs/services/asset-upload.service.spec.ts)
 (1,549),
@@ -167,7 +167,7 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`src/services/system-config.service.spec.ts`](../server/src/services/system-config.service.spec.ts) | +8    | New configuration defaults.                              |
 | [`src/controllers/index.spec.ts`](../server/src/controllers/index.spec.ts)                           | +7    | The route ledger gains the shared-link upload routes.    |
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                 | +2    | The nightly cleanup in the expected job list.            |
-| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +16/−7 | Its version-check cases expect the fork's release check, on either channel. |
+| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +24/−7 | Its version-check cases expect the fork's release check, on either channel. |
 
 ### Immich files changed: generated and config (2)
 
@@ -205,7 +205,7 @@ Immich assets and are not touched.
 
 ### New files
 
-Thirteen application source files, about 3,200 lines:
+Thirteen application source files, about 3,100 lines:
 
 | File                                                                                                                                 | Lines | Purpose                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ----- | ----------------------------------------------------------------------------------------- |
@@ -336,27 +336,27 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Twenty new CI files, about 3,100 lines, and no Immich workflow edited:
+Twenty-one new CI files, about 3,200 lines, and no Immich workflow edited:
 
 | Group                  | Files | Lines | Purpose                                                                                              |
 | ---------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------- |
-| Fork workflows         | 5     | 1,115 | Server and application tests, the migration and way-back checks, the release gate and the iOS build. |
-| Migration harness      | 5     | 1,668 | Upgrade, rollback and revert scenarios; API harness; static checks; job summary.                     |
+| Fork workflows         | 5     | 1,106 | Server and application tests, the migration and way-back checks, the release gate and the iOS build. |
+| Migration harness      | 6     | 1,791 | Upgrade, rollback and revert scenarios; API harness and its tests; static checks; job summary.                     |
 | End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.                  |
 | Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                               |
 | Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.                          |
-| Figures check          | 1     | 213   | Fails when the report's totals tables or the README's rounded figures no longer match the code.      |
+| Figures check          | 1     | 216   | Fails when the report's totals tables or the README's rounded figures no longer match the code.      |
 
 The fork's workflows are self-contained: pinned action commits and scoped permissions. They need no organisation
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
 than duplicating them.
 
-Two new installation scripts, about 700 lines, are counted as source in the totals above:
+Two new installation scripts, about 750 lines, are counted as source in the totals above:
 
 | File                                         | Lines | Purpose                                                            |
 | -------------------------------------------- | ----- | ------------------------------------------------------------------ |
-| [`rufh-setup.sh`](rufh-setup.sh)             | 348   | Installs or removes the fork on a Compose setup.                   |
-| [`revert-to-immich.sh`](revert-to-immich.sh) | 342   | Removes the fork's database and file data with the server stopped. |
+| [`rufh-setup.sh`](rufh-setup.sh)             | 357   | Installs or removes the fork on a Compose setup.                   |
+| [`revert-to-immich.sh`](revert-to-immich.sh) | 394   | Removes the fork's database and file data with the server stopped. |
 
 ## Documentation
 
@@ -370,9 +370,9 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +625/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
-| [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +26/−102  | A fork-specific issue form.                                                                               |
-| [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +4/−13    | The fork's issue contacts.                                                                                |
+| [`README.md`](../README.md)                                                           | +659/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +77/−90   | A fork-specific issue form.                                                                               |
+| [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +6/−12    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |
 
 The rest of the documentation lives in `rufh/` and the migration harness folder.
@@ -381,11 +381,12 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 
 | Area                    | What removal takes                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server                  | Delete the 45 new files and `rufh/Dockerfile`; revert the 17 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate the two query files.                                                                                                                                                             |
+| Server                  | Delete the 53 new files (one of them a generated query file) and `rufh/Dockerfile`; revert the 16 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate `user.repository.sql`.                                                                                                                                                             |
 | Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                               |
-| Android application     | Delete 11 source files, 10 test files, the two identity files and the Android and iOS launcher icon folders; restore 8 Dart files, 1 test file and 9 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
+| Android application     | Delete 13 source files, 11 test files, the two identity files and the Android and iOS launcher icon folders; restore 10 Dart files, 1 test file and 9 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
 | API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                      |
-| End-to-end tests        | Delete the two new specifications; revert the two helper lines.                                                                                                                                                                                                                                                                                             |
+| Web application         | Delete `web/src/lib/rufh` (three source files and two tests); revert the four edited Immich files.|
+| End-to-end tests        | Delete the two new specifications; revert the helpers added to `e2e/src/utils.ts` and one line of `e2e/package.json`.                                                                                                                                                                                                                                                                                             |
 | CI                      | Delete the fork's CI files. No Immich workflow was edited.                                                                                                                                                                                                                                                                                                  |
 | Documentation           | Restore Immich's README and templates; delete `rufh/` (including the two scripts) and the migration harness folder.                                                                                                                                                                                                                                         |
 
@@ -405,7 +406,7 @@ them blocks a release.
 | [`mobile/lib/providers/app_life_cycle.provider.dart`](../mobile/lib/providers/app_life_cycle.provider.dart), [`mobile/lib/providers/backup/backup.provider.dart`](../mobile/lib/providers/backup/backup.provider.dart) | +5/−4, +4/−1 | Stock backup ordering changes that are not gated on resumable uploads.                                                    | The double-completion guard is a plain fix and should stay; decide whether the resume ordering is needed only for resumable uploads. |
 | [`README.md`](../README.md)                                                                                                                                                                                            | whole file   | The fork's front page replaces Immich's.                                                                                  | Keep a short fork README that points to `rufh/`, so a rebase is a merge rather than a rewrite.                                       |
 | OpenAPI description, SDK, lockfile and server query files                                                                                                                                                              | generated    | Their contents follow the code.                                                                                           | Regenerate; never merge.                                                                                                             |
-| Issue and pull-request templates                                                                                                                                                                                       | +35/−152     | Fork-specific process documents.                                                                                          | Treat as fork-owned and re-apply on rebase, or keep Immich's with a short note.                                                      |
+| Issue and pull-request templates                                                                                                                                                                                       | +88/−139     | Fork-specific process documents.                                                                                          | Treat as fork-owned and re-apply on rebase, or keep Immich's with a short note.                                                      |
 
 ## How this is kept true over time
 

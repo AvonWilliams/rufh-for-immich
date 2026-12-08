@@ -33,6 +33,7 @@ const RUFH_TABLES = ['asset_upload', 'rufh_migrations', 'rufh_migrations_lock'];
 // before the workers start, and every connection they open, or a stock server's later, logs in with it.
 // Tables that an earlier build let Immich create there go back to public, where Immich now looks for them. One whose
 // name public already has stays, and a purge or a revert names it.
+// A step that fails is logged and the server starts as a standard one would; the next start tries again.
 export const keepImmichOutOfRufhSchema = async (connection: DatabaseConnectionParams) => {
   const db = new Kysely<any>(getKyselyConfig(connection));
   try {
@@ -40,21 +41,32 @@ export const keepImmichOutOfRufhSchema = async (connection: DatabaseConnectionPa
     if (rows[0].user !== RUFH_SCHEMA) {
       return;
     }
-    await sql`ALTER ROLE CURRENT_USER SET search_path TO public, vectors`.execute(db);
-    const moved = await db.transaction().execute(async (tx) => {
-      const { rows: tables } = await sql<{ name: string }>`SELECT relname AS "name" FROM pg_class
-        WHERE relnamespace = to_regnamespace(${RUFH_SCHEMA}) AND relkind IN ('r', 'p')
-          AND relname NOT IN (${sql.join(RUFH_TABLES)}) AND to_regclass(format('public.%I', relname)) IS NULL`.execute(
-        tx,
+    try {
+      await sql`ALTER ROLE CURRENT_USER SET search_path TO public, vectors`.execute(db);
+    } catch (error) {
+      console.warn(
+        `Could not set the search path of the database user rufh, so Immich may create tables in the fork's schema: ${error}`,
       );
-      for (const { name } of tables) {
-        await sql`ALTER TABLE ${sql.id(RUFH_SCHEMA, name)} SET SCHEMA public`.execute(tx);
+    }
+    const { rows: tables } = await sql<{ name: string }>`SELECT relname AS "name" FROM pg_class
+      WHERE relnamespace = to_regnamespace(${RUFH_SCHEMA}) AND relkind IN ('r', 'p')
+        AND relname NOT IN (${sql.join(RUFH_TABLES)}) AND to_regclass(format('public.%I', relname)) IS NULL`.execute(
+      db,
+    );
+    const moved: string[] = [];
+    for (const { name } of tables) {
+      try {
+        await sql`ALTER TABLE ${sql.id(RUFH_SCHEMA, name)} SET SCHEMA public`.execute(db);
+        moved.push(name);
+      } catch (error) {
+        console.warn(`Could not move Immich's table rufh.${name} into public, where Immich looks for it: ${error}`);
       }
-      return tables.map(({ name }) => name);
-    });
+    }
     if (moved.length > 0) {
       console.log(`Moved Immich's tables out of the fork's schema into public: ${moved.join(', ')}`);
     }
+  } catch (error) {
+    console.warn(`Could not check the database user before starting: ${error}`);
   } finally {
     await db.destroy();
   }

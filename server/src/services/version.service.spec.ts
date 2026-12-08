@@ -135,6 +135,14 @@ describe(VersionService.name, () => {
       expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
     });
 
+    it('should look for stable RUFH releases only on the stable channel', async () => {
+      mocks.systemMetadata.get.mockResolvedValue({ newVersionCheck: { channel: ReleaseChannel.Stable } });
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
+      const fetch = vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ tag_name: 'rufh-v31' }));
+      await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/releases\/latest$/), expect.anything());
+    });
+
     it('should look for RUFH pre-releases on the release candidate channel', async () => {
       mocks.systemMetadata.get.mockResolvedValue({ newVersionCheck: { channel: ReleaseChannel.ReleaseCandidate } });
       mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
