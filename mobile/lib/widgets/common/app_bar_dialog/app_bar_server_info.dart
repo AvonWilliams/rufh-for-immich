@@ -11,6 +11,7 @@ import 'package:immich_mobile/providers/locale_provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
+import 'package:immich_mobile/widgets/common/app_bar_dialog/rufh_release_notice.dart';
 import 'package:immich_mobile/widgets/common/app_bar_dialog/server_update_notification.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -45,6 +46,7 @@ class AppBarServerInfo extends HookConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (showVersionWarning) ...[const ServerUpdateNotification(), divider],
+          const RufhReleaseNotice(),
           _ServerInfoItem(
             label: context.t.server_info_box_app_version,
             text: "${appInfo.value["version"]} build.${appInfo.value["buildNumber"]}",

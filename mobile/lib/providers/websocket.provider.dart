@@ -10,6 +10,7 @@ import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
+import 'package:immich_mobile/providers/rufh_release.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/utils/debounce.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
@@ -100,6 +101,10 @@ class WebsocketNotifier extends StateNotifier<WebsocketState> {
         socket.on('on_asset_update', _handleRemoteChange);
         socket.on('on_config_update', _refreshServerInfo);
         socket.on('on_new_release', _handleReleaseUpdates);
+        socket.on(
+          'on_new_rufh_release',
+          (data) => _ref.read(rufhReleaseProvider.notifier).state = parseRufhRelease(data),
+        );
       } catch (e) {
         dPrint(() => "[WEBSOCKET] Catch Websocket Error - $e");
       }
