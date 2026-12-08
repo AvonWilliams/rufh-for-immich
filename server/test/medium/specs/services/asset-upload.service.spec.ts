@@ -61,7 +61,7 @@ const quotaExceededProblem = {
 // and the CLI use) work on the same real database. The disk, the job queue, the events, the
 // websocket, telemetry and random ids are mocked.
 const setup = (database = defaultDatabase) => {
-  const { sut, ctx, uploads } = newMediumAssetUploadService({
+  const { sut, ctx, uploads, uploadStorage } = newMediumAssetUploadService({
     database,
     real: [
       // The live-photo access check reads the real access queries.
@@ -94,14 +94,14 @@ const setup = (database = defaultDatabase) => {
   const storage = ctx.getMock(StorageRepository);
   const crypto = ctx.getMock(CryptoRepository);
   crypto.randomUUID.mockImplementation(() => randomUUID());
-  storage.mkdir.mockResolvedValue(void 0);
+  uploadStorage.mkdir.mockResolvedValue(void 0);
   // A completion moves the file out of the partials folder.
   storage.rename.mockResolvedValue();
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
   // An incomplete start answers the size of the file it wrote; the default is "no bytes yet".
   storage.stat.mockResolvedValue({ size: 0 } as any);
-  storage.createOrAppendWriteStream.mockImplementation(
+  uploadStorage.createOrAppendWriteStream.mockImplementation(
     () => new Writable({ write: (_chunk, _encoding, callback) => callback() }),
   );
   ctx.getMock(WebsocketRepository).serverSend.mockReturnValue(void 0);
@@ -109,7 +109,7 @@ const setup = (database = defaultDatabase) => {
   ctx.getMock(JobRepository).queue.mockResolvedValue();
   ctx.getMock(JobRepository).queueAll.mockResolvedValue();
 
-  return { sut, ctx, uploads, legacy, storage, crypto };
+  return { sut, ctx, uploads, legacy, storage, uploadStorage, crypto };
 };
 
 type Context = ReturnType<typeof setup>;
@@ -180,7 +180,7 @@ const receivingPatch = async () => {
   const auth = factory.auth({ user: { id: user.id } });
   const id = await startUpload(test, auth, randomBytes(20));
   test.storage.stat.mockResolvedValue({ size: 100 } as any);
-  test.storage.createOrAppendWriteStream.mockClear();
+  test.uploadStorage.createOrAppendWriteStream.mockClear();
   const serverSend = test.ctx.getMock(WebsocketRepository).serverSend;
 
   const req = new PassThrough();
@@ -193,7 +193,7 @@ const receivingPatch = async () => {
   } as any);
   // The plain status read cuts this request; keep the rejection handled while the test waits for that.
   appending.catch(() => void 0);
-  await vitest.waitFor(() => expect(test.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
+  await vitest.waitFor(() => expect(test.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
   // The PATCH's own registration signals the other API processes; what the status read adds is what matters here.
   serverSend.mockClear();
 
@@ -682,13 +682,13 @@ describe(AssetUploadService.name, () => {
 
     // The truncate is inside the lock and does not finish until the test says so.
     let finishTruncate!: () => void;
-    test.storage.truncateAndSync.mockReturnValue(new Promise<void>((resolve) => (finishTruncate = resolve)));
+    test.uploadStorage.truncateAndSync.mockReturnValue(new Promise<void>((resolve) => (finishTruncate = resolve)));
     const truncatingRes = createRes();
     const truncating = test.sut.truncateUpload(auth, truncatingRes, id, {
       target: SIZE / 2,
       expected: SIZE,
     } as any);
-    await vitest.waitFor(() => expect(test.storage.truncateAndSync).toHaveBeenCalled());
+    await vitest.waitFor(() => expect(test.uploadStorage.truncateAndSync).toHaveBeenCalled());
 
     // The PATCH finds no running request to abort and asks for the lock.
     serverSend.mockClear();
@@ -924,7 +924,7 @@ describe(AssetUploadService.name, () => {
     expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
     await expect(getUploads(test, user.id)).resolves.toEqual([]);
     await expect(getAssets(test, user.id)).resolves.toHaveLength(1);
-    expect(test.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+    expect(test.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
   });
 
   // The legacy live-photo access rules, at the start of a resumable upload.
@@ -1415,7 +1415,7 @@ describe(`${AssetUploadService.name} and the database pool`, () => {
     const ids = await startUploads(test, auth, UPLOAD_LOCK_LIMIT + 1);
     const extraId = ids.pop()!;
     test.storage.stat.mockResolvedValue({ size: 100 } as any);
-    test.storage.createOrAppendWriteStream.mockClear();
+    test.uploadStorage.createOrAppendWriteStream.mockClear();
 
     // UPLOAD_LOCK_LIMIT requests whose body is still arriving: each one holds the lock of its upload.
     const requests = ids.map(() => new PassThrough());
@@ -1425,7 +1425,7 @@ describe(`${AssetUploadService.name} and the database pool`, () => {
       return { res, done: test.sut.resumeUpload(auth, requests[i], res, id, dto) };
     });
     const settled = Promise.allSettled(running.map(({ done }) => done));
-    await vitest.waitFor(() => expect(test.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(ids.length));
+    await vitest.waitFor(() => expect(test.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(ids.length));
 
     // One more upload request on this process: 503 at once.
     await expect(getStatus(test, auth, extraId)).rejects.toThrow('Too many uploads are running');

@@ -109,7 +109,6 @@ const tooManyUploadsProblem = {
   title: 'too many unfinished uploads',
 };
 // the arguments of a counted failure and of a resumable start, for the outcome metrics
-const uploadFailure = (reason: string) => ['immich.uploads.failed', 1, { attributes: { reason } }];
 const outcomeStartDto = (overrides: Record<string, unknown> = {}) => ({
   assetData: { filename: 'test.jpg' },
   checksum: Buffer.from('checksum'),
@@ -212,7 +211,7 @@ describe(AssetUploadService.name, () => {
       // the owner's running request is never cut: a lookup that finds nothing answers before the abort
       expect(mocks.websocket.serverSend).not.toHaveBeenCalled();
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
     });
 
     it('should let the guest reach an upload its link started', async () => {
@@ -313,7 +312,7 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     it('should reject an incomplete start that sends more data than the declared upload length', async () => {
@@ -338,7 +337,7 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
       // a rejected start must not leave an upload record behind
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
@@ -388,8 +387,8 @@ describe(AssetUploadService.name, () => {
 
     beforeEach(() => {
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
-      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createWriteStream.mockImplementation(() => newWriteStream());
       // the client declared the checksum of the bytes it really sends, so the checksum check alone passes
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('checksum'));
     });
@@ -402,7 +401,7 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, newRequest('0123456789'), res, id, finalDto as any);
 
       expectUploadKept(res);
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     it('should not complete without data when the file is shorter than the stored size', async () => {
@@ -488,7 +487,7 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expectUploadKept(res);
-      expect(mocks.storage.createWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createWriteStream).not.toHaveBeenCalled();
     });
   });
 
@@ -499,8 +498,8 @@ describe(AssetUploadService.name, () => {
 
     beforeEach(() => {
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
-      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createWriteStream.mockImplementation(() => newWriteStream());
     });
 
     it('should not keep a resume request on the list', async () => {
@@ -572,7 +571,7 @@ describe(AssetUploadService.name, () => {
     beforeEach(() => {
       mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
     });
 
@@ -608,7 +607,7 @@ describe(AssetUploadService.name, () => {
       mocks.storage.stat.mockImplementation(() =>
         Promise.resolve({ size: chunks.reduce((n, c) => n + c.length, 0) } as any),
       );
-      mocks.storage.createOrAppendWriteStream.mockReturnValue(
+      mocks.uploadStorage.createOrAppendWriteStream.mockReturnValue(
         new Writable({
           write: (chunk: Buffer, _encoding, callback) => {
             chunks.push(chunk);
@@ -648,7 +647,7 @@ describe(AssetUploadService.name, () => {
 
       const newerReq = new PassThrough();
       const newer = sut.resumeUpload(owner, newerReq, createRes(), id, patchDto as any);
-      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
+      await vitest.waitFor(() => expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(1));
 
       expect(olderReq.destroyed).toBe(true);
       expect(newerReq.destroyed).toBe(false);
@@ -724,7 +723,7 @@ describe(AssetUploadService.name, () => {
       });
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
-      mocks.storage.createOrAppendWriteStream.mockReturnValue(writeStream);
+      mocks.uploadStorage.createOrAppendWriteStream.mockReturnValue(writeStream);
 
       await expect(
         sut.resumeUpload(authStub.user1, req, createRes(), factory.uuid(), {
@@ -764,8 +763,8 @@ describe(AssetUploadService.name, () => {
       assetId = factory.uuid();
       mocks.crypto.randomUUID.mockReturnValue(assetId);
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
-      mocks.storage.createWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createWriteStream.mockImplementation(() => newWriteStream());
       // an incomplete start answers the size of the file it wrote; a start with no body writes none
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
     });
@@ -811,7 +810,7 @@ describe(AssetUploadService.name, () => {
       expect(res.setHeader).not.toHaveBeenCalledWith('Upload-Offset', expect.anything());
       expect(res.setHeader).not.toHaveBeenCalledWith('Retry-After', expect.anything());
       expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     // the metadata waits on the upload record, because the asset does not exist yet
@@ -879,8 +878,8 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest('da'), createRes(), dto);
 
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ path: partialPath }));
-      expect(mocks.storage.mkdir).toHaveBeenCalledWith(dirname(partialPath));
-      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(partialPath, expect.anything());
+      expect(mocks.uploadStorage.mkdir).toHaveBeenCalledWith(dirname(partialPath));
+      expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledWith(partialPath, expect.anything());
     });
 
     // the integrity check reports a file in the upload folder that no record names, so the record must come first
@@ -890,8 +889,8 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest('da'), createRes(), dto);
 
       const created = mocks.assetUpload.create.mock.invocationCallOrder[0];
-      expect(created).toBeLessThan(mocks.storage.mkdir.mock.invocationCallOrder[0]);
-      expect(created).toBeLessThan(mocks.storage.createOrAppendWriteStream.mock.invocationCallOrder[0]);
+      expect(created).toBeLessThan(mocks.uploadStorage.mkdir.mock.invocationCallOrder[0]);
+      expect(created).toBeLessThan(mocks.uploadStorage.createOrAppendWriteStream.mock.invocationCallOrder[0]);
     });
 
     it('should complete an upload that arrives in one request', async () => {
@@ -1076,7 +1075,7 @@ describe(AssetUploadService.name, () => {
 
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(existingId, authStub.user1.user.id, undefined);
       // the large stream buffer is opt-in and only the upload path asks for it
-      expect(mocks.storage.createWriteStream).toHaveBeenCalledWith(uploadPath, {
+      expect(mocks.uploadStorage.createWriteStream).toHaveBeenCalledWith(uploadPath, {
         flush: true,
         highWaterMark: 1024 * 1024,
       });
@@ -1120,7 +1119,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
-      expect(mocks.storage.createWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createWriteStream).not.toHaveBeenCalled();
     });
 
     it('should remove the upload when the checksum does not match', async () => {
@@ -1158,7 +1157,7 @@ describe(AssetUploadService.name, () => {
 
     beforeEach(() => {
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
     });
 
     it('should append to the file of the upload', async () => {
@@ -1171,7 +1170,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.get).toHaveBeenCalledWith(id, authStub.user1.user.id, undefined);
       // a part that is not the last is flushed too, so it survives a crash
       // the large stream buffer is opt-in and only the upload path asks for it
-      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, {
+      expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledWith(uploadPath, {
         flush: true,
         highWaterMark: 1024 * 1024,
       });
@@ -1194,7 +1193,7 @@ describe(AssetUploadService.name, () => {
         contentLength: data.length,
       } as any);
 
-      expect(mocks.storage.syncWriteStream).toHaveBeenCalledTimes(1);
+      expect(mocks.uploadStorage.syncWriteStream).toHaveBeenCalledTimes(1);
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
@@ -1205,7 +1204,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
-      expect(mocks.storage.syncWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.syncWriteStream).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
     });
 
@@ -1227,7 +1226,7 @@ describe(AssetUploadService.name, () => {
         expect(res.contentType).toHaveBeenCalledWith('application/problem+json');
         expect(res.send).toHaveBeenCalledWith(maxAppendSizeProblem);
         expect(mocks.assetUpload.get).not.toHaveBeenCalled();
-        expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+        expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
       });
 
       it('should reject a part that outgrows the max-append-size while it arrives', async () => {
@@ -1443,7 +1442,7 @@ describe(AssetUploadService.name, () => {
 
         await sut.resumeUpload(authStub.user1, newRequest(), res, id, completeDto);
 
-        expect(mocks.storage.mkdir).toHaveBeenCalledWith(dirname(finalPath));
+        expect(mocks.uploadStorage.mkdir).toHaveBeenCalledWith(dirname(finalPath));
         expect(mocks.storage.rename).toHaveBeenCalledWith(uploadPath, finalPath);
         expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
           id,
@@ -1465,9 +1464,9 @@ describe(AssetUploadService.name, () => {
         await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto);
 
         expect(mocks.storage.copyFile).toHaveBeenCalledWith(uploadPath, finalPath);
-        expect(mocks.storage.syncFileHandle).toHaveBeenCalledWith(finalPath);
+        expect(mocks.uploadStorage.syncFileHandle).toHaveBeenCalledWith(finalPath);
         expect(mocks.storage.unlink).toHaveBeenCalledWith(uploadPath);
-        expect(mocks.storage.syncFileHandle.mock.invocationCallOrder[0]).toBeLessThan(
+        expect(mocks.uploadStorage.syncFileHandle.mock.invocationCallOrder[0]).toBeLessThan(
           mocks.storage.unlink.mock.invocationCallOrder[0],
         );
         expect(mocks.assetUpload.complete).toHaveBeenCalledWith(
@@ -1581,7 +1580,7 @@ describe(AssetUploadService.name, () => {
 
         expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(1);
         expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
-        expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+        expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
         expect(second.status).toHaveBeenCalledWith(460);
         // the same headers as the answer that hashed (the last value set for each name is the one sent)
         expect(sentHeaders(second)).toEqual(sentHeaders(first));
@@ -1595,7 +1594,7 @@ describe(AssetUploadService.name, () => {
         await sut.truncateUpload(authStub.user1, createRes(), id, { target: 99, expected: 100 } as any);
         await sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, recoveringDto as any);
 
-        expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 99);
+        expect(mocks.uploadStorage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 99);
         expect(mocks.crypto.hashFile).toHaveBeenCalledTimes(2);
       });
 
@@ -1677,7 +1676,7 @@ describe(AssetUploadService.name, () => {
       expect(mocks.assetUpload.getCompletionMetadata).toHaveBeenCalledWith(id, authStub.user1.user.id);
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     it('should answer 404 when there is neither an upload nor an asset', async () => {
@@ -1688,7 +1687,7 @@ describe(AssetUploadService.name, () => {
       await sut.resumeUpload(authStub.user1, newRequest('data'), res, id, appendDto as any);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
   });
 
@@ -1708,8 +1707,8 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(targetOutOfRangeProblem(-1, 100));
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
-      expect(mocks.storage.syncFileHandle).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.syncFileHandle).not.toHaveBeenCalled();
     });
 
     it('should answer target-out-of-range when the target is past the current offset', async () => {
@@ -1720,7 +1719,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(targetOutOfRangeProblem(201, 200));
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
     });
 
     it('should answer 409 with the authoritative offset when the expected offset is stale', async () => {
@@ -1736,7 +1735,7 @@ describe(AssetUploadService.name, () => {
         'expected-offset': 100,
         'provided-offset': 50,
       });
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
     });
 
     it('should still sync and answer 204 when the target already equals the current offset', async () => {
@@ -1744,8 +1743,8 @@ describe(AssetUploadService.name, () => {
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 100, expected: 100 } as any);
 
-      expect(mocks.storage.syncFileHandle).toHaveBeenCalledWith(uploadPath);
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.syncFileHandle).toHaveBeenCalledWith(uploadPath);
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
       expect(mocks.assetUpload.touch).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(204);
       expect(res.setHeader).toHaveBeenCalledWith('Upload-Offset', '100');
@@ -1755,7 +1754,7 @@ describe(AssetUploadService.name, () => {
 
     it('should answer 500 and never 204 when the no-op sync fails', async () => {
       const res = createRes();
-      mocks.storage.syncFileHandle.mockRejectedValue(new Error('input/output error'));
+      mocks.uploadStorage.syncFileHandle.mockRejectedValue(new Error('input/output error'));
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 100, expected: 100 } as any);
 
@@ -1771,7 +1770,7 @@ describe(AssetUploadService.name, () => {
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
     });
 
     it('should answer completed-upload when there is no upload but an asset with the id', async () => {
@@ -1783,7 +1782,7 @@ describe(AssetUploadService.name, () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
-      expect(mocks.storage.truncateAndSync).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncateAndSync).not.toHaveBeenCalled();
     });
 
     it('should truncate, record the activity and answer 204', async () => {
@@ -1791,7 +1790,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
-      expect(mocks.storage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 64);
+      expect(mocks.uploadStorage.truncateAndSync).toHaveBeenCalledWith(uploadPath, 64);
       expect(mocks.assetUpload.touch).toHaveBeenCalledWith(id, authStub.user1.user.id);
       // the route is bodyless, so it must not arm the idle request timer
       expect(armUploadRequestTimers).not.toHaveBeenCalled();
@@ -1803,7 +1802,7 @@ describe(AssetUploadService.name, () => {
 
     it('should answer 500 and not record the activity when the truncate sync fails', async () => {
       const res = createRes();
-      mocks.storage.truncateAndSync.mockRejectedValue(new Error('input/output error'));
+      mocks.uploadStorage.truncateAndSync.mockRejectedValue(new Error('input/output error'));
 
       await sut.truncateUpload(authStub.user1, res, id, { target: 64, expected: 100 } as any);
 
@@ -2072,12 +2071,12 @@ describe(AssetUploadService.name, () => {
       );
       mocks.assetUpload.getCompletionMetadata.mockResolvedValue(void 0);
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
 
       // the owner's PATCH is running: it has the file open and waits for more data
       ownerReq = new PassThrough();
       ownerUpload = sut.resumeUpload(owner, ownerReq, createRes(), id, dto as any);
-      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalled());
+      await vitest.waitFor(() => expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalled());
     });
 
     afterEach(async () => {
@@ -2111,7 +2110,7 @@ describe(AssetUploadService.name, () => {
 
       expect(ownerReq.destroyed).toBe(false);
       expect(res.status).toHaveBeenCalledWith(404);
-      expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+      expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
     });
 
     it('should not ask the other API processes to abort it for another user', async () => {
@@ -2213,7 +2212,7 @@ describe(AssetUploadService.name, () => {
         return Promise.resolve({ id } as any);
       });
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
 
       // a slow final checksum: it is not done until the test says so
       mocks.crypto.hashFile.mockReturnValue(
@@ -2226,7 +2225,7 @@ describe(AssetUploadService.name, () => {
       const req = new PassThrough();
       const res = createRes();
       const upload = sut.resumeUpload(owner, req, res, id, finalDto as any);
-      await vitest.waitFor(() => expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalled());
+      await vitest.waitFor(() => expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalled());
       const seen = { handled: false, destroyed: true };
       req.once('end', () => {
         seen.handled = sut.onUploadAbort(event as any);
@@ -2316,7 +2315,7 @@ describe(AssetUploadService.name, () => {
         expectCompletedOnce();
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.send).toHaveBeenCalledWith(completedUploadProblem);
-        expect(mocks.storage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
+        expect(mocks.uploadStorage.createOrAppendWriteStream).toHaveBeenCalledTimes(1);
       });
 
       it('should complete when an abort event arrives from another API process', async () => {
@@ -2357,7 +2356,7 @@ describe(AssetUploadService.name, () => {
 
       // a slow disk: a write is not done until the test says so
       writeHeld = new Promise((resolve) => {
-        mocks.storage.createOrAppendWriteStream.mockImplementation(() => {
+        mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => {
           const writeStream = new Writable({
             write: (_chunk, _encoding, callback) => {
               finishWrite = callback;
@@ -2500,7 +2499,7 @@ describe(AssetUploadService.name, () => {
           callback(null);
         },
       };
-      mocks.storage.createOrAppendWriteStream.mockImplementation((path, options) =>
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation((path, options) =>
         createWriteStream(path, { flags: 'a', flush: options?.flush ?? true, fs: disk }).on(
           'close',
           () => void events.push('file closed'),
@@ -3778,7 +3777,7 @@ describe(AssetUploadService.name, () => {
     it('should count a resume when a PATCH writes data', async () => {
       const res = createRes();
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any).mockResolvedValueOnce({ size: 4 } as any);
 
@@ -3796,7 +3795,7 @@ describe(AssetUploadService.name, () => {
     it('should count a checksum mismatch', async () => {
       const res = createRes();
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
@@ -3873,7 +3872,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('quota'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('quota');
       expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
       expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
     });
@@ -3883,7 +3882,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest(), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-many-unfinished'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-many-unfinished');
       expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith('immich.uploads.started', 1);
       expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalled();
     });
@@ -3891,7 +3890,7 @@ describe(AssetUploadService.name, () => {
     it('should count a checksum mismatch refusal, keeping its own counter', async () => {
       const res = createRes();
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValue({ size: 100 } as any);
       mocks.crypto.hashFile.mockResolvedValue(Buffer.from('something else'));
@@ -3904,7 +3903,7 @@ describe(AssetUploadService.name, () => {
         version: 8,
       } as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('checksum-mismatch'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('checksum-mismatch');
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.checksum_failures', 1);
     });
 
@@ -3913,7 +3912,7 @@ describe(AssetUploadService.name, () => {
 
       await sut.startUpload(authStub.user1, newRequest('data'), createRes(), outcomeStartDto() as any);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-large');
     });
 
     it('should count a declared length above the max size refusal', async () => {
@@ -3924,7 +3923,7 @@ describe(AssetUploadService.name, () => {
         outcomeStartDto({ uploadLength: UPLOAD_MAX_SIZE + 1, contentLength: 0 }) as any,
       );
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('too-large'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('too-large');
     });
 
     it('should count an unsupported file type refusal', async () => {
@@ -3932,13 +3931,13 @@ describe(AssetUploadService.name, () => {
         sut.onStart(authStub.user1, outcomeStartDto({ assetData: { filename: 'document.xyz' } }) as any),
       ).rejects.toThrow('unsupported file type');
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('unsupported-type'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('unsupported-type');
     });
 
     it('should count the bytes a resumed PATCH actually wrote, not the declared length', async () => {
       const res = createRes();
       mocks.assetUpload.withUuidLock.mockImplementation((_id, callback) => callback());
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.assetUpload.get.mockResolvedValue(newUpload());
       mocks.storage.stat.mockResolvedValueOnce({ size: 0 } as any);
 
@@ -3959,7 +3958,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count the bytes of a complete creation POST', async () => {
       mocks.crypto.randomUUID.mockReturnValue(assetId);
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
 
       await sut.startUpload(
         authStub.user1,
@@ -3978,7 +3977,7 @@ describe(AssetUploadService.name, () => {
 
     it('should count the bytes of a creation POST that carries the first part', async () => {
       mocks.crypto.randomUUID.mockReturnValue(assetId);
-      mocks.storage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
+      mocks.uploadStorage.createOrAppendWriteStream.mockImplementation(() => newWriteStream());
       mocks.storage.stat.mockResolvedValue({ size: 4 } as any);
 
       await sut.startUpload(
@@ -4005,7 +4004,7 @@ describe(AssetUploadService.name, () => {
       );
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
       expect(mocks.assetUpload.create).not.toHaveBeenCalled();
     });
 
@@ -4023,8 +4022,8 @@ describe(AssetUploadService.name, () => {
       } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
-      expect(mocks.storage.createOrAppendWriteStream).not.toHaveBeenCalled();
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
+      expect(mocks.uploadStorage.createOrAppendWriteStream).not.toHaveBeenCalled();
     });
 
     it('should count an already-completed refusal with its own reason', async () => {
@@ -4034,8 +4033,8 @@ describe(AssetUploadService.name, () => {
       await sut.startUpload(authStub.user1, newRequest(), res, outcomeStartDto() as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('already-completed'));
-      expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('already-completed');
+      expect(mocks.uploadTelemetry.countFailure).not.toHaveBeenCalledWith('other');
     });
 
     it('should count a truncate target outside the file', async () => {
@@ -4046,7 +4045,7 @@ describe(AssetUploadService.name, () => {
       await sut.truncateUpload(authStub.user1, res, assetId, { target: -1, expected: 100 } as any);
 
       expect(res.status).toHaveBeenCalledWith(400);
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
 
     it.each([
@@ -4069,7 +4068,7 @@ describe(AssetUploadService.name, () => {
         sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 }),
       ).rejects.toThrow(message);
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
 
     it('should count a guest completion whose link no longer reaches the motion video', async () => {
@@ -4094,7 +4093,7 @@ describe(AssetUploadService.name, () => {
         }),
       ).rejects.toThrow('Not found or no asset.update permission');
 
-      expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith(...uploadFailure('other'));
+      expect(mocks.uploadTelemetry.countFailure).toHaveBeenCalledWith('other');
     });
   });
 });

@@ -56,7 +56,7 @@ const FILE_CREATED_AT = new Date('2025-01-02T03:04:05.000Z');
 const FILE_MODIFIED_AT = new Date('2025-01-03T03:04:05.000Z');
 
 const setup = () => {
-  const { sut, ctx } = newMediumAssetUploadService({
+  const { sut, ctx, uploadStorage } = newMediumAssetUploadService({
     database: defaultDatabase,
     real: [
       // Both paths check live-photo access with the same real queries.
@@ -88,12 +88,12 @@ const setup = () => {
   const storage = ctx.getMock(StorageRepository);
   const crypto = ctx.getMock(CryptoRepository);
   crypto.randomUUID.mockImplementation(() => randomUUID());
-  storage.mkdir.mockResolvedValue(void 0);
+  uploadStorage.mkdir.mockResolvedValue(void 0);
   // A completion moves the file out of the partials folder.
   storage.rename.mockResolvedValue();
   storage.unlink.mockResolvedValue();
   storage.utimes.mockResolvedValue();
-  storage.createOrAppendWriteStream.mockImplementation(
+  uploadStorage.createOrAppendWriteStream.mockImplementation(
     () => new Writable({ write: (_chunk, _encoding, callback) => callback() }),
   );
   ctx.getMock(WebsocketRepository).serverSend.mockReturnValue(void 0);

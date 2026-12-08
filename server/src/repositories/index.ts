@@ -51,6 +51,8 @@ import { SystemMetadataRepository } from 'src/repositories/system-metadata.repos
 import { TagRepository } from 'src/repositories/tag.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
 import { TrashRepository } from 'src/repositories/trash.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
+import { UploadTelemetryRepository } from 'src/repositories/upload-telemetry.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { VersionHistoryRepository } from 'src/repositories/version-history.repository.js';
 import { VideoStreamRepository } from 'src/repositories/video-stream.repository.js';
@@ -70,8 +72,10 @@ export const repositories = [
   AssetEditRepository,
   AssetFileRepository,
   AssetJobRepository,
-  // Makes the repository for unfinished uploads injectable.
+  // Makes the repositories for unfinished uploads injectable.
   AssetUploadRepository,
+  UploadStorageRepository,
+  UploadTelemetryRepository,
   AuthChallengeRepository,
   ConfigRepository,
   CronRepository,

@@ -38,6 +38,7 @@ describe(AssetUploadBootstrapService.name, () => {
       mocks.job as any,
       mocks.storage as any,
       mocks.telemetry as any,
+      mocks.uploadStorage as any,
     );
     mocks.assetUpload.getFilesInFolder.mockResolvedValue([]);
     mocks.assetUpload.setFilePath.mockResolvedValue(true);
@@ -53,7 +54,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncate).not.toHaveBeenCalled();
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
         { name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } },
       ]);
@@ -70,8 +71,8 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.storage.truncate).toHaveBeenCalledTimes(1);
-      expect(mocks.storage.truncate).toHaveBeenCalledWith(path, MIB + 500);
+      expect(mocks.uploadStorage.truncate).toHaveBeenCalledTimes(1);
+      expect(mocks.uploadStorage.truncate).toHaveBeenCalledWith(path, MIB + 500);
       expect(mocks.telemetry.api.addToCounter).toHaveBeenCalledWith('immich.uploads.rounddowns', 1);
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
         { name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } },
@@ -88,7 +89,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncate).not.toHaveBeenCalled();
       expect(mocks.telemetry.api.addToCounter).not.toHaveBeenCalled();
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
@@ -102,7 +103,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncate).not.toHaveBeenCalled();
     });
 
     // After a rollback to a build without the partials folder, that build completes an unfinished upload with its
@@ -279,7 +280,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncate).not.toHaveBeenCalled();
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
     });
 
@@ -315,7 +316,7 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await expect(sut.checkPartialUploads()).resolves.toBeUndefined();
 
-      expect(mocks.storage.truncate).not.toHaveBeenCalled();
+      expect(mocks.uploadStorage.truncate).not.toHaveBeenCalled();
       expect(mocks.logger.error).toHaveBeenCalledWith(`Failed to check partial upload ${first.id}: Permission denied`);
       expect(mocks.job.queueAll).toHaveBeenCalledWith([
         { name: JobName.PartialAssetFinalise, data: { id: second.id, ownerId: second.ownerId } },
@@ -332,12 +333,12 @@ describe(AssetUploadBootstrapService.name, () => {
         .mockResolvedValueOnce(record(firstPath, 2 * MIB) as any)
         .mockResolvedValueOnce(record(secondPath, 2 * MIB) as any);
       mocks.storage.stat.mockResolvedValue({ size: 3 * MIB } as any);
-      mocks.storage.truncate.mockRejectedValueOnce(new Error('Read-only file system'));
+      mocks.uploadStorage.truncate.mockRejectedValueOnce(new Error('Read-only file system'));
 
       await expect(sut.checkPartialUploads()).resolves.toBeUndefined();
 
-      expect(mocks.storage.truncate).toHaveBeenCalledTimes(2);
-      expect(mocks.storage.truncate).toHaveBeenLastCalledWith(secondPath, 2 * MIB);
+      expect(mocks.uploadStorage.truncate).toHaveBeenCalledTimes(2);
+      expect(mocks.uploadStorage.truncate).toHaveBeenLastCalledWith(secondPath, 2 * MIB);
       expect(mocks.logger.error).toHaveBeenCalledWith(
         `Failed to check partial upload ${first.id}: Read-only file system`,
       );

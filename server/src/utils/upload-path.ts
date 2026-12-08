@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { StorageFolder } from 'src/enum.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 
 // Unfinished uploads are kept in this folder of the media location, outside the folders Immich's integrity check walks,
 // so Immich never meets a file without an asset. A finished upload moves to the path Immich's own upload gives an
@@ -17,11 +18,16 @@ export const getFinalUploadPath = (ownerId: string, id: string, extension: strin
   StorageCore.getNestedPath(StorageFolder.Upload, ownerId, `${id}${extension}`);
 
 // A rename, or a durable copy when the two folders are on different filesystems.
-export const moveUploadFile = async (storage: StorageRepository, source: string, target: string) => {
+export const moveUploadFile = async (
+  storage: StorageRepository,
+  uploadStorage: UploadStorageRepository,
+  source: string,
+  target: string,
+) => {
   if (source === target) {
     return;
   }
-  await storage.mkdir(dirname(target));
+  await uploadStorage.mkdir(dirname(target));
   try {
     await storage.rename(source, target);
   } catch (error: any) {
@@ -29,7 +35,7 @@ export const moveUploadFile = async (storage: StorageRepository, source: string,
       throw error;
     }
     await storage.copyFile(source, target);
-    await storage.syncFileHandle(target);
+    await uploadStorage.syncFileHandle(target);
     await storage.unlink(source);
   }
 };

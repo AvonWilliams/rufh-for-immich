@@ -7,9 +7,11 @@ import { AssetUploadController } from 'src/controllers/asset-upload.controller.j
 import { ErrorInterceptor } from 'src/middleware/error.interceptor.js';
 import { LoggingInterceptor } from 'src/middleware/logging.interceptor.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadTelemetryRepository } from 'src/repositories/upload-telemetry.repository.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { createUploadLockLimit } from 'src/utils/upload-limit.js';
 import { UPLOAD_RETRY_AFTER_SECONDS } from 'src/utils/upload-retry.js';
+import { newUploadTelemetryRepositoryMock } from 'test/asset-upload.utils.js';
 import { newTelemetryRepositoryMock } from 'test/repositories/telemetry.repository.mock.js';
 import { factory } from 'test/small.factory.js';
 import { ControllerContext, automock, controllerSetup } from 'test/utils.js';
@@ -44,6 +46,7 @@ describe(AssetUploadController.name, () => {
       { provide: AssetUploadService, useValue: service },
       // The upload interceptor counts the lock refusals.
       { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
+      { provide: UploadTelemetryRepository, useValue: newUploadTelemetryRepositoryMock() },
     ]);
     return () => ctx.close();
   });
@@ -662,6 +665,8 @@ describe(AssetUploadController.name, () => {
         { provide: AssetUploadService, useValue: service },
         // The upload interceptor counts the lock refusals.
         { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
+        { provide: UploadTelemetryRepository, useValue: newUploadTelemetryRepositoryMock() },
+        { provide: UploadTelemetryRepository, useValue: newUploadTelemetryRepositoryMock() },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
         { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
       ]);

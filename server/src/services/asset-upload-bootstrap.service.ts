@@ -8,6 +8,7 @@ import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 import type { JobItem } from 'src/types.js';
 import {
   getFinalUploadPath,
@@ -33,6 +34,7 @@ export class AssetUploadBootstrapService {
     private jobRepository: JobRepository,
     private storageRepository: StorageRepository,
     private telemetryRepository: TelemetryRepository,
+    private uploadStorageRepository: UploadStorageRepository,
   ) {
     this.logger.setContext(AssetUploadBootstrapService.name);
   }
@@ -77,7 +79,7 @@ export class AssetUploadBootstrapService {
           // checksum check decide.
           if (size > record.size) {
             this.logger.log(`Cutting partial upload ${upload.id} from ${size} to its stored size ${record.size} bytes`);
-            await this.storageRepository.truncate(path, record.size);
+            await this.uploadStorageRepository.truncate(path, record.size);
             this.telemetryRepository.api.addToCounter('immich.uploads.rounddowns', 1);
             size = record.size;
           }
@@ -132,12 +134,12 @@ export class AssetUploadBootstrapService {
           continue;
         }
         if (atSource) {
-          await moveUploadFile(this.storageRepository, path, target);
+          await moveUploadFile(this.storageRepository, this.uploadStorageRepository, path, target);
         }
         if (await this.assetUploadRepository.setFilePath(table, id, path, target)) {
           this.logger.log(`Moved the file of ${table} ${id} from ${path} to ${target}`);
         } else if (atSource) {
-          await moveUploadFile(this.storageRepository, target, path);
+          await moveUploadFile(this.storageRepository, this.uploadStorageRepository, target, path);
         }
       } catch (error: any) {
         this.logger.error(`Failed to move ${path} of ${table} ${id} to ${target}: ${error.message}`);
@@ -156,7 +158,7 @@ export class AssetUploadBootstrapService {
       for (const source of new Set([path, getFinalUploadPath(ownerId, id, extension)])) {
         if (source !== target && (await this.storageRepository.checkFileExists(source))) {
           this.logger.log(`Moving unfinished upload ${id} from ${source} to ${target}`);
-          await moveUploadFile(this.storageRepository, source, target);
+          await moveUploadFile(this.storageRepository, this.uploadStorageRepository, source, target);
           break;
         }
       }

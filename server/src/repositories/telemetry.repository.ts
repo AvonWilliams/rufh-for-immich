@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Attributes, MetricOptions, ValueType } from '@opentelemetry/api';
+import { MetricOptions, ValueType } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { PrometheusExporter } from '@opentelemetry/exporter-prometheus';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
@@ -20,22 +20,16 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 type MetricGroupOptions = { enabled: boolean };
-// `MetricOptions` describes the instrument and carries no attributes, so a counter may take its attributes here for
-// one recording. They are split off before the instrument is looked up and passed to `add`, where OpenTelemetry
-// attaches them to the measurement.
-type CounterOptions = MetricOptions & { attributes?: Attributes };
 
 export class MetricGroupRepository {
   private enabled = false;
 
   constructor(private metricService: MetricService) {}
 
-  addToCounter(name: string, value: number, options?: CounterOptions): void {
-    if (!this.enabled) {
-      return;
+  addToCounter(name: string, value: number, options?: MetricOptions): void {
+    if (this.enabled) {
+      this.metricService.getCounter(name, options).add(value);
     }
-    const { attributes, ...metricOptions } = options ?? {};
-    this.metricService.getCounter(name, metricOptions).add(value, attributes);
   }
 
   addToGauge(name: string, value: number, options?: MetricOptions): void {

@@ -18,6 +18,7 @@ import {
   ApiConflictResponse,
   ApiConsumes,
   ApiCreatedResponse,
+  ApiExcludeController,
   ApiHeader,
   ApiNoContentResponse,
   ApiNotFoundResponse,
@@ -106,6 +107,9 @@ const apiRetryAfter = { description: 'Seconds until the request should be retrie
 // receiving phase and the config (utils/upload-timer.ts). There is no request ceiling, so a request that keeps
 // sending data is never cut.
 
+// Left out of Immich's OpenAPI spec, so the generated SDKs stay upstream's. No generated client calls these routes:
+// the app and the tests send their own requests.
+@ApiExcludeController()
 @ApiTags('Upload')
 @Controller('upload')
 // The two 503 answers of the upload lock ("Upload is busy", "Too many uploads are running") carry a `Retry-After`

@@ -4,12 +4,9 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vitest } from 'vitest';
-import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { StorageRepository } from 'src/repositories/storage.repository.js';
-import { automock } from 'test/utils.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 
-// The StorageRepository methods that only the resumable upload uses. They are tested here, apart from Immich's own
-// storage.repository.spec.ts, so that a rebase never has to merge the two.
+// The file operations that only the resumable upload uses.
 
 const newFileHandle = () => ({
   truncate: vitest.fn().mockResolvedValue(undefined),
@@ -17,12 +14,11 @@ const newFileHandle = () => ({
   close: vitest.fn().mockResolvedValue(undefined),
 });
 
-describe(StorageRepository.name, () => {
-  let sut: StorageRepository;
+describe(UploadStorageRepository.name, () => {
+  let sut: UploadStorageRepository;
 
   beforeEach(() => {
-    // eslint-disable-next-line no-sparse-arrays
-    sut = new StorageRepository(automock(LoggingRepository, { args: [, { getEnv: () => ({}) }], strict: false }));
+    sut = new UploadStorageRepository();
   });
 
   // The truncate route needs a shorten that is durable before it answers, and a no-op that still re-syncs.

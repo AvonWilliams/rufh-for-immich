@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { Observable, tap } from 'rxjs';
-import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadTelemetryRepository } from 'src/repositories/upload-telemetry.repository.js';
 
 // The two `503` answers of the per-upload lock carry a `Retry-After` header, so that a client knows how long to wait
 // before it asks again. They are "Upload is busy, try again later" (the wait for the lock ended with the lock
@@ -36,7 +36,7 @@ export const UPLOAD_RETRY_AFTER_SECONDS = 5;
 
 @Injectable()
 export class UploadRetryAfterInterceptor implements NestInterceptor {
-  constructor(private telemetryRepository: TelemetryRepository) {}
+  constructor(private uploadTelemetryRepository: UploadTelemetryRepository) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const res = context.switchToHttp().getResponse<Response>();
@@ -59,13 +59,9 @@ export class UploadRetryAfterInterceptor implements NestInterceptor {
             return;
           }
           if (error.message === 'Upload is busy, try again later') {
-            this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-              attributes: { reason: 'lock-timeout' },
-            });
+            this.uploadTelemetryRepository.countFailure('lock-timeout');
           } else if (error.message === 'Too many uploads are running, try again later') {
-            this.telemetryRepository.api.addToCounter('immich.uploads.failed', 1, {
-              attributes: { reason: 'lock-limit' },
-            });
+            this.uploadTelemetryRepository.countFailure('lock-limit');
           }
         },
       }),
