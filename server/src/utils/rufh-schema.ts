@@ -22,6 +22,42 @@ export const LEGACY_RUFH_MIGRATIONS = [
 ];
 const LEGACY_RUFH_OVERRIDE = 'trigger_asset_upload_updatedAt';
 
+// The fork's own tables in its schema; their indexes, constraints, triggers and row types belong to them.
+const RUFH_TABLES = ['asset_upload', 'rufh_migrations', 'rufh_migrations_lock'];
+
+// Immich's search path is "$user", public, vectors. For a database user named like the fork's schema, "$user" is that
+// schema, so Immich's migrations would create their tables there, where a purge or a revert drops them with it. The
+// role's default leaves "$user" out of every later connection, a stock server's too; this connection is set as well,
+// because a role's default only reaches connections opened after it.
+export const keepImmichOutOfRufhSchema = async (db: Kysely<any>) => {
+  const { rows } = await sql<{ user: string }>`SELECT current_user AS "user"`.execute(db);
+  if (rows[0].user !== RUFH_SCHEMA) {
+    return;
+  }
+  await sql`ALTER ROLE CURRENT_USER SET search_path TO public, vectors`.execute(db);
+  await sql`SET search_path TO public, vectors`.execute(db);
+};
+
+// What the fork's schema holds besides the fork's tables, such as Immich tables that an earlier start created there
+// for a database user named `rufh`. Every object created in a schema depends on it, whatever its kind.
+export const getOtherRufhObjects = async (db: Kysely<any>): Promise<string[]> => {
+  const { rows } = await sql<{ object: string }>`
+    SELECT o."type" || ' ' || o."identity" AS "object"
+    FROM pg_depend d, pg_identify_object(d.classid, d.objid, d.objsubid) o
+    WHERE d.refclassid = 'pg_namespace'::regclass AND d.refobjid = to_regnamespace(${RUFH_SCHEMA}) AND d.deptype = 'n'
+      AND NOT (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT "oid" FROM pg_class
+        WHERE relnamespace = to_regnamespace(${RUFH_SCHEMA}) AND relname IN (${sql.join(RUFH_TABLES)})))
+    ORDER BY 1`.execute(db);
+  return rows.map(({ object }) => object);
+};
+
+export const otherRufhObjectsError = (objects: string[]) =>
+  new Error(
+    `The schema "rufh" holds more than the fork's tables, so it is left in place: ${objects.join(', ')}. ` +
+      'Immich creates its tables there when the database user is named rufh. Move each to the public schema ' +
+      '(for a table: ALTER TABLE rufh.<name> SET SCHEMA public), then run this again.',
+  );
+
 // Moves the layout of a pre-release build out of Immich's track, before Immich's migrator runs (it would otherwise
 // stop on the four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole
 // and the next start tries again. Acts only when the fork's own rows are present, so a `public.asset_upload` that is

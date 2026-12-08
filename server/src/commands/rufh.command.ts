@@ -1,5 +1,6 @@
 import { Command, CommandRunner, Option } from 'nest-commander';
 import { AssetUploadCliService } from 'src/services/asset-upload-cli.service.js';
+import { otherRufhObjectsError } from 'src/utils/rufh-schema.js';
 
 // Admin commands for the resumable-upload state: report what this database keeps, and remove all of it. Returning
 // to stock Immich needs neither; they exist for checking a server and for removing every trace of the fork for good.
@@ -25,6 +26,9 @@ export class RufhDoctorCommand extends CommandRunner {
         console.log("Layout: nothing of the fork is in Immich's migration list; a stock server can start here.");
       }
       console.log(`Fork schema "rufh": ${report.forkSchema ? 'present' : 'absent'}`);
+      if (report.otherObjects.length > 0) {
+        console.log(`Not the fork's, in the schema "rufh" (a purge refuses): ${report.otherObjects.join(', ')}`);
+      }
       console.log(`Fork migrations applied: ${report.migrations.length > 0 ? report.migrations.join(', ') : 'none'}`);
       const bytes = report.uploads.reduce((sum, { size }) => sum + Number(size), 0);
       console.log(
@@ -59,6 +63,10 @@ export class RufhPurgeCommand extends CommandRunner {
     try {
       if (!options.yes) {
         const report = await this.service.rufhReport();
+        if (report.otherObjects.length > 0) {
+          console.log(otherRufhObjectsError(report.otherObjects).message);
+          return;
+        }
         console.log(
           `Would remove ${report.uploads.length} unfinished upload(s), their ${report.presentFiles} file(s) on disk, ` +
             'and the "rufh" schema. Finished photos and videos are not touched. Run again with --yes to do it.',

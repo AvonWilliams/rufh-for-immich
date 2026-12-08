@@ -6,7 +6,7 @@ import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadTable, RufhTables } from 'src/schema/tables/asset-upload.table.js';
-import { LEGACY_RUFH_MIGRATIONS } from 'src/utils/rufh-schema.js';
+import { LEGACY_RUFH_MIGRATIONS, getOtherRufhObjects, otherRufhObjectsError } from 'src/utils/rufh-schema.js';
 import {
   UPLOAD_MAX_OPEN_PER_LINK,
   UPLOAD_MAX_OPEN_PER_USER,
@@ -605,11 +605,14 @@ export class AssetUploadRepository {
       uploads = legacy;
     }
 
-    return { ...state, migrations, uploads };
+    const otherObjects = state.forkSchema ? await getOtherRufhObjects(this.db) : [];
+
+    return { ...state, migrations, otherObjects, uploads };
   }
 
   // Removes the fork's schema, with its migration records; nothing in Immich's own schema is touched. Answers false
   // and removes nothing when the table holds an upload that is not in `exceptIds`, or when a lock is taken right now.
+  // Throws, removing nothing, when the schema holds anything but the fork's tables.
   // Every table that the drop needs is locked first and without waiting: the server's own statements take these locks
   // in different orders, so a drop that waited for one while it held another could deadlock with an upload.
   async dropRufhSchema(exceptIds: string[]): Promise<boolean> {
@@ -625,6 +628,10 @@ export class AssetUploadRepository {
           if (rows[0].count > 0) {
             return false;
           }
+        }
+        const otherObjects = await getOtherRufhObjects(tx);
+        if (otherObjects.length > 0) {
+          throw otherRufhObjectsError(otherObjects);
         }
         await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
         return true;

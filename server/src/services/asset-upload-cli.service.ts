@@ -5,6 +5,7 @@ import { StorageFolder } from 'src/enum.js';
 import { AssetUploadRepository } from 'src/repositories/asset-upload.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
+import { otherRufhObjectsError } from 'src/utils/rufh-schema.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
 import { UPLOAD_PARTIAL_FOLDER } from 'src/utils/upload-path.js';
 
@@ -31,13 +32,16 @@ export class AssetUploadCliService {
   // else, and never when a photo uses it. Then the folders left empty in the partials folder go: a photo that an older
   // build completed after a rollback can have its original there (the next start of this build moves it out). The old
   // layout (fork records still in Immich's track) is refused: starting
-  // this fork once moves it first.
+  // this fork once moves it first. So is a schema that holds more than the fork's tables.
   async rufhPurge() {
     let state = await this.assetUploadRepository.getRufhState();
     if (state.legacyRecords > 0) {
       throw new Error(
         "This database still has the fork's old layout. Start this fork build once (it moves the layout), then purge.",
       );
+    }
+    if (state.otherObjects.length > 0) {
+      throw otherRufhObjectsError(state.otherObjects);
     }
 
     const { storage } = this.configRepository.getEnv();

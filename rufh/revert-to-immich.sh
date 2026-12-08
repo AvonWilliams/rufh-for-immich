@@ -13,7 +13,7 @@
 #   - the folders of `rufh-partial` left empty. A file there that is not an unfinished upload's is never deleted: after
 #     a rollback to rufh-v30 or older mid-upload, a photo that the older server completed keeps its original there
 #     (this fork moves it into the upload folder when it starts again); such files are listed;
-#   - the fork's `rufh` schema (the current layout);
+#   - the fork's `rufh` schema (the current layout); refused while it holds anything but the fork's tables;
 #   - the fork's table and its four migration records in Immich's own schema (the layout of early pre-release builds);
 #   - the fork's settings in Immich's system config (`backup.upload`, `nightlyTasks.removeStaleUploads`), which standard
 #     Immich would otherwise report as unknown keys at every start.
@@ -124,6 +124,21 @@ if [ "$legacy" = 0 ] && [ "$fork_schema" = false ] && [ "$fork_settings" = false
     echo "and is left alone."
   fi
   exit 0
+fi
+
+# Immich creates its own tables in the fork's schema when the database user is named rufh ("$user" comes first in its
+# search path), and dropping the schema would drop them. Every object created in a schema depends on it, whatever its
+# kind, so this finds anything there but the fork's tables.
+if [ "$fork_schema" = true ]; then
+  other=$(sql "SELECT o.type || ' ' || o.identity FROM pg_depend d, pg_identify_object(d.classid, d.objid, d.objsubid) o
+    WHERE d.refclassid = 'pg_namespace'::regclass AND d.refobjid = 'rufh'::regnamespace AND d.deptype = 'n'
+      AND NOT (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT oid FROM pg_class WHERE relnamespace =
+        'rufh'::regnamespace AND relname IN ('asset_upload', 'rufh_migrations', 'rufh_migrations_lock')))
+    ORDER BY 1") || die "could not read what the schema rufh holds; nothing was changed"
+  [ -z "$other" ] || die "the schema rufh holds more than the fork's tables, so nothing was changed:
+$(sed 's/^/    /' <<< "$other")
+Immich creates its tables there when the database user is named rufh. Move each to the public schema (for a table:
+ALTER TABLE rufh.<name> SET SCHEMA public), then run this again."
 fi
 
 # Stop the server first. Safety does not depend on this check (an idle server may hold no connection): the removal
