@@ -57,13 +57,13 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43 | 8,115 | 28 | +355 / −74 | 95.8% |
-| Tests     | 41 | 21,554 | 8 | +111 / −30 | 99.5% |
+| Source    | 43 | 8,148 | 30 | +357 / −75 | 95.8% |
+| Tests     | 42 | 21,692 | 8 | +119 / −30 | 99.5% |
 | Generated | 1 | 278 | 5 | +104 / −29 | 72.8% |
 | CI        | 21 | 3,228 | 0 | +0 / −0 | 100.0% |
-| Docs      | 27 | 2,296 | 4 | +743 / −258 | 75.6% |
+| Docs      | 27 | 2,298 | 4 | +745 / −258 | 75.5% |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **147** | **35,591** | **55** | **+1,330 / −403** | **96.4%** |
+| **All**   | **148** | **35,764** | **57** | **+1,342 / −404** | **96.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 32 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -73,16 +73,16 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 54 | 15,914 | 23 |
+| Server                  | 54 | 16,051 | 23 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 37 | 11,418 | 21 |
-| Web application | 4 | 91 | 2 |
+| Web application | 5 | 125 | 4 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 23 (2 are the installation scripts, counted as source above) | 3,979 (751 counted as source above) | 0 |
-| Documentation           | 27 | 2,296 | 4 |
+| Documentation           | 27 | 2,298 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **147** | **35,591** | **55** |
+| **All**                 | **148** | **35,764** | **57** |
 
 ## Server
 
@@ -115,8 +115,8 @@ Twenty-five hand-written source files, about 4,200 lines:
 | [`src/repositories/upload-telemetry.repository.ts`](../server/src/repositories/upload-telemetry.repository.ts)           | 24    | The upload failure counter, with its reason.                                                                     |
 | [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                                                   |
 | [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                                      |
-| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 103   | The release check: the fork's latest stable release on GitHub, compared by release number, announced to clients. |
-| [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 37    | Sends a newer fork release to each client that connects; clears an Immich release a standard server recorded.    |
+| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 134   | The release check: the fork's latest release on Immich's channel, compared by release number, announced.        |
+| [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 39    | Sends a still-newer fork release to each client that connects; clears an Immich release a standard server recorded. |
 
 One generated file, about 200 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
@@ -157,7 +157,7 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`src/repositories/event.repository.ts`](../server/src/repositories/event.repository.ts)         | +3     | An event type for an aborted upload.                                                               |
 | [`src/controllers/index.ts`](../server/src/controllers/index.ts)                                 | +2     | Registers the upload controller.                                                                   |
 | [`src/repositories/websocket.repository.ts`](../server/src/repositories/websocket.repository.ts) | +4     | Sends an aborted-upload event and a newer fork release to connected clients.                       |
-| [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +7/−2  | Its version check looks up the fork's release instead of Immich's.                                 |
+| [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +7/−1  | Its version check looks up the fork's release instead of Immich's, on Immich's release channel.    |
 
 ### Immich files changed: tests (5)
 
@@ -167,7 +167,7 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`src/services/system-config.service.spec.ts`](../server/src/services/system-config.service.spec.ts) | +8    | New configuration defaults.                              |
 | [`src/controllers/index.spec.ts`](../server/src/controllers/index.spec.ts)                           | +7    | The route ledger gains the shared-link upload routes.    |
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                 | +2    | The nightly cleanup in the expected job list.            |
-| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +8/−7 | Its version-check cases expect the fork's release check. |
+| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +16/−7 | Its version-check cases expect the fork's release check, on either channel. |
 
 ### Immich files changed: generated and config (2)
 
@@ -299,8 +299,9 @@ The web app shows administrators a newer fork release in its sidebar, in place o
 files of the fork's own, in [`web/src/lib/rufh`](../web/src/lib/rufh), about 60 lines: the link
 ([`RufhReleaseLink.svelte`](../web/src/lib/rufh/RufhReleaseLink.svelte)), the manager that receives the server's notice
 and the rule for what is shown ([`rufh-release.ts`](../web/src/lib/rufh/rufh-release.ts), which links only to the
-fork's releases), with one test file. Two Immich files change: `ServerStatus.svelte` (+3, places the link) and
-`stores/websocket.ts` (+2, the type of the fork's release event).
+fork's releases), with two test files. Four Immich files change: `ServerStatus.svelte` (+3, places the link),
+`stores/websocket.ts` (+2, the type of the fork's release event), and `NewVersionCheckSettings.svelte` and
+`OnboardingServerPrivacy.svelte` (+1/−1 each, the version check's privacy text names `api.github.com`).
 
 ## API description and SDK
 
