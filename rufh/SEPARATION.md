@@ -370,7 +370,7 @@ Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +657/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +659/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +77/−90   | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +6/−12    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |
