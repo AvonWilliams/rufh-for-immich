@@ -30,7 +30,7 @@ from `v3.4.2` are counted as new; files present in both are counted as changed.
 
 | Kind      | What it covers                                                                                                                                                                            |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source    | Hand-written code: server TypeScript, Android application Dart, and the two installation shell scripts.                                                                                   |
+| Source    | Hand-written code: server TypeScript, web application TypeScript and Svelte, Android application Dart, and the two installation shell scripts.                                            |
 | Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                        |
 | Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                     |
 | CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                    |

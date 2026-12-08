@@ -267,14 +267,16 @@ Completed uploads are handed into Immich's existing asset-processing functionali
 #### Release notices
 
 Immich's server checks for new Immich releases and tells administrators about them. This fork's server checks for new
-releases of RUFH for Immich instead. When it starts and then once an hour, it reads the latest stable release of
-`AvonWilliams/rufh-for-immich` from GitHub's API (drafts and pre-releases never count) and compares it with the release
-the server image was built from: a test pre-release `rufh-rcN-k` is told about `rufh-vN` or later, and release
-`rufh-vN` about any later release. Administrators then see the release name, linked to that release on this
-repository, in the web app's sidebar and in the server information of RUFH for Immich. Immich releases are no longer
-announced, and the official Immich app shows no update notice for this server. The server contacts GitHub for this.
-Immich's own setting turns it off (Administration, Settings, Version check), and then the server contacts nothing for
-it. A server image built from anything but a release tag does not check.
+releases of RUFH for Immich instead. When it starts and then once an hour, it reads the releases of
+`AvonWilliams/rufh-for-immich` from GitHub's API (`api.github.com`) and compares the latest with the release the server
+image was built from. Immich's release channel setting applies: on Stable, only stable releases (`rufh-vN`) count; on
+Release candidate, newer test pre-releases (`rufh-rcN-k`) count too. Drafts never count. A test pre-release
+`rufh-rcN-k` comes before `rufh-vN`, so it is told about `rufh-vN`, and release `rufh-vN` about any later release.
+Administrators then see the release name, linked to that release on this repository, in the web app's sidebar and in
+the server information of RUFH for Immich. Immich releases are no longer announced, and the official Immich app shows no
+update notice for this server. The server contacts GitHub for this, and Immich's settings page and first-run privacy
+step name `api.github.com`. Immich's own setting turns it off (Administration, Settings, Version check), and then the
+server contacts nothing for it. A server image built from anything but a release tag does not check.
 
 ### Android application
 

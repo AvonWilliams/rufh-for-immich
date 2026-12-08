@@ -38,12 +38,14 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
   Immich's schemas before it starts and moves such tables back. `rufh-purge` and `revert-to-immich.sh` refuse, and
   list what they found, when the fork's schema holds anything but the fork's own tables.
-- **The version check announces RUFH for Immich releases instead of Immich releases.** The server reads the latest
-  stable release of `AvonWilliams/rufh-for-immich` from GitHub (drafts and pre-releases never count), compares it with
-  the release it was built from, and tells administrators the release name with a link to it, in the web app's sidebar
-  and in RUFH for Immich's server information. The server now contacts GitHub for this, when it starts and then once
-  an hour; Immich's own Version check setting turns it off. Immich releases are no longer announced, and the official
-  Immich app shows no update notice for this server.
+- **The version check announces RUFH for Immich releases instead of Immich releases.** The server reads the releases
+  of `AvonWilliams/rufh-for-immich` from GitHub, compares the latest with the release it was built from, and tells
+  administrators the release name with a link to it, in the web app's sidebar and in RUFH for Immich's server
+  information. Immich's release channel setting applies: Stable counts stable releases only, Release candidate counts
+  newer test pre-releases too, and drafts never count. The server now contacts GitHub (`api.github.com`) for this, when
+  it starts and then once an hour, and Immich's settings page and first-run privacy step say so; Immich's own Version
+  check setting turns it off. Immich releases are no longer announced, and the official Immich app shows no update
+  notice for this server.
 - **`rufh-setup.sh uninstall` also checks the fork image's Immich version**, so it no longer lets an older standard
   image through when a fork start upgraded the database but failed before recording its version.
 - The fork's server code moved out of Immich's files into files of its own; the README's "Code separation" section has
