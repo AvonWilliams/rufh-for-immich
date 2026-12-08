@@ -11,11 +11,12 @@ import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadService } from 'src/services/asset-upload.service.js';
 import { BASE_SERVICE_DEPENDENCIES, BaseService } from 'src/services/base.service.js';
-import { newMediumAssetUploadRepository } from 'test/asset-upload.utils.js';
+import { newMediumAssetUploadRepository, newUploadStorageRepositoryMock } from 'test/asset-upload.utils.js';
 import { newMediumService } from 'test/medium.factory.js';
 
 type Dependency = (typeof BASE_SERVICE_DEPENDENCIES)[number];
@@ -39,6 +40,10 @@ export const newMediumAssetUploadService = (options: {
     }
   };
   const uploads = newMediumAssetUploadRepository(options.database);
+  // The upload file operations follow Immich's StorageRepository: real when it is real, a mock when it is mocked.
+  const uploadStorage = options.mock.includes(StorageRepository)
+    ? newUploadStorageRepositoryMock()
+    : new UploadStorageRepository();
   const sut = new AssetUploadService(
     pick(LoggingRepository) as never,
     pick(AccessRepository) as never,
@@ -53,7 +58,8 @@ export const newMediumAssetUploadService = (options: {
     pick(StorageRepository) as never,
     pick(SystemMetadataRepository) as never,
     pick(TelemetryRepository) as never,
+    uploadStorage as never,
     pick(WebsocketRepository) as never,
   );
-  return { sut, ctx, uploads };
+  return { sut, ctx, uploads, uploadStorage: uploadStorage as ReturnType<typeof newUploadStorageRepositoryMock> };
 };

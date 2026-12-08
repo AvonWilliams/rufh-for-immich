@@ -24,6 +24,7 @@ import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import type { JobItem, JobOf } from 'src/types.js';
 import { AccessRequest, requireAccess, requireUploadAccess } from 'src/utils/access.js';
@@ -96,6 +97,7 @@ export class AssetUploadService {
     private readonly storageRepository: StorageRepository,
     private readonly systemMetadataRepository: SystemMetadataRepository,
     private readonly telemetryRepository: TelemetryRepository,
+    private readonly uploadStorageRepository: UploadStorageRepository,
     private readonly websocketRepository: WebsocketRepository,
   ) {
     this.logger.setContext(this.constructor.name);
@@ -251,7 +253,7 @@ export class AssetUploadService {
           return this.sendInconsistentLength(res);
         }
       }
-      await this.storageRepository.mkdir(dirname(path));
+      await this.uploadStorageRepository.mkdir(dirname(path));
 
       let checksumBuffer: Buffer | undefined;
       // Flush every part to disk (fsync) before its file is closed, not only the last one: otherwise the server
@@ -261,8 +263,11 @@ export class AssetUploadService {
       // done before `pipe`'s wait settles: before the lock is released and before the answer is sent. Cost: one
       // fsync per request that writes data.
       const writeStream = isDuplicate
-        ? this.storageRepository.createWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER })
-        : this.storageRepository.createOrAppendWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER });
+        ? this.uploadStorageRepository.createWriteStream(path, { flush: true, highWaterMark: UPLOAD_STREAM_BUFFER })
+        : this.uploadStorageRepository.createOrAppendWriteStream(path, {
+            flush: true,
+            highWaterMark: UPLOAD_STREAM_BUFFER,
+          });
       // Only the idle timeout applies: a request that keeps making progress is never cut, however long it takes.
       // The timer frees the upload lock when a client stalls; it does not bound the time a working part may take.
       armUploadRequestTimers(req, {
@@ -415,7 +420,7 @@ export class AssetUploadService {
       }
 
       // Flush every part to disk, not only the last one (see startUpload).
-      const writeStream = this.storageRepository.createOrAppendWriteStream(path, {
+      const writeStream = this.uploadStorageRepository.createOrAppendWriteStream(path, {
         flush: true,
         highWaterMark: UPLOAD_STREAM_BUFFER,
       });
@@ -559,7 +564,7 @@ export class AssetUploadService {
       // is durable before the 204. No `touch`: nothing changed.
       if (target === current) {
         try {
-          await this.storageRepository.syncFileHandle(path);
+          await this.uploadStorageRepository.syncFileHandle(path);
         } catch (error: any) {
           this.logger.error(`Failed to sync upload ${id}: ${error.message}`);
           res.status(500).send();
@@ -573,7 +578,7 @@ export class AssetUploadService {
       }
 
       try {
-        await this.storageRepository.truncateAndSync(path, target);
+        await this.uploadStorageRepository.truncateAndSync(path, target);
         // The tail was cut, so a known mismatch no longer describes the file.
         this.mismatches.changed(id);
       } catch (error: any) {
@@ -954,9 +959,9 @@ export class AssetUploadService {
     // The file moves to the path of the asset before the asset row exists, and back when no asset is created, so the
     // asset never names a file that is not there. A crash in between is undone at the next start (bootstrap service).
     const finalPath = getFinalUploadPath(ownerId, id, extname(path));
-    await moveUploadFile(this.storageRepository, path, finalPath);
+    await moveUploadFile(this.storageRepository, this.uploadStorageRepository, path, finalPath);
     const moveBack = () =>
-      moveUploadFile(this.storageRepository, finalPath, path).catch((error: Error) =>
+      moveUploadFile(this.storageRepository, this.uploadStorageRepository, finalPath, path).catch((error: Error) =>
         this.logger.error(`Failed to move upload ${id} back to ${path}: ${error.message}`),
       );
     let isDuplicate = false;
@@ -1190,7 +1195,7 @@ export class AssetUploadService {
       }
       const upTo = written;
       syncing = true;
-      this.storageRepository
+      this.uploadStorageRepository
         .syncWriteStream(writeStream)
         .then(() => (synced = upTo))
         .catch((error: Error) => this.logger.warn(`Could not sync partial upload data: ${error.message}`))

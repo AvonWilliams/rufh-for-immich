@@ -23,6 +23,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { TelemetryRepository } from 'src/repositories/telemetry.repository.js';
+import { UploadStorageRepository } from 'src/repositories/upload-storage.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -80,6 +81,7 @@ const setup = (database = defaultDatabase) => {
     ctx.getMock(JobRepository) as never,
     ctx.get(StorageRepository),
     ctx.getMock(TelemetryRepository) as never,
+    new UploadStorageRepository(),
   );
   return { sut, ctx, uploads, bootstrap };
 };
