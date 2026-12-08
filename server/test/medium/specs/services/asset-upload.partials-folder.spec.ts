@@ -190,6 +190,19 @@ const getSidecarPath = async ({ ctx }: Context, assetId: string) => {
   return file.path;
 };
 
+// The completion commits, but its reply is lost; with `failLaterTries` every retry fails too.
+const loseCommitReply = (test: Context, failLaterTries: boolean) => {
+  const complete = test.uploads.complete.bind(test.uploads);
+  const spy = vitest.spyOn(test.uploads, 'complete');
+  if (failLaterTries) {
+    spy.mockRejectedValue(new Error('Connection terminated unexpectedly'));
+  }
+  spy.mockImplementationOnce(async (...args) => {
+    await complete(...args);
+    throw new Error('Connection terminated unexpectedly');
+  });
+};
+
 describe('unfinished uploads in their own folder', () => {
   it('should keep an unfinished file in the partials folder and move it to the upload folder when it completes', async () => {
     const test = setup();
@@ -210,6 +223,30 @@ describe('unfinished uploads in their own folder', () => {
     await expect(getOriginalPath(test, id)).resolves.toBe(finalPath);
     await expect(readFile(finalPath)).resolves.toEqual(file);
     expect(existsSync(partialPath)).toBe(false);
+  });
+
+  describe('a completion whose commit went through but whose reply was lost', () => {
+    for (const failLaterTries of [false, true]) {
+      it(`should keep the photo's file where its asset points${failLaterTries ? ', when every retry fails' : ''}`, async () => {
+        const test = setup();
+        const { user, auth } = await newUser(test);
+        const file = randomBytes(SIZE);
+        const id = await startUpload(test, auth, file);
+        loseCommitReply(test, failLaterTries);
+
+        const res = await sendRest(test, auth, id, file, true);
+
+        const finalPath = nested('upload', user.id, id);
+        expect(res.status).toHaveBeenCalledWith(200);
+        await expect(getOriginalPath(test, id)).resolves.toBe(finalPath);
+        await expect(readFile(finalPath)).resolves.toEqual(file);
+        expect(existsSync(nested('rufh-partial', user.id, id))).toBe(false);
+        expect(test.ctx.getMock(JobRepository).queue).toHaveBeenCalledWith({
+          name: JobName.AssetExtractMetadata,
+          data: { id, source: 'upload' },
+        });
+      });
+    }
   });
 
   it('should keep the unfinished file out of the integrity check, and track the finished one', async () => {
