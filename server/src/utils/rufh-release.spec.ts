@@ -1,41 +1,55 @@
 import { serverVersion } from 'src/constants.js';
+import { ReleaseChannel } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 import { RUFH_RELEASE_CHECK_STATE, checkRufhRelease, isNewerRufhRelease } from 'src/utils/rufh-release.js';
 import { mockEnvData } from 'test/repositories/config.repository.mock.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
-// The fork announces its own releases: the latest stable release of AvonWilliams/rufh-for-immich, compared with the
-// release tag this image was built from, as release numbers.
+// The fork announces its own releases: the latest release of AvonWilliams/rufh-for-immich on Immich's release channel
+// (stable releases, or with Release candidate also test pre-releases), compared with the release tag this image was
+// built from, as release numbers.
 
-const githubAnswer = (release: Record<string, unknown>, status = 200) =>
-  vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(release, { status }));
+const githubAnswer = (answer: unknown, status = 200) =>
+  vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(answer, { status }));
+
+const { Stable, ReleaseCandidate } = ReleaseChannel;
 
 describe('isNewerRufhRelease', () => {
   it.each([
-    ['rufh-rc31-5', 'rufh-v31', true],
-    ['rufh-rc31-5', 'rufh-v32', true],
-    ['rufh-rc31-5', 'rufh-v30', false],
-    ['rufh-v30', 'rufh-v31', true],
-    ['rufh-v31', 'rufh-v31', false],
-    ['rufh-v31', 'rufh-v30', false],
-    ['rufh-v31', 'rufh-rc32-1', false],
-    ['rufh-staging-14', 'rufh-v99', false],
-    ['main', 'rufh-v99', false],
-    [undefined, 'rufh-v99', false],
-    ['rufh-v31', 'v3.5.0', false],
-  ])('server %s, latest %s: %s', (server, latest, expected) => {
-    expect(isNewerRufhRelease(server, latest)).toBe(expected);
+    ['rufh-rc31-5', 'rufh-v31', Stable, true],
+    ['rufh-rc31-5', 'rufh-v32', Stable, true],
+    ['rufh-rc31-5', 'rufh-v30', Stable, false],
+    ['rufh-v30', 'rufh-v31', Stable, true],
+    ['rufh-v31', 'rufh-v31', Stable, false],
+    ['rufh-v31', 'rufh-v30', Stable, false],
+    ['rufh-v31', 'rufh-rc32-1', Stable, false],
+    ['rufh-rc31-5', 'rufh-rc31-6', Stable, false],
+    ['rufh-staging-14', 'rufh-v99', Stable, false],
+    ['main', 'rufh-v99', Stable, false],
+    [undefined, 'rufh-v99', Stable, false],
+    ['rufh-v31', 'v3.5.0', Stable, false],
+    ['rufh-v31', 'rufh-rc32-1', ReleaseCandidate, true],
+    ['rufh-v31', 'rufh-rc31-9', ReleaseCandidate, false],
+    ['rufh-rc31-5', 'rufh-rc31-6', ReleaseCandidate, true],
+    ['rufh-rc31-5', 'rufh-rc31-5', ReleaseCandidate, false],
+    ['rufh-rc31-5', 'rufh-rc31-4', ReleaseCandidate, false],
+    ['rufh-rc31-5', 'rufh-v31', ReleaseCandidate, true],
+    ['rufh-rc31-5', 'rufh-rc30-9', ReleaseCandidate, false],
+    ['main', 'rufh-rc99-1', ReleaseCandidate, false],
+  ])('server %s, latest %s, channel %s: %s', (server, latest, channel, expected) => {
+    expect(isNewerRufhRelease(server, latest, channel)).toBe(expected);
   });
 });
 
 describe('checkRufhRelease', () => {
   let mocks: ServiceMocks;
-  const check = () =>
+  const check = (channel = Stable) =>
     checkRufhRelease(
       mocks.config as never,
       mocks.systemMetadata as never,
       mocks.websocket as never,
       mocks.logger as never,
+      channel,
     );
 
   beforeEach(() => {
@@ -83,12 +97,70 @@ describe('checkRufhRelease', () => {
     expect(mocks.systemMetadata.set).toHaveBeenCalledWith(RUFH_RELEASE_CHECK_STATE, { checkedAt: expect.any(String) });
   });
 
-  it('should never count a draft or a pre-release', async () => {
+  it('should never count a draft', async () => {
+    githubAnswer({ tag_name: 'rufh-v32', name: 'rufh-v32', draft: true, prerelease: false });
+
+    await check();
+
+    expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('should not count a pre-release on the stable channel', async () => {
     githubAnswer({ tag_name: 'rufh-v32', name: 'rufh-v32', draft: false, prerelease: true });
 
     await check();
 
     expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('should announce the newest pre-release on the release candidate channel, never a draft', async () => {
+    const fetch = githubAnswer([
+      { tag_name: 'rufh-rc31-9', name: 'rufh-rc31-9', draft: true, prerelease: true },
+      { tag_name: 'rufh-rc31-6', name: 'rufh-rc31-6', draft: false, prerelease: true },
+      { tag_name: 'rufh-rc31-7', name: 'Test pre-release rc31-7', draft: false, prerelease: true },
+      { tag_name: 'rufh-v30', name: 'rufh-v30', draft: false, prerelease: false },
+      { tag_name: 'v9.9.9', name: 'v9.9.9', draft: false, prerelease: true },
+    ]);
+
+    await check(ReleaseCandidate);
+
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.github.com/repos/AvonWilliams/rufh-for-immich/releases?per_page=10',
+      expect.anything(),
+    );
+    expect(mocks.websocket.clientBroadcast).toHaveBeenCalledWith('on_new_rufh_release', {
+      checkedAt: expect.any(String),
+      serverRelease: 'rufh-rc31-5',
+      releaseTag: 'rufh-rc31-7',
+      releaseName: 'Test pre-release rc31-7',
+      releaseUrl: 'https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-rc31-7',
+    });
+  });
+
+  it('should announce a newer stable release on the release candidate channel too', async () => {
+    githubAnswer([
+      { tag_name: 'rufh-rc31-7', name: 'rufh-rc31-7', draft: false, prerelease: true },
+      { tag_name: 'rufh-v31', name: 'rufh-v31', draft: false, prerelease: false },
+    ]);
+
+    await check(ReleaseCandidate);
+
+    expect(mocks.websocket.clientBroadcast).toHaveBeenCalledWith(
+      'on_new_rufh_release',
+      expect.objectContaining({ releaseTag: 'rufh-v31' }),
+    );
+  });
+
+  it('should announce nothing on the release candidate channel when only drafts are newer', async () => {
+    githubAnswer([
+      { tag_name: 'rufh-rc31-9', name: 'rufh-rc31-9', draft: true, prerelease: true },
+      { tag_name: 'rufh-v30', name: 'rufh-v30', draft: false, prerelease: false },
+    ]);
+
+    await check(ReleaseCandidate);
+
+    expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
+    expect(mocks.systemMetadata.set).toHaveBeenCalledWith(RUFH_RELEASE_CHECK_STATE, { checkedAt: expect.any(String) });
   });
 
   it('should not contact GitHub when this image has no release tag', async () => {

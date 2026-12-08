@@ -135,6 +135,14 @@ describe(VersionService.name, () => {
       expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
     });
 
+    it('should look for RUFH pre-releases on the release candidate channel', async () => {
+      mocks.systemMetadata.get.mockResolvedValue({ newVersionCheck: { channel: ReleaseChannel.ReleaseCandidate } });
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
+      const fetch = vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([]));
+      await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/releases?'), expect.anything());
+    });
+
     it('should handle a version check error', async () => {
       mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
       vitest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Version service is down'));

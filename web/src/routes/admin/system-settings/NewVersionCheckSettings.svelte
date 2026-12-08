@@ -23,7 +23,7 @@
       <div class="ms-4 mt-4 flex flex-col gap-4">
         <SettingSwitch
           title={$t('admin.version_check_enabled_description')}
-          subtitle={$t('admin.version_check_implications', { values: { server: 'version.immich.cloud' } })}
+          subtitle={$t('admin.version_check_implications', { values: { server: 'api.github.com' } })}
           bind:checked={configToEdit.newVersionCheck.enabled}
           {disabled}
         />

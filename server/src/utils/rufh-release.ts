@@ -1,15 +1,17 @@
 import { DateTime } from 'luxon';
 import { serverVersion } from 'src/constants.js';
+import { ReleaseChannel } from 'src/enum.js';
 import type { ConfigRepository } from 'src/repositories/config.repository.js';
 import type { LoggingRepository } from 'src/repositories/logging.repository.js';
 import type { VersionResponse } from 'src/repositories/server-info.repository.js';
 import type { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import type { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 
-// The version check announces the fork's releases instead of Immich's: the latest stable release of the fork's
-// repository on GitHub, compared with the release tag this image was built from (IMMICH_SOURCE_REF). Release tags are
-// `rufh-v<N>`; a test pre-release of release N is `rufh-rc<N>-<k>`. Any other tag (a branch, a test build) announces
-// nothing, and the server does not contact GitHub for it.
+// The version check announces the fork's releases instead of Immich's: the latest release of the fork's repository on
+// GitHub, compared with the release tag this image was built from (IMMICH_SOURCE_REF). Release tags are `rufh-v<N>`;
+// a test pre-release of release N is `rufh-rc<N>-<k>` and comes before it. Immich's Stable channel counts stable
+// releases only; its Release candidate channel counts the pre-releases too. Drafts never count. Any other tag (a
+// branch, a test build) announces nothing, and the server does not contact GitHub for it.
 
 export const RUFH_REPOSITORY = 'AvonWilliams/rufh-for-immich';
 export const RUFH_RELEASE_CHECK_STATE = 'rufh-release-check-state';
@@ -27,22 +29,33 @@ export type RufhReleaseCheckState = { checkedAt: string; release?: RufhReleaseEv
 
 type GitHubRelease = { tag_name?: string; name?: string | null; draft?: boolean; prerelease?: boolean };
 
-const parseTag = (tag?: string) => {
-  const match = tag?.match(/^rufh-(?:v(\d+)|rc(\d+)-\d+)$/);
+// `candidate` is k of `rufh-rc<N>-<k>`; release N itself sorts after all of its candidates.
+type RufhTag = { release: number; candidate: number };
+
+const parseTag = (tag?: string): RufhTag | undefined => {
+  const match = tag?.match(/^rufh-(?:v(\d+)|rc(\d+)-(\d+))$/);
   if (!match) {
     return;
   }
-  return match[1] ? { release: Number(match[1]), candidate: false } : { release: Number(match[2]), candidate: true };
+  return match[1]
+    ? { release: Number(match[1]), candidate: Infinity }
+    : { release: Number(match[2]), candidate: Number(match[3]) };
 };
 
-// A test pre-release of release N is told about release N; release N is told about N+1 and later.
-export const isNewerRufhRelease = (serverTag: string | undefined, latestTag: string): boolean => {
+const isAfter = (a: RufhTag, b: RufhTag) =>
+  a.release === b.release ? a.candidate > b.candidate : a.release > b.release;
+
+export const isNewerRufhRelease = (
+  serverTag: string | undefined,
+  latestTag: string | undefined,
+  channel: ReleaseChannel,
+): boolean => {
   const server = parseTag(serverTag);
   const latest = parseTag(latestTag);
-  if (!server || !latest || latest.candidate) {
+  if (!server || !latest || (latest.candidate !== Infinity && channel !== ReleaseChannel.ReleaseCandidate)) {
     return false;
   }
-  return server.candidate ? latest.release >= server.release : latest.release > server.release;
+  return isAfter(latest, server);
 };
 
 // The system_metadata repository is typed for Immich's own keys; the fork's key is read and written through this.
@@ -57,9 +70,9 @@ export const rufhReleaseState = (systemMetadataRepository: SystemMetadataReposit
   };
 };
 
-const fetchLatestRelease = async (): Promise<GitHubRelease> => {
-  const url = process.env.RUFH_RELEASE_CHECK_URL || `https://api.github.com/repos/${RUFH_REPOSITORY}/releases/latest`;
-  const response = await fetch(url, {
+const fetchJson = async <T>(path: string): Promise<T> => {
+  const releases = process.env.RUFH_RELEASE_CHECK_URL || `https://api.github.com/repos/${RUFH_REPOSITORY}/releases`;
+  const response = await fetch(releases + path, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'rufh-for-immich' },
     signal: AbortSignal.timeout(10_000),
   });
@@ -69,6 +82,22 @@ const fetchLatestRelease = async (): Promise<GitHubRelease> => {
   return response.json();
 };
 
+// GitHub's latest release is the newest stable one; with pre-releases, the newest tag among the recent releases.
+const fetchLatestRelease = async (channel: ReleaseChannel): Promise<GitHubRelease> => {
+  if (channel !== ReleaseChannel.ReleaseCandidate) {
+    return fetchJson<GitHubRelease>('/latest');
+  }
+  let latest: GitHubRelease = {};
+  for (const release of await fetchJson<GitHubRelease[]>('?per_page=10')) {
+    const tag = parseTag(release.tag_name);
+    const current = parseTag(latest.tag_name);
+    if (!release.draft && tag && (!current || isAfter(tag, current))) {
+      latest = release;
+    }
+  }
+  return latest;
+};
+
 // Runs in Immich's version check job in place of Immich's release lookup. It answers that job with this server's own
 // version, so Immich records no newer Immich release and sends none to the official app or Immich's web notice.
 export const checkRufhRelease = async (
@@ -76,6 +105,7 @@ export const checkRufhRelease = async (
   systemMetadataRepository: SystemMetadataRepository,
   websocketRepository: WebsocketRepository,
   logger: LoggingRepository,
+  channel: ReleaseChannel,
 ): Promise<VersionResponse> => {
   const checkedAt = DateTime.utc().toISO();
   const own = { version: `v${serverVersion}`, published_at: checkedAt };
@@ -84,10 +114,11 @@ export const checkRufhRelease = async (
     return own;
   }
 
-  const latest = await fetchLatestRelease();
+  const latest = await fetchLatestRelease(channel);
   const tag = latest.tag_name ?? '';
   const state: RufhReleaseCheckState = { checkedAt };
-  if (!latest.draft && !latest.prerelease && isNewerRufhRelease(serverRelease, tag)) {
+  const counts = !latest.draft && (!latest.prerelease || channel === ReleaseChannel.ReleaseCandidate);
+  if (counts && isNewerRufhRelease(serverRelease, tag, channel)) {
     state.release = {
       checkedAt,
       serverRelease: serverRelease!,
