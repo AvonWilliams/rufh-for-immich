@@ -125,7 +125,7 @@ describe('checkRufhRelease', () => {
     await check(ReleaseCandidate);
 
     expect(fetch).toHaveBeenCalledWith(
-      'https://api.github.com/repos/AvonWilliams/rufh-for-immich/releases?per_page=10',
+      'https://api.github.com/repos/AvonWilliams/rufh-for-immich/releases?per_page=30',
       expect.anything(),
     );
     expect(mocks.websocket.clientBroadcast).toHaveBeenCalledWith('on_new_rufh_release', {
