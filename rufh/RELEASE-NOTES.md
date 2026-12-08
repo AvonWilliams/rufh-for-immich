@@ -27,7 +27,8 @@ hood, to keep the fork's code and data further apart from Immich's.
   were unfinished under `rufh-v30` move there, and each upload carries on from the byte it had reached.
 - **The app keeps its upload queue in a database of its own** (`immich_rufh.sqlite`). Immich's own app database is back
   to its standard layout; the first start repairs a database `rufh-v30` changed.
-- **The server image is Immich's own image with the fork's layer on top**, built from Immich's unchanged Dockerfile.
+- **The server image is built with Immich's unchanged Dockerfile**, and a small layer on top adds the fork's icons and
+  links.
 - **Unfinished uploads are no longer cut back** to a 1 MiB boundary when the server starts. A torn last piece is caught
   by the checksum when the upload completes, and the app recovers.
 - **`revert-to-immich.sh` also removes the fork's settings** from Immich's configuration, so standard Immich no longer
@@ -38,7 +39,9 @@ hood, to keep the fork's code and data further apart from Immich's.
 ## Trying it over `rufh-v30`
 
 1. Back up your database.
-2. Change the server image to `{{IMAGE}}:{{TAG}}`, pull and start it. Uploads that were unfinished carry on.
+2. Change the server image to `{{IMAGE}}:{{TAG}}`, pull and start it. If you installed `rufh-v30` with
+   `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`. Uploads that were
+   unfinished carry on.
 3. Install the new Android app over the old one. It keeps your login, album choice and upload queue. Restart the app
    once after the server is upgraded.
 
@@ -46,7 +49,9 @@ hood, to keep the fork's code and data further apart from Immich's.
 
 1. **Server:** change the image back to `rufh-v30` and start it. An upload left unfinished at that point is finished by
    `rufh-v30` with its original inside `rufh-partial`; the next start of this pre-release or a later release moves it
-   into Immich's upload folder. `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses.
+   into Immich's upload folder. `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses. To leave the
+   fork from there, use this pre-release's `rufh-setup.sh` and `revert-to-immich.sh`: those of `rufh-v30` leave the
+   files in `rufh-partial` behind.
 2. **App:** Android does not install an older version over a newer one. Uninstall this app, which removes its login,
    settings and upload queue on the phone (photos already on the server stay), then install the `rufh-v30` app, sign in
    and choose the albums again. Uploads that were unfinished start again from the beginning.
@@ -61,7 +66,8 @@ way back too, so you know the steps work on your system.
 - **Android app:** `{{APK}}` (SHA-256 `{{APK_SHA256}}`, also in the `.sha256` file next to it). It installs beside the
   official Immich app; turn the official app's backup off so the two do not back up the same photos at the same time.
 - **Setup scripts:** `rufh/rufh-setup.sh` installs or removes the fork on a Docker Compose setup, with a database backup
-  first; `rufh/revert-to-immich.sh` removes the fork from the database without its image. See the README.
+  first; `rufh/revert-to-immich.sh` removes the fork from the database without its image. See the README. `--tag`
+  takes only a release tag, so install this pre-release with `./rufh-setup.sh install --image {{IMAGE}}:{{TAG}}`.
 
 ## Where this release stands
 
@@ -89,13 +95,11 @@ Automated release gate, on this commit and this image's digest ([the run]({{RUN_
 
 On our own test server, with the same server code:
 
-| Check                                                                                                                                                                                                                         | Result |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Install and uninstall with `rufh-setup.sh` on Immich's Compose setup                                                                                                                                                          | Passed |
-| A stocked library (photos, videos, RAW, live photos, albums, people, search, external library) from standard Immich to the fork, back, and to the fork again, with official-app and RUFH for Immich uploads after each switch | Passed |
-| Earlier pre-release layouts (P2, P3, P5), and upgrade from and rollback to our last private build, run privately                                                                                                              | Passed |
-| `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step                                                         | Passed |
-| The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server                                                     | Passed |
+| Check                                                                                                                                                                      | Result |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Upgrade from and rollback to our last private build with uploads in flight, run privately                                                                                  | Passed |
+| `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step  | Passed |
+| The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server | Passed |
 
 The gate compares every core table and every finished file before and after each switch. The Android app has been in
 daily use on our own server since November 2026. The current app version has not been tested on iOS, and no version on a
