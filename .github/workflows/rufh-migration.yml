@@ -65,6 +65,9 @@ jobs:
         run: |
           python3 .github/migration-check/static_checks.py "$GITHUB_WORKSPACE" "$PREV" HEAD
 
+      - name: Test the comparison
+        run: python3 -m unittest discover -s .github/migration-check
+
   scenario-a:
     name: Standard Immich to this one
     runs-on: ubuntu-latest
