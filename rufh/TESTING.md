@@ -121,7 +121,7 @@ The workflow regenerates:
 
 **Purpose:** Verify the actual server upload behaviour using a running server.
 
-The test harness starts a real server and executes 58 upload tests.
+The test harness starts a real server and executes 59 upload tests.
 
 Coverage includes:
 
@@ -136,7 +136,7 @@ Coverage includes:
 - Shared-link uploads.
 - Standard Immich upload routes.
 
-**PASS:** All 58 tests pass.
+**PASS:** All 59 tests pass.
 
 **FAIL:** Any test fails. The server log is printed to help diagnose the failure.
 
