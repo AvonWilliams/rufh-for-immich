@@ -654,6 +654,9 @@ revert_check() {
       || jsonb_build_object('id', '$gid', 'path', '$guarded', 'checksum', '\\x01'))).*
     FROM $table u LIMIT 1"
   echo "guard row planted on $guarded"
+  # The fork's release check keeps a record of its own in Immich's system_metadata; the way back must remove it.
+  docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
+    VALUES ('rufh-release-check-state', '{\"checkedAt\": \"2026-12-08T00:00:00.000Z\"}') ON CONFLICT (key) DO NOTHING"
   # A session of our own stands in for a connected server, so the refusal does not depend on the pool's idle timeout.
   log "the script refuses while something else is connected"
   local held=0 refused=0
@@ -702,8 +705,9 @@ revert_check() {
   revert --yes | tee "$OUT/$name-revert.txt" | sed 's/^/    /'
   [ "$(layout)" = "0 false false" ] || { echo "$name FAIL: fork objects left: $(layout)" >&2; exit 3; }
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL AND NOT EXISTS
-    (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt')" | grep -qx t \
-    || { echo "$name FAIL: the rufh schema or the old trigger override is left" >&2; exit 3; }
+    (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt') AND NOT EXISTS
+    (SELECT 1 FROM system_metadata WHERE key = 'rufh-release-check-state')" | grep -qx t \
+    || { echo "$name FAIL: the rufh schema, the old trigger override or the release-check record is left" >&2; exit 3; }
   local seen
   for f in $files_before; do
     # Any answer but "absent" fails, so a check that could not look never passes.
