@@ -138,6 +138,16 @@ returning
   *
 commit
 
+-- AssetUploadRepository.getCompleted
+select
+  *
+from
+  "asset"
+where
+  "id" = $1
+  and "ownerId" = $2
+  and "originalPath" = $3
+
 -- AssetUploadRepository.remove
 begin
 delete from "rufh"."asset_upload" as "asset_upload"

@@ -121,7 +121,7 @@ The workflow regenerates:
 
 **Purpose:** Verify the actual server upload behaviour using a running server.
 
-The test harness starts a real server and executes 58 upload tests.
+The test harness starts a real server and executes 59 upload tests.
 
 Coverage includes:
 
@@ -136,7 +136,7 @@ Coverage includes:
 - Shared-link uploads.
 - Standard Immich upload routes.
 
-**PASS:** All 58 tests pass.
+**PASS:** All 59 tests pass.
 
 **FAIL:** Any test fails. The server log is printed to help diagnose the failure.
 
@@ -329,10 +329,10 @@ The release workflow:
 2. Runs the server tests.
 3. Runs the Android tests.
 4. Runs the migration and way-back checks against that image.
-5. Publishes the image only after all required checks pass.
-6. Verifies that the published image digest matches the tested image.
-7. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
+5. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
    certificate.
+6. Publishes the image only after all of the above pass.
+7. Verifies that the published image digest matches the tested image.
 8. Prepares a draft release with the image, the APK, its SHA-256 and the release notes. The release is published by
    hand.
 

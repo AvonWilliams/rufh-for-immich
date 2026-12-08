@@ -9,6 +9,7 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { type DB } from 'src/schema/index.js';
 import { getKyselyConfig } from 'src/utils/database.js';
+import { keepImmichOutOfRufhSchema } from 'src/utils/rufh-schema.js';
 
 /** Manages worker lifecycle */
 class Workers {
@@ -20,8 +21,9 @@ class Workers {
 
   /** Boot all enabled workers */
   async bootstrap() {
+    const { database, workers } = new ConfigRepository().getEnv();
+    await keepImmichOutOfRufhSchema(database.config);
     const isMaintenanceMode = await this.isMaintenanceMode();
-    const { workers } = new ConfigRepository().getEnv();
 
     if (isMaintenanceMode) {
       this.startWorker(ImmichWorker.Maintenance);

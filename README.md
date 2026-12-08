@@ -64,7 +64,7 @@ storage repository, which gains the file methods an upload needs, and in the And
 hands each upload to our router.
 
 Of Immich's own source files, about 25 change: around 17 on the server and 8 in the application. About 94% of the source
-lines we added are in some 32 new files that standard Immich does not have, and about 98% once the tests are counted.
+lines we added are in some 33 new files that standard Immich does not have, and about 98% once the tests are counted.
 Counting tests, generated files, configuration and documentation as well, about 53 of Immich's files change and about 133
 files are new. The database side is kept in a schema of its own: our table and our migration records live in the `rufh`
 schema, and Immich's tables and migrations are unchanged.
@@ -356,7 +356,7 @@ every release candidate:
 
 | Layer                  | Verification                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
-| Server                 | Formatting, lint, types, unit tests, database tests, API generation and 58 upload end-to-end tests |
+| Server                 | Formatting, lint, types, unit tests, database tests, API generation and 59 upload end-to-end tests |
 | Android                | Formatting, static analysis, full unit test suite, doc-comment placement and a signed release APK  |
 | Migration and rollback | Upgrade, rollback, database integrity, file integrity, recovery and standard Immich compatibility¹ |
 
@@ -373,10 +373,10 @@ Additional checks include:
 - Experimental iOS simulator testing.
 
 The release workflow builds the server image once, runs the server and Android tests on the release commit, runs the
-migration checks against the built image, publishes that same image and verifies that the published image digest matches
-the tested image. It builds the Android APK from the same commit, signs it with the fork's release key and checks the
-signing certificate, then prepares a draft release with the image, the APK, its SHA-256 and the release notes, which is
-published by hand. A failed automated release gate prevents publication.
+migration checks against the built image, and builds the Android APK from the same commit, signs it with the fork's
+release key and checks the signing certificate. Only then does it publish that same image and verify that the published
+image digest matches the tested image. It prepares a draft release with the image, the APK, its SHA-256 and the release
+notes, which is published by hand. A failed automated release gate prevents publication.
 
 Manual and production testing provide additional evidence but are not represented as automated checks performed on every
 release.

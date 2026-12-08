@@ -1,8 +1,10 @@
+import { DatabaseConnectionParams } from '@immich/sql-tools';
 import { Kysely, sql } from 'kysely';
 import { FileMigrationProvider, Migrator } from 'kysely/migration';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { getKyselyConfig } from 'src/utils/database.js';
 
 // The fork keeps its database objects and its migration bookkeeping in its own schema `rufh`, out of Immich's
 // `kysely_migrations` and `ORDER`:
@@ -21,6 +23,62 @@ export const LEGACY_RUFH_MIGRATIONS = [
   '1794700000000-AddAssetUploadMetadata',
 ];
 const LEGACY_RUFH_OVERRIDE = 'trigger_asset_upload_updatedAt';
+
+// The fork's own tables in its schema; their indexes, constraints, triggers and row types belong to them.
+const RUFH_TABLES = ['asset_upload', 'rufh_migrations', 'rufh_migrations_lock'];
+
+// Immich's search path is "$user", public, vectors. For a database user named like the fork's schema, "$user" is that
+// schema, so Immich's migrations and its geodata import would create their tables there, where a purge or a revert
+// drops them with it. The role's default leaves "$user" out. It reaches only connections opened after it, so this runs
+// before the workers start, and every connection they open, or a stock server's later, logs in with it.
+// Tables that an earlier build let Immich create there go back to public, where Immich now looks for them. One whose
+// name public already has stays, and a purge or a revert names it.
+export const keepImmichOutOfRufhSchema = async (connection: DatabaseConnectionParams) => {
+  const db = new Kysely<any>(getKyselyConfig(connection));
+  try {
+    const { rows } = await sql<{ user: string }>`SELECT current_user AS "user"`.execute(db);
+    if (rows[0].user !== RUFH_SCHEMA) {
+      return;
+    }
+    await sql`ALTER ROLE CURRENT_USER SET search_path TO public, vectors`.execute(db);
+    const moved = await db.transaction().execute(async (tx) => {
+      const { rows: tables } = await sql<{ name: string }>`SELECT relname AS "name" FROM pg_class
+        WHERE relnamespace = to_regnamespace(${RUFH_SCHEMA}) AND relkind IN ('r', 'p')
+          AND relname NOT IN (${sql.join(RUFH_TABLES)}) AND to_regclass(format('public.%I', relname)) IS NULL`.execute(
+        tx,
+      );
+      for (const { name } of tables) {
+        await sql`ALTER TABLE ${sql.id(RUFH_SCHEMA, name)} SET SCHEMA public`.execute(tx);
+      }
+      return tables.map(({ name }) => name);
+    });
+    if (moved.length > 0) {
+      console.log(`Moved Immich's tables out of the fork's schema into public: ${moved.join(', ')}`);
+    }
+  } finally {
+    await db.destroy();
+  }
+};
+
+// What the fork's schema holds besides the fork's tables, such as Immich tables that an earlier start created there
+// for a database user named `rufh`. Every object created in a schema depends on it, whatever its kind.
+export const getOtherRufhObjects = async (db: Kysely<any>): Promise<string[]> => {
+  const { rows } = await sql<{ object: string }>`
+    SELECT o."type" || ' ' || o."identity" AS "object"
+    FROM pg_depend d, pg_identify_object(d.classid, d.objid, d.objsubid) o
+    WHERE d.refclassid = 'pg_namespace'::regclass AND d.refobjid = to_regnamespace(${RUFH_SCHEMA}) AND d.deptype = 'n'
+      AND NOT (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT "oid" FROM pg_class
+        WHERE relnamespace = to_regnamespace(${RUFH_SCHEMA}) AND relname IN (${sql.join(RUFH_TABLES)})))
+    ORDER BY 1`.execute(db);
+  return rows.map(({ object }) => object);
+};
+
+export const otherRufhObjectsError = (objects: string[]) =>
+  new Error(
+    `The schema "rufh" holds more than the fork's tables, so it is left in place: ${objects.join(', ')}. ` +
+      'Immich creates its tables there when the database user is named rufh. Move each to the public schema ' +
+      '(for a table: ALTER TABLE rufh.<name> SET SCHEMA public), then run this again.',
+  );
 
 // Moves the layout of a pre-release build out of Immich's track, before Immich's migrator runs (it would otherwise
 // stop on the four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole

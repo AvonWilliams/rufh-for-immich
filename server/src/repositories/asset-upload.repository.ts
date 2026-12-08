@@ -6,7 +6,7 @@ import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetUploadTable, RufhTables } from 'src/schema/tables/asset-upload.table.js';
-import { LEGACY_RUFH_MIGRATIONS } from 'src/utils/rufh-schema.js';
+import { LEGACY_RUFH_MIGRATIONS, getOtherRufhObjects, otherRufhObjectsError } from 'src/utils/rufh-schema.js';
 import {
   UPLOAD_MAX_OPEN_PER_LINK,
   UPLOAD_MAX_OPEN_PER_USER,
@@ -260,7 +260,8 @@ export class AssetUploadRepository {
     originalPath: string,
   ) {
     return this.db.transaction().execute(async (tx) => {
-      // Deleting the row first makes a second call a no-op; scoped to the owner.
+      // Deleting the row first makes a second call create nothing; scoped to the owner. A second call returns the asset
+      // the first one created, so a retry after a commit whose reply was lost still sees the completion.
       const upload = await tx
         .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
@@ -268,7 +269,7 @@ export class AssetUploadRepository {
         .returningAll()
         .executeTakeFirst();
       if (!upload) {
-        return;
+        return this.getCompleted(id, ownerId, originalPath, tx);
       }
 
       // The motion video must already exist for a live photo to link. When the photo completes first (video still
@@ -349,6 +350,26 @@ export class AssetUploadRepository {
 
       return { ...asset, livePhotoVideoHidden };
     });
+  }
+
+  // The asset a completion created at `originalPath`, as `complete` returns it. The motion video counts as hidden by
+  // the completion when it is hidden now, so announcing the hide again is the worst case.
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING] })
+  async getCompleted(id: string, ownerId: string, originalPath: string, db: Kysely<DB & RufhTables> = this.db) {
+    const asset = await db
+      .selectFrom('asset')
+      .selectAll()
+      .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
+      .where('originalPath', '=', originalPath)
+      .executeTakeFirst();
+    if (!asset) {
+      return;
+    }
+    const motion = asset.livePhotoVideoId
+      ? await db.selectFrom('asset').select('visibility').where('id', '=', asset.livePhotoVideoId).executeTakeFirst()
+      : undefined;
+    return { ...asset, livePhotoVideoHidden: motion?.visibility === AssetVisibility.Hidden };
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })
@@ -584,11 +605,14 @@ export class AssetUploadRepository {
       uploads = legacy;
     }
 
-    return { ...state, migrations, uploads };
+    const otherObjects = state.forkSchema ? await getOtherRufhObjects(this.db) : [];
+
+    return { ...state, migrations, otherObjects, uploads };
   }
 
   // Removes the fork's schema, with its migration records; nothing in Immich's own schema is touched. Answers false
   // and removes nothing when the table holds an upload that is not in `exceptIds`, or when a lock is taken right now.
+  // Throws, removing nothing, when the schema holds anything but the fork's tables.
   // Every table that the drop needs is locked first and without waiting: the server's own statements take these locks
   // in different orders, so a drop that waited for one while it held another could deadlock with an upload.
   async dropRufhSchema(exceptIds: string[]): Promise<boolean> {
@@ -604,6 +628,10 @@ export class AssetUploadRepository {
           if (rows[0].count > 0) {
             return false;
           }
+        }
+        const otherObjects = await getOtherRufhObjects(tx);
+        if (otherObjects.length > 0) {
+          throw otherRufhObjectsError(otherObjects);
         }
         await sql`DROP SCHEMA IF EXISTS "rufh" CASCADE`.execute(tx);
         return true;

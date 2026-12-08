@@ -1491,6 +1491,18 @@ describe(AssetUploadService.name, () => {
         expect(mocks.assetUpload.remove).not.toHaveBeenCalled();
       });
 
+      it('should leave the file at the final path when it cannot be told whether the asset was created', async () => {
+        mocks.assetUpload.complete.mockRejectedValue(new Error('database unavailable'));
+        mocks.assetUpload.getCompleted.mockRejectedValue(new Error('database unavailable'));
+
+        await expect(sut.resumeUpload(authStub.user1, newRequest(), createRes(), id, completeDto)).rejects.toThrow(
+          'database unavailable',
+        );
+
+        expect(mocks.storage.rename).toHaveBeenLastCalledWith(uploadPath, finalPath);
+        expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      });
+
       it('should move the file back before it removes the upload of a file that is already an asset', async () => {
         mocks.assetUpload.complete.mockRejectedValue(newChecksumError(ASSET_CHECKSUM_CONSTRAINT));
 
