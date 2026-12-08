@@ -666,7 +666,6 @@ describe(AssetUploadController.name, () => {
         // The upload interceptor counts the lock refusals.
         { provide: TelemetryRepository, useValue: newTelemetryRepositoryMock() },
         { provide: UploadTelemetryRepository, useValue: newUploadTelemetryRepositoryMock() },
-        { provide: UploadTelemetryRepository, useValue: newUploadTelemetryRepositoryMock() },
         { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor },
         { provide: APP_INTERCEPTOR, useClass: ErrorInterceptor },
       ]);
