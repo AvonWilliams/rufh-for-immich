@@ -373,10 +373,10 @@ Additional checks include:
 - Experimental iOS simulator testing.
 
 The release workflow builds the server image once, runs the server and Android tests on the release commit, runs the
-migration checks against the built image, publishes that same image and verifies that the published image digest matches
-the tested image. It builds the Android APK from the same commit, signs it with the fork's release key and checks the
-signing certificate, then prepares a draft release with the image, the APK, its SHA-256 and the release notes, which is
-published by hand. A failed automated release gate prevents publication.
+migration checks against the built image, and builds the Android APK from the same commit, signs it with the fork's
+release key and checks the signing certificate. Only then does it publish that same image and verify that the published
+image digest matches the tested image. It prepares a draft release with the image, the APK, its SHA-256 and the release
+notes, which is published by hand. A failed automated release gate prevents publication.
 
 Manual and production testing provide additional evidence but are not represented as automated checks performed on every
 release.
