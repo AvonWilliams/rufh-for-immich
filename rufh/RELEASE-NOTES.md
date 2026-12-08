@@ -33,6 +33,13 @@ hood, to keep the fork's code and data further apart from Immich's.
   by the checksum when the upload completes, and the app recovers.
 - **`revert-to-immich.sh` also removes the fork's settings** from Immich's configuration, so standard Immich no longer
   logs "Unknown keys found" after the way back.
+- **A database user named `rufh` no longer puts Immich's tables in the fork's schema.** For that user, Immich's search
+  path found the fork's schema first, so under `rufh-v30` Immich's geodata import, and any later Immich migration,
+  created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
+  Immich's schemas before it starts and moves such tables back. `rufh-purge` and `revert-to-immich.sh` refuse, and
+  list what they found, when the fork's schema holds anything but the fork's own tables.
+- **`rufh-setup.sh uninstall` also checks the fork image's Immich version**, so it no longer lets an older standard
+  image through when a fork start upgraded the database but failed before recording its version.
 - The fork's server code moved out of Immich's files into files of its own; the README's "Code separation" section has
   the new figures.
 
@@ -95,11 +102,14 @@ Automated release gate, on this commit and this image's digest ([the run]({{RUN_
 
 On our own test server, with the same server code:
 
-| Check                                                                                                                                                                      | Result |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Upgrade from and rollback to our last private build with uploads in flight, run privately                                                                                  | Passed |
-| `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step  | Passed |
-| The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server | Passed |
+| Check                                                                                                                                                                                                                                                                                                                                                                                                                 | Result |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Upgrade from and rollback to our last private build with uploads in flight, run privately                                                                                                                                                                                                                                                                                                                             | Passed |
+| `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step                                                                                                                                                                                                                                             | Passed |
+| The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server                                                                                                                                                                                                                                            | Passed |
+| `rufh-setup.sh` install and uninstall on Immich's own Compose setup, with an upload left unfinished; it refuses without a release tag, and its uninstall refuses a standard image older than the database                                                                                                                                                                                                             | Passed |
+| A stocked library with machine learning (photos, videos, RAW, live photos, albums, people, search, external library): standard Immich to this release, back and to it again with `rufh-setup.sh`, and `rufh-v30` to this release by changing the image and back, with uploads left unfinished at every switch and new uploads from the official app and RUFH for Immich after each; no finished photo or row was lost | Passed |
+| A database user named `rufh`: a fresh install, an upgrade from `rufh-v30` and a switch to the standard image keep Immich's tables in Immich's schema                                                                                                                                                                                                                                                                  | Passed |
 
 The gate compares every core table and every finished file before and after each switch. The Android app has been in
 daily use on our own server since November 2026. The current app version has not been tested on iOS, and no version on a
