@@ -20,6 +20,7 @@ describe(AssetUploadCliService.name, () => {
       forkSchema: true,
       forkTable: true,
       migrations: ['0001-CreateAssetUpload'],
+      otherObjects: [] as string[],
       uploads: [
         { id: 'upload-1', ownerId: 'u1', path: inUploads, size: 10, createdAt: new Date('2026-11-20') },
         { id: 'upload-2', ownerId: 'u1', path: '/etc/passwd', size: 20, createdAt: new Date('2026-11-21') },
@@ -46,6 +47,16 @@ describe(AssetUploadCliService.name, () => {
       );
 
       await expect(sut.rufhPurge()).rejects.toThrow(/old layout/);
+      expect(mocks.storage.unlink).not.toHaveBeenCalled();
+      expect(mocks.assetUpload.dropRufhSchema).not.toHaveBeenCalled();
+    });
+
+    // A database user named `rufh` can have had Immich create its own tables in the fork's schema.
+    it('should refuse to purge, and name them, when the rufh schema holds more than the fork', async () => {
+      mocks.assetUpload.getRufhState.mockResolvedValue(state({ otherObjects: ['table rufh.passkey'] }));
+
+      await expect(sut.rufhPurge()).rejects.toThrow(/table rufh\.passkey/);
+      expect(mocks.assetUpload.withUuidLock).not.toHaveBeenCalled();
       expect(mocks.storage.unlink).not.toHaveBeenCalled();
       expect(mocks.assetUpload.dropRufhSchema).not.toHaveBeenCalled();
     });

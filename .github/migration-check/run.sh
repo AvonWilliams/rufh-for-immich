@@ -604,6 +604,11 @@ scenario_p5() {
   before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM rufh.asset_upload')
   files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT path FROM rufh.asset_upload')
   fp p5-before
+  docker exec "$DB" psql -U postgres -d immich -q -c 'CREATE TABLE rufh.migtest_not_the_forks (id int)'
+  admin_expect "table rufh.migtest_not_the_forks" rufh-purge --yes
+  docker exec "$DB" psql -U postgres -d immich -q -c 'DROP TABLE rufh.migtest_not_the_forks'
+  fp p5-other
+  $PY compare --before p5-before --after p5-other --verdict identical
   admin_expect "Removed $before unfinished upload" rufh-purge --yes
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL" | grep -qx t \
     || { echo "P5 FAIL: the rufh schema is still there after the purge" >&2; exit 3; }
@@ -683,6 +688,16 @@ revert_check() {
   grep -q "Dry run: nothing was changed" "$OUT/$name-dry.txt" || { echo "$name FAIL: no dry run" >&2; exit 3; }
   fp "$name-dry"
   $PY compare --before "$name-before" --after "$name-dry" --verdict identical
+  if [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NOT NULL")" = t ]; then
+    log "the script refuses while the rufh schema holds more than the fork"
+    docker exec "$DB" psql -U postgres -d immich -q -c 'CREATE TABLE rufh.migtest_not_the_forks (id int)'
+    if revert --yes > "$OUT/$name-other.txt" 2>&1 || ! grep -q "table rufh.migtest_not_the_forks" "$OUT/$name-other.txt"; then
+      cat "$OUT/$name-other.txt"; echo "$name FAIL: the script did not refuse a rufh schema with another table" >&2; exit 3
+    fi
+    docker exec "$DB" psql -U postgres -d immich -q -c 'DROP TABLE rufh.migtest_not_the_forks'
+    fp "$name-other"
+    $PY compare --before "$name-before" --after "$name-other" --verdict identical
+  fi
   log "revert"
   revert --yes | tee "$OUT/$name-revert.txt" | sed 's/^/    /'
   [ "$(layout)" = "0 false false" ] || { echo "$name FAIL: fork objects left: $(layout)" >&2; exit 3; }
