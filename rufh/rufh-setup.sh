@@ -267,7 +267,7 @@ do_install() {
 }
 
 do_uninstall() {
-  local image stock base stock_version db mount user name
+  local image stock base fork_version stock_version db mount user name
   image=$(configured_image)
   if ours; then
     stock=$(main_image)
@@ -286,6 +286,12 @@ do_uninstall() {
   base=$(docker exec "$db" psql -At --username="${user:-postgres}" --dbname="${name:-immich}" \
     -c 'SELECT "version" FROM "version_history" ORDER BY "createdAt" DESC LIMIT 1') \
     || die "could not read the Immich version from the database"
+  # Immich records its version only once a start has finished, so a fork start that upgraded the database and then
+  # failed leaves the older version there. The fork image's own version covers that while the image is still here.
+  if ours && docker image inspect "$image" >/dev/null 2>&1; then
+    fork_version=$(image_version "$image")
+    if [ -n "$fork_version" ] && { [ -z "$base" ] || version_gt "$fork_version" "$base"; }; then base=$fork_version; fi
+  fi
   [ -n "$stock" ] || die "the server service has no image in $(basename "$MAIN"); set the standard Immich image there"
   say "Fetching $stock"
   # Always pull: a moving tag such as release or v3 may be stale on this machine.
@@ -293,7 +299,7 @@ do_uninstall() {
   stock_version=$(image_version "$stock")
   [ -n "$stock_version" ] || die "could not read the Immich version of $stock"
   if [ -n "$base" ] && version_gt "$base" "$stock_version"; then
-    die "the standard image $stock is Immich $stock_version, older than Immich $base that last ran on this database, so Immich would refuse it. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
+    die "the standard image $stock is Immich $stock_version, older than Immich $base, which this database is or may already be upgraded to, so Immich would refuse it. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
   fi
 
   mount=$(media_mount)
