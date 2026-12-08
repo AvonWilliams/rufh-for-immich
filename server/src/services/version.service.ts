@@ -18,6 +18,7 @@ import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import type { VersionCheckMetadata } from 'src/types.js';
 import { handlePromiseError } from 'src/utils/misc.js';
+import { checkRufhRelease } from 'src/utils/rufh-release.js';
 
 const asNotification = (
   channel: ReleaseChannel,
@@ -120,8 +121,12 @@ export class VersionService extends BaseService {
         }
       }
 
-      const { version: releaseVersion, published_at: publishedAt } = await this.serverInfoRepository.getLatestRelease(
-        newVersionCheck.channel,
+      // The fork announces its own releases instead of Immich's (utils/rufh-release.ts).
+      const { version: releaseVersion, published_at: publishedAt } = await checkRufhRelease(
+        this.configRepository,
+        this.systemMetadataRepository,
+        this.websocketRepository,
+        this.logger,
       );
       const metadata: VersionCheckMetadata = { checkedAt: DateTime.utc().toISO(), releaseVersion };
 
