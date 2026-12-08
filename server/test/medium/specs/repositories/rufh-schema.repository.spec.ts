@@ -339,4 +339,56 @@ describe('with a database user named rufh', () => {
       expect.objectContaining({ otherObjects: ['table rufh.album'] }),
     );
   });
+
+  // The repair runs before the server starts. When it cannot do its work, the server starts as a standard one would,
+  // and the repair tries again at the next start.
+  it('logs and carries on when the database user may not change anything', async () => {
+    const { admin, connection } = await newDatabaseWithRufhUser();
+    await sql`ALTER TABLE "public"."geodata_places" SET SCHEMA "rufh"`.execute(admin);
+    await sql`ALTER ROLE "rufh" SET default_transaction_read_only = on`.execute(admin);
+    const warn = vitest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(keepImmichOutOfRufhSchema(connection)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('search path'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('rufh.geodata_places'));
+    } finally {
+      await sql`ALTER ROLE "rufh" RESET default_transaction_read_only`.execute(admin);
+      warn.mockRestore();
+    }
+
+    expect(await exists(admin, 'rufh.geodata_places')).toBe(true);
+  });
+
+  it('moves the tables it may move when another cannot be moved', async () => {
+    const { admin, connection } = await newDatabaseWithRufhUser();
+    await sql`ALTER TABLE "public"."geodata_places" SET SCHEMA "rufh"`.execute(admin);
+    await sql`ALTER TABLE "public"."naturalearth_countries" SET SCHEMA "rufh"`.execute(admin);
+    // As on a server whose database user is rufh: it owns the schema it created, but not a table another role made.
+    await sql`ALTER SCHEMA "rufh" OWNER TO "rufh"`.execute(admin);
+    await sql`ALTER TABLE "rufh"."naturalearth_countries" OWNER TO "rufh"`.execute(admin);
+    await sql`ALTER ROLE "rufh" NOSUPERUSER`.execute(admin);
+    const warn = vitest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(keepImmichOutOfRufhSchema(connection)).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('rufh.geodata_places'));
+    } finally {
+      await sql`ALTER ROLE "rufh" SUPERUSER`.execute(admin);
+      warn.mockRestore();
+    }
+
+    expect(await exists(admin, 'rufh.geodata_places')).toBe(true);
+    expect(await exists(admin, 'public.naturalearth_countries')).toBe(true);
+  });
+
+  it('logs and carries on when it cannot reach the database', async () => {
+    const warn = vitest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(
+        keepImmichOutOfRufhSchema({ connectionType: 'url', url: 'postgres://rufh:rufh@127.0.0.1:1/immich' }),
+      ).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ECONNREFUSED'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
