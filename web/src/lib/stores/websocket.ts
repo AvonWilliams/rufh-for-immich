@@ -5,6 +5,7 @@ import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
 import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
 import { searchUsersAdminQuery } from '#lib/queries/user-admin.query.ts';
 import { Route } from '#lib/route.ts';
+import type { RufhReleaseEvent } from '#lib/rufh/rufh-release.ts';
 import { maintenanceStore } from '#lib/stores/maintenance.store.ts';
 import { createEventEmitter } from '#lib/utils/eventemitter.ts';
 import {
@@ -39,6 +40,7 @@ export interface Events {
   on_server_version: (serverVersion: ServerVersionResponseDto) => void;
   on_config_update: () => void;
   on_new_release: (event: ReleaseEventV1) => void;
+  on_new_rufh_release: (event: RufhReleaseEvent) => void;
   on_session_delete: (sessionId: string) => void;
   on_notification: (notification: NotificationDto) => void;
 

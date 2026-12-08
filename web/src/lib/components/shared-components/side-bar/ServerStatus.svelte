@@ -3,6 +3,7 @@
   import { releaseManager } from '#lib/managers/release-manager.svelte.ts';
   import ServerAboutModal from '#lib/modals/ServerAboutModal.svelte';
   import { getAboutInfoQuery, getVersionHistoryQuery } from '#lib/queries/server-info.query.ts';
+  import RufhReleaseLink from '#lib/rufh/RufhReleaseLink.svelte';
   import { websocketStore } from '#lib/stores/websocket.ts';
   import { semverToName } from '#lib/utils.ts';
   import { type ReleaseEventV1 } from '@immich/sdk';
@@ -97,3 +98,5 @@
     </div>
   </a>
 {/if}
+
+<RufhReleaseLink />
