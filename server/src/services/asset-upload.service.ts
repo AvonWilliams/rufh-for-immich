@@ -971,6 +971,12 @@ export class AssetUploadService {
         isDuplicate = true;
       }
     }).catch(async (error: Error) => {
+      // A try may have committed before its reply was lost; the file then belongs to that asset. When the lookup fails
+      // too, the file stays at the final path, and the next start moves it back if no asset names it.
+      const completed = await this.assetUploadRepository.getCompleted(id, ownerId, finalPath);
+      if (completed) {
+        return completed;
+      }
       await moveBack();
       throw error;
     });

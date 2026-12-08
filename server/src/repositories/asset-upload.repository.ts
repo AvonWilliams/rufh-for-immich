@@ -260,7 +260,8 @@ export class AssetUploadRepository {
     originalPath: string,
   ) {
     return this.db.transaction().execute(async (tx) => {
-      // Deleting the row first makes a second call a no-op; scoped to the owner.
+      // Deleting the row first makes a second call create nothing; scoped to the owner. A second call returns the asset
+      // the first one created, so a retry after a commit whose reply was lost still sees the completion.
       const upload = await tx
         .deleteFrom('rufh.asset_upload as asset_upload')
         .where('id', '=', id)
@@ -268,7 +269,7 @@ export class AssetUploadRepository {
         .returningAll()
         .executeTakeFirst();
       if (!upload) {
-        return;
+        return this.getCompleted(id, ownerId, originalPath, tx);
       }
 
       // The motion video must already exist for a live photo to link. When the photo completes first (video still
@@ -349,6 +350,26 @@ export class AssetUploadRepository {
 
       return { ...asset, livePhotoVideoHidden };
     });
+  }
+
+  // The asset a completion created at `originalPath`, as `complete` returns it. The motion video counts as hidden by
+  // the completion when it is hidden now, so announcing the hide again is the worst case.
+  @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID, DummyValue.STRING] })
+  async getCompleted(id: string, ownerId: string, originalPath: string, db: Kysely<DB & RufhTables> = this.db) {
+    const asset = await db
+      .selectFrom('asset')
+      .selectAll()
+      .where('id', '=', id)
+      .where('ownerId', '=', ownerId)
+      .where('originalPath', '=', originalPath)
+      .executeTakeFirst();
+    if (!asset) {
+      return;
+    }
+    const motion = asset.livePhotoVideoId
+      ? await db.selectFrom('asset').select('visibility').where('id', '=', asset.livePhotoVideoId).executeTakeFirst()
+      : undefined;
+    return { ...asset, livePhotoVideoHidden: motion?.visibility === AssetVisibility.Hidden };
   }
 
   @GenerateSql({ params: [DummyValue.UUID, DummyValue.UUID] })

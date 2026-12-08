@@ -541,15 +541,15 @@ describe(AssetUploadRepository.name, () => {
       expect(metadata).toEqual([]);
     });
 
-    it('should return undefined for an upload that does not exist', async () => {
+    it('should return the asset again, and create nothing, when the upload was already completed', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const upload = newUpload(user.id);
       await sut.create(upload);
-      await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
+      const first = await sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path);
 
       // Completing twice must not create or charge anything a second time.
-      await expect(sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path)).resolves.toBeUndefined();
+      await expect(sut.complete(upload.id, AssetType.Image, user.id, undefined, upload.path)).resolves.toEqual(first);
       await expect(
         sut.complete(randomUUID(), AssetType.Image, user.id, undefined, '/data/upload/missing.jpg'),
       ).resolves.toBeUndefined();
