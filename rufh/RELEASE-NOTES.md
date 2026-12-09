@@ -117,8 +117,7 @@ On our own test server, with this pre-release's published image and app:
 | `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step  | Passed |
 | The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server | Passed |
 
-On our own test server, with the server code of the previous test pre-release (`rufh-rc31-4`), before the last
-code-separation step. These three are run again on this code before the final release:
+On our own test server, also with this pre-release's published image:
 
 | Check                                                                                                                                                                                                                                                                                                                                                                                                                 | Result |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
