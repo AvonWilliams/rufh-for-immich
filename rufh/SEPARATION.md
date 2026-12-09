@@ -57,13 +57,13 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43 | 8,148 | 30 | +357 / −75 | 95.8% |
-| Tests     | 42 | 21,692 | 8 | +119 / −30 | 99.5% |
+| Source    | 43 | 8,160 | 30 | +357 / −75 | 95.8% |
+| Tests     | 42 | 21,744 | 8 | +119 / −30 | 99.5% |
 | Generated | 1 | 278 | 5 | +104 / −29 | 72.8% |
 | CI        | 21 | 3,228 | 0 | +0 / −0 | 100.0% |
 | Docs      | 27 | 2,299 | 4 | +745 / −258 | 75.5% |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **148** | **35,765** | **57** | **+1,342 / −404** | **96.4%** |
+| **All**   | **148** | **35,829** | **57** | **+1,342 / −404** | **96.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 32 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -73,7 +73,7 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 54 | 16,051 | 23 |
+| Server                  | 54 | 16,115 | 23 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
 | Android application     | 37 | 11,418 | 21 |
 | Web application | 5 | 125 | 4 |
@@ -82,7 +82,7 @@ The same totals by area, to show that they add up:
 | CI and scripts          | 23 (2 are the installation scripts, counted as source above) | 3,979 (751 counted as source above) | 0 |
 | Documentation           | 27 | 2,299 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **148** | **35,765** | **57** |
+| **All**                 | **148** | **35,829** | **57** |
 
 ## Server
 
