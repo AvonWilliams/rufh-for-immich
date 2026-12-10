@@ -38,6 +38,8 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   by the checksum when the upload completes, and the app recovers.
 - **`rufh-purge` and `revert-to-immich.sh` remove the fork's settings** from Immich's configuration, so standard Immich
   no longer logs "Unknown keys found" after the way back.
+- **A migration, upgrade, rollback and recovery guide** ([MIGRATION.md](MIGRATION.md)) is now part of the release. The
+  README and these notes link to it, and the release gate fails without it.
 - **A database user named `rufh` no longer puts Immich's tables in the fork's schema.** For that user, Immich's search
   path found the fork's schema first, so under `rufh-v30` Immich's geodata import, and any later Immich migration,
   created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
