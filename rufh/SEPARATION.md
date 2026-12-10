@@ -28,14 +28,14 @@ The comparison is Immich `v3.4.2` against this release's commit, including this 
 refers to it. Each file that differs was counted from the diff (`git diff --numstat`) and read by area. Files absent
 from `v3.4.2` are counted as new; files present in both are counted as changed.
 
-| Kind      | What it covers                                                                                                                                                                            |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source    | Hand-written code: server TypeScript, web application TypeScript and Svelte, Android application Dart, and the two installation shell scripts.                                            |
-| Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                        |
-| Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                     |
-| CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                    |
-| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmarks and the logo source set). |
-| Config    | Build and identity files: the Android and iOS application identity (id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest.     |
+| Kind      | What it covers                                                                                                                                                                                     |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Source    | Hand-written code: server TypeScript, web application TypeScript and Svelte, Android application Dart, and the two installation shell scripts.                                                     |
+| Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                                 |
+| Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                              |
+| CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                             |
+| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmarks and the logo source set).                                                   |
+| Config    | Build and identity files: the Android and iOS application identity (id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest. |
 
 Two things to keep in mind when reading the figures:
 
@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 43        | 21,808             | 8                    | +127 / −30                    | 99.4%                             |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 22        | 3,376              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 28        | 2,886              | 4                    | +766 / −258                   | 79.0%                             |
-| Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **151**   | **36,675**         | **57**               | **+1,371 / −404**             | **96.4%**                         |
+| Docs      | 25        | 3,146              | 4                    | +766 / −258                   | 80.4%                             |
+| Config    | 5         | 40                 | 54                   | +52 / −60                     | 43.5%                             |
+| **All**   | **139**   | **36,855**         | **101**              | **+1,406 / −452**             | **96.3%**                         |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -73,16 +73,16 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 55                                                           | 16,225                              | 23                   |
+| Server                  | 55                                                           | 16,213                              | 23                   |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 37                                                           | 11,418                              | 21                   |
-| Web application         | 5                                                            | 125                                 | 4                    |
+| Android application     | 28                                                           | 11,350                              | 60                   |
+| Web application         | 5                                                            | 125                                 | 9                    |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 24 (2 are the installation scripts, counted as source above) | 4,128 (752 counted as source above) | 0                    |
-| Documentation           | 28                                                           | 2,886                               | 4                    |
+| Documentation           | 25                                                           | 3,146                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **151**                                                      | **36,675**                          | **57**               |
+| **All**                 | **139**                                                      | **36,855**                          | **101**              |
 
 ## Server
 
