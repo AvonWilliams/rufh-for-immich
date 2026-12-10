@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- RUFH for Immich launcher icon foreground; the dark-mode version is in drawable-night-nodpi -->
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-  android:src="@drawable/rufh_launcher_foreground"
-  android:gravity="fill" />

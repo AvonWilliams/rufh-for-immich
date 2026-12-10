@@ -3,20 +3,8 @@
 ARG IMMICH_IMAGE
 FROM ${IMMICH_IMAGE}
 
-# The fork's icons (RUFH for Immich), under the same names as Immich's own. The web build copies web/static into
-# /build/www unchanged, and the pages and the web manifest refer to these files by name. It also writes compressed
-# copies (.br, .gz) of some of them, which the server prefers when the browser accepts them, so each copy that exists is
-# written again from the fork's file.
-COPY rufh/design/web-static/ /tmp/rufh-web-static/
-RUN node -e " \
-  const fs = require('node:fs'); const zlib = require('node:zlib'); \
-  for (const name of fs.readdirSync('/tmp/rufh-web-static')) { \
-    const data = fs.readFileSync('/tmp/rufh-web-static/' + name); const target = '/build/www/' + name; \
-    fs.writeFileSync(target, data); \
-    if (fs.existsSync(target + '.gz')) fs.writeFileSync(target + '.gz', zlib.gzipSync(data, { level: 9 })); \
-    if (fs.existsSync(target + '.br')) fs.writeFileSync(target + '.br', zlib.brotliCompressSync(data)); \
-  }" \
-  && rm -rf /tmp/rufh-web-static
+# The fork's web and app icons are in Immich's own files (web/static and the mobile icon resources), replaced in
+# the source tree, so this layer has nothing to copy for them.
 
 # The links in the server's About page and version information name the fork's repository, not Immich's.
 ARG BUILD_ID

@@ -34,8 +34,8 @@ from `v3.4.2` are counted as new; files present in both are counted as changed.
 | Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                        |
 | Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                     |
 | CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                    |
-| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmark, the icon sources and the web UI icons the server image copies in). |
-| Config    | Build and identity files: the Android and iOS application identity (name, ids and the launcher icons), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest.     |
+| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmarks and the logo source set). |
+| Config    | Build and identity files: the Android and iOS application identity (id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest.     |
 
 Two things to keep in mind when reading the figures:
 
@@ -236,20 +236,13 @@ Eleven test files, about 8,200 lines:
 [`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (69) and
 [`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65).
 
-Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id, name
-and launcher icon folder, applied by one line in Immich's `build.gradle`; and
-[`ios/Signing.local.xcconfig`](../mobile/ios/Signing.local.xcconfig), the fork's bundle id and app group, which Immich's
-`Signing.xcconfig` already includes when it exists.
+Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id, applied
+by one line in Immich's `build.gradle`; and [`ios/Signing.local.xcconfig`](../mobile/ios/Signing.local.xcconfig), the
+fork's bundle id and app group, which Immich's `Signing.xcconfig` already includes when it exists.
 
-Seven launcher icon files in [`android/app/src/rufh/res`](../mobile/android/app/src/rufh/res): the adaptive icon's
-foreground and background (each with a dark version) and its monochrome layer for themed icons. They have the same names
-as Immich's icon, which they override in every build without changing Immich's files.
-
-Four launcher icon files for iOS in
-[`ios/Runner/Assets.xcassets/RufhAppIcon.appiconset`](../mobile/ios/Runner/Assets.xcassets/RufhAppIcon.appiconset): the
-light, dark and tinted icons at 1024 pixels, made from the Android icon's layers (the tinted one from its monochrome
-layer), and Xcode's `Contents.json`. Immich's own icon set stays in place, unchanged; the Runner target names the
-fork's set instead.
+The fork's icons replace Immich's own files under their stock names: Android's `src/main/res` launcher mipmaps and
+adaptive icon layers, iOS's `AppIcon.appiconset`, and the web's `web/static` icon files. No separate icon resources or
+asset catalogue are added.
 
 The fork's reservations live in a database file of their own, `immich_rufh.sqlite`, next to Immich's. Immich's
 `database.dart` and its schema snapshots are stock: Immich's database stays at Immich's schema version 35, so the fork
@@ -364,8 +357,8 @@ Two new installation scripts, about 750 lines, are counted as source in the tota
 New files: this report, [`MIGRATION.md`](MIGRATION.md), [`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md),
 [`CHANGELOG.md`](CHANGELOG.md), [`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md),
 [`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the [migration harness README](../.github/migration-check/README.md), and the
-[design folder](design): the README wordmark (light and dark), the app icon sources, the derived icon layers and the web
-UI icons ([`design/web-static`](design/web-static), copied over Immich's `web/static` when the server image is built).
+[design folder](design): the README wordmarks (light and dark) and the logo source set (the compact logo, the inline and
+stacked lockups and the text). The web and app icons are Immich's own files, replaced in place.
 
 Four Immich files change:
 

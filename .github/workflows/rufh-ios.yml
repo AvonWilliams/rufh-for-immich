@@ -103,7 +103,7 @@ jobs:
           }
 
           expect "The bundle id" "$(plist_get CFBundleIdentifier)" "app.alextran.immich.rufh"
-          expect "The display name" "$(plist_get CFBundleDisplayName)" "RUFH Immich"
+          expect "The display name" "$(plist_get CFBundleDisplayName)" "Immich"
           expect "The version" "$(plist_get CFBundleShortVersionString)" "$version_name"
           # Flutter does not rewrite the build number here; the project's own value stands. Require one that exists,
           # so an empty or broken value fails the build.
@@ -119,9 +119,9 @@ jobs:
           if [ -z "$icon" ]; then
             icon=$(plist_get CFBundleIconName)
           fi
-          expect "The launcher icon" "$icon" "RufhAppIcon"
-          if ! xcrun assetutil --info "$device_app/Assets.car" | grep -q '"Name" : "RufhAppIcon"'; then
-            echo "The compiled asset catalogue does not list RufhAppIcon"
+          expect "The launcher icon" "$icon" "AppIcon"
+          if ! xcrun assetutil --info "$device_app/Assets.car" | grep -q '"Name" : "AppIcon"'; then
+            echo "The compiled asset catalogue does not list AppIcon"
             exit 1
           fi
 

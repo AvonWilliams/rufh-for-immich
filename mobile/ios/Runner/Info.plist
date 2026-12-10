@@ -14,8 +14,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <!-- The fork's own launcher name, so both apps can be told apart on a device. -->
-    <string>RUFH Immich</string>
+    <string>${PRODUCT_NAME}</string>
     <key>CFBundleDocumentTypes</key>
     <array>
       <dict>
