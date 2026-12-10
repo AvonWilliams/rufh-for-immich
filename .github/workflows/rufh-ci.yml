@@ -56,6 +56,11 @@ jobs:
       - name: Check the migration documentation
         run: python3 .github/scripts/rufh-migration-docs.py
 
+      # The release-documentation link/tag checks are run by the release workflow on the release tag. Their unit
+      # tests run here so a broken checker is caught on every pull request.
+      - name: Test the release documentation check
+        run: python3 -m unittest discover -s .github/scripts -p 'test_rufh_release_docs.py'
+
       # The code separation figures in rufh/SEPARATION.md and README.md must match the code. To refresh the report's
       # tables after a change: python3 .github/scripts/rufh-separation-figures.py --write v3.4.2 (the upstream base).
       - name: Check the code separation figures

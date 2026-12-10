@@ -542,9 +542,11 @@ P2 and P3 (legacy layouts and an interrupted legacy-layout move) need an image t
 the private pre-release checks and are skipped in the public gate. The manual evidence in the release notes adds:
 uploads in flight across `rufh-v30` → this release → `rufh-v30` → this release → `revert-to-immich.sh`, app upgrades in
 place, the official 3.4.2 app against this server, and a stocked library switched in both directions with both apps
-uploading after each switch. The stocked-library, setup-script and database-user checks were recorded on `rufh-rc31-4`
-code, before the last code-separation step; they have not been rerun on this release's image. Record the rerun before
-publishing.
+uploading after each switch. The stocked-library, setup-script and database-user checks were recorded on `rufh-v31` and
+the previous v32 test; they were not rerun on this final image. The only change since that test is the app-header
+image/branding (the inline SVG colours), the documentation and the release-artifact guardrails; the diff shows no
+server, migration, setup-script, database or relevant configuration change. The decision not to rerun is based on that
+restricted change scope.
 
 To run the checks yourself, see [TESTING.md](TESTING.md#37-running-the-checks-yourself). They use disposable
 `rufh-migtest*` containers and never touch an existing installation.

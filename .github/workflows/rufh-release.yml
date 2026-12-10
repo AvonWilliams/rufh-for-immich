@@ -120,11 +120,33 @@ jobs:
     with:
       image_tag: ${{ needs.build.outputs.digest }}
 
+  # The release notes are rendered outside the repository tree, where relative MIGRATION links fail. This job also
+  # rejects stale RC install commands and unresolved placeholders before anything is published.
+  docs:
+    name: Release documentation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the documentation check
+        run: python3 -m unittest discover -s .github/scripts -p 'test_rufh_release_docs.py'
+
+      - name: Check the release documentation
+        if: startsWith(github.ref_name, 'rufh-v')
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python3 .github/scripts/rufh_release_docs.py --tag "$GITHUB_REF_NAME"
+
   # Runs only when every check above has passed and the app is built and signed. It copies the tested image; nothing is
   # built again.
   publish:
     name: Publish the tested image
-    needs: [build, server-ci, app-ci, migration, apk]
+    needs: [build, server-ci, app-ci, migration, apk, docs]
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -247,6 +269,13 @@ jobs:
           (cd dist && sha256sum "$name" > "$name.sha256")
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
+      # Inspect the built artifact itself (package, versionCode, certificate, ABIs, native libraries, size and checksum)
+      # before it can reach a release.
+      - name: Check the release APK artifact
+        run: |
+          version_code=$(sed -n 's/^version: [0-9.]*+//p' mobile/pubspec.yaml | head -1)
+          .github/scripts/rufh-apk-check.sh "dist/${{ steps.apk.outputs.name }}" "$version_code" "dist/${{ steps.apk.outputs.name }}.sha256"
+
       - name: Keep the APK for the release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -257,7 +286,7 @@ jobs:
   # A draft release with the tested image, the APK and the notes from rufh/RELEASE-NOTES.md. It is published by hand.
   release:
     name: Draft the release
-    needs: [build, publish, apk]
+    needs: [build, publish, apk, docs]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -288,6 +317,11 @@ jobs:
             echo "rufh/RELEASE-NOTES.md has a placeholder this workflow does not fill"
             exit 1
           fi
+
+      - name: Check the generated release notes
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: python3 .github/scripts/rufh_release_docs.py --release-body notes.md --tag "$GITHUB_REF_NAME"
 
       - name: Draft the release
         env:

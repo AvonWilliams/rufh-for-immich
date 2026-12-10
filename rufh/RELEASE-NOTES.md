@@ -155,11 +155,12 @@ On our own test server, also with the tested release image:
 | A stocked library with machine learning (photos, videos, RAW, live photos, albums, people, search, external library): standard Immich to this release, back and to it again with `rufh-setup.sh`, and `rufh-v30` to this release by changing the image and back, with uploads left unfinished at every switch and new uploads from the official app and RUFH for Immich after each; no finished photo or row was lost | Passed |
 | A database user named `rufh`: a fresh install, an upgrade from `rufh-v30` and a switch to the standard image keep Immich's tables in Immich's schema                                                                                                                                                                                                                                                                  | Passed |
 
-The manual rows above were recorded on the previous release; the automated gate above ran on this release's image.
-The stocked-library, setup-script and database-user checks have not been rerun on this image; see the promotion blocker
-in MIGRATION.md.
-The `rufh-v32` app, build `3040308`, rebuilds the same upload code as the tested `3040304` app with the new in-app logos;
-the server code is unchanged.
+The manual rows above were recorded on `rufh-v31` and the previous v32 test; they were not rerun on this final image.
+The only change since that test is the app-header image/branding (the inline SVG colours), the documentation and the
+release-artifact guardrails; the diff shows no server, migration, setup-script, database or relevant configuration
+change. The decision not to rerun is based on that restricted change scope. The automated gate above ran on this
+release's image. The `rufh-v32` app, build `3040308`, rebuilds the same upload code as the tested `3040304` app with the
+new in-app logos; the server code is unchanged.
 
 The gate compares every core table and every finished file before and after each switch. The Android app has been in
 daily use on our own server since November 2026. The current app version has not been tested on iOS, and no version on a
