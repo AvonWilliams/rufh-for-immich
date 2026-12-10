@@ -165,12 +165,13 @@ sections. It also checks the facts a reader must not have to infer: the six app/
 between server-side unfinished uploads and the Android local upload queue, the `rufh-partial` folder, the rule that a
 database is never downgraded without a compatible backup, and the rule that switching the image is not uninstalling
 the fork. Finally, it checks that the README and the release notes link to the guide, and, on a release tag, that the
-guide names the release being published, so a stale guide cannot pass.
+guide covers the release being published: the exact stable tag, or the RC series (so the next RC in the same series
+needs no documentation-only commit). A stale guide from another series or a stable release cannot pass.
 
-**PASS:** Every required section and term is present, both documents link to `rufh/MIGRATION.md`, and a release tag is
-named in the guide.
+**PASS:** Every required section and term is present, both documents link to `rufh/MIGRATION.md`, and the release being
+published is covered by the guide.
 
-**FAIL:** The guide is missing, a section or term was removed, a link was dropped, or the release tag is absent. The
+**FAIL:** The guide is missing, a section or term was removed, a link was dropped, or the release is not covered. The
 release is not published.
 
 ---

@@ -13,6 +13,7 @@ It reads files only. Run it from anywhere: python3 .github/scripts/rufh-migratio
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -76,10 +77,20 @@ def main() -> int:
         return fail(f'{MIGRATION.relative_to(ROOT)} does not say that switching the image is not uninstalling RUFH')
 
     # On a release tag, the guide must name the release being published, so a stale guide cannot pass.
+    # On a release tag, the guide must cover the release being published. A point release in an RC series changes
+    # fixes, not the migration procedure, so the series is enough and the next RC in it needs no doc-only commit. A new
+    # series or a stable release needs the guide updated.
     release_tag = os.environ.get("GITHUB_REF_NAME", "")
-    if release_tag.startswith(("rufh-v", "rufh-rc")) and release_tag not in text:
+    if release_tag.startswith("rufh-rc"):
+        series = re.sub(r"-\d+$", "", release_tag)
+        if series not in text:
+            return fail(
+                f"{MIGRATION.relative_to(ROOT)} does not mention the release series being published ({series}); "
+                "update the guide before releasing"
+            )
+    elif release_tag.startswith("rufh-v") and release_tag not in text:
         return fail(
-            f"{MIGRATION.relative_to(ROOT)} does not mention the release being published ({release_tag}); "
+            f"{MIGRATION.relative_to(ROOT)} does not mention the stable release being published ({release_tag}); "
             "update the guide before releasing"
         )
 
