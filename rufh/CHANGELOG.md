@@ -2,9 +2,9 @@
 
 ## `rufh-v32`, on Immich v3.4.2
 
-The current stable release and the only published release; it replaces `rufh-v31`. The server, database and upload
-protocol are unchanged from `rufh-v31`. The Android app, build `3040307`, adds the RUFH logos in the top-left header,
-the account/settings menu, the native splash screens, the notification icons and the text wordmarks.
+The current stable release; it replaces `rufh-v31`. The server, database and upload protocol are unchanged from
+`rufh-v31`. The Android app, build `3040308`, adds the RUFH logos in the top-left header, the account/settings menu, the
+native splash screens, the notification icons and the text wordmarks.
 
 ## `rufh-v31`, on Immich v3.4.2
 

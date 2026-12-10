@@ -240,7 +240,7 @@ The client chooses its upload method based on the capabilities advertised by the
 An important distinction is that older applications do not need to detect RUFH. They continue uploading normally. The
 RUFH server accepts either method. It does not require every client to support resumable uploads.
 
-These are the upload-path rules. The version-specific status — including `rufh-v30` ↔ `rufh-rc31-8`, what is covered by
+These are the upload-path rules. The version-specific status — including `rufh-v30` ↔ `rufh-v32`, what is covered by
 the automated gate, what was tested manually and what is expected but unverified — is in the
 [compatibility matrix](rufh/MIGRATION.md#compatibility-matrix). RUFH does not claim compatibility with arbitrary Immich
 versions.
@@ -412,8 +412,8 @@ Each release should identify its base Immich version, RUFH release tag and verif
 
 | Immich base | RUFH release tag | Server             | Android            | Migration / rollback | Release                                                                           |
 | ----------- | ---------------- | ------------------ | ------------------ | -------------------- | --------------------------------------------------------------------------------- |
-| v3.4.2      | `rufh-v32`       | Passed             | Passed             | Passed               | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
-| v3.4.2      | See releases     | See release record | See release record | See release record   | [Releases](https://github.com/AvonWilliams/rufh-for-immich/releases)              |
+| v3.4.2      | `rufh-v31`       | Passed             | Passed             | Passed               | [rufh-v31](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v31) |
+| v3.4.2      | `rufh-v32`       | See release record | See release record | See release record   | [Releases](https://github.com/AvonWilliams/rufh-for-immich/releases)              |
 
 This table is intended to be updated as verified release records become available.
 
@@ -449,14 +449,14 @@ docker exec -t immich_postgres pg_dump --clean --if-exists --dbname=<DB_DATABASE
 
 #### With the setup script
 
-On the Docker host, in the folder that holds Immich's `docker-compose.yml` and `.env`, download the two scripts of the
-release you are installing and run the install:
+On the Docker host, in the folder that holds Immich's `docker-compose.yml` and `.env`, download the two scripts of
+`rufh-v32` and run the install:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/<release-tag>/rufh/rufh-setup.sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/<release-tag>/rufh/revert-to-immich.sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v32/rufh/rufh-setup.sh
+curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v32/rufh/revert-to-immich.sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag <release-tag>
+./rufh-setup.sh install --tag rufh-v32
 ```
 
 The Immich server must be running when you start it, so that its version can be read. It checks that your Immich is
@@ -475,10 +475,10 @@ do.
 2. Change the server image to the exact release tag:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server:<release-tag>
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v32
    ```
 
-   Pin the release tag, for example `rufh-v32`. Do not use `release`: it moves to each new release, which may be
+   Pin the release tag: this release is `rufh-v32`. Do not use `release`: it moves to each new release, which may be
    based on a newer Immich and will upgrade the database the next time you pull.
 
 3. Stop the old server, then pull and start the new one:
@@ -524,7 +524,7 @@ A new release may apply Immich migrations. After that, the previous release may 
 going back then means restoring the backup.
 
 Going back to `rufh-v30` or older after this release has run is the tested image swap described in
-[MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-rufh-v30-server-image-swap). An upload that was unfinished at the switch
+[MIGRATION.md](rufh/MIGRATION.md#rufh-v32-to-rufh-v30-server-image-swap). An upload that was unfinished at the switch
 has its file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in
 that folder. It works from there, and the next start of this release or a later one moves it into Immich's upload folder.
 `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses: they remove only the unfinished uploads'
@@ -564,7 +564,7 @@ shows what it would remove and changes nothing.
    older one.
 5. Restart the server.
 
-[MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-standard-immich) gives the exact commands for each step, including the
+[MIGRATION.md](rufh/MIGRATION.md#rufh-v32-to-standard-immich) gives the exact commands for each step, including the
 case where the fork image no longer starts.
 
 The fork stores its additional database information in the separate `rufh` schema and does not add entries to Immich's
@@ -578,7 +578,7 @@ folder of the media folder) stay behind unused. Standard Immich does not remove 
 
 Purge before you switch back. Once standard Immich has been upgraded to a newer release, the RUFH image may no longer
 start against that database; `./revert-to-immich.sh` then does the same clean-up without it. The full procedure and its
-safety checks are in [MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-standard-immich).
+safety checks are in [MIGRATION.md](rufh/MIGRATION.md#rufh-v32-to-standard-immich).
 
 Take a database backup first. Run the commands while the RUFH server image is still running and no application is
 uploading. `immich_server` is the default container name; use yours if you changed it.

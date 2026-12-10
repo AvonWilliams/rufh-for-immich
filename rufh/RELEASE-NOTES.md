@@ -1,6 +1,6 @@
 <!-- The notes of the next release. The release workflow fills in the values in double braces. -->
 
-**RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v30`.**
+**RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v31`.**
 
 > **This is a stable release. Back up your database before you install it**, and try it on a test installation first if
 > you can. If possible, back up the whole machine Immich runs on too. Going back to `rufh-v30` means switching the
@@ -8,9 +8,9 @@
 > can be installed after uninstalling this one.
 
 **Upgrade, rollback and recovery:** the authoritative procedures, the full compatibility matrix and the failure-recovery
-steps are in [MIGRATION.md](MIGRATION.md). Read it before switching. This release changes no database migration and no
-upload protocol, but it does add the `rufh-partial` folder and the app's own database, so use this release's scripts:
-those of `rufh-v30` do not know `rufh-partial`.
+steps are in [MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md). Read it before switching. Compared with `rufh-v30`, this release adds the
+`rufh-partial` folder and the app's own database, so use this release's scripts: those of `rufh-v30` do not know
+`rufh-partial`.
 
 This is an unofficial fork, not affiliated with or supported by the Immich project. It adds resumable uploads for large
 photos and videos alongside Immich's normal upload, so a long video can get through a proxy such as a Cloudflare tunnel
@@ -18,17 +18,24 @@ and an interrupted upload carries on instead of starting again. The resumable se
 immich-app/immich#22385; this fork brings it onto an Immich release, repairs and hardens it, and adds an Android app.
 Its code is kept in files of its own as far as possible; the README's "Code separation" section gives the figures.
 
-**Back up your database before you install it.** Installing upgrades the database to Immich v3.4.2. Do not install it
-over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring
-that backup.
+**Back up your database before you install it.** Installing upgrades the database to Immich v3.4.2 if it is older. Do
+not install it over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible
+by restoring that backup.
 
 ## Upgrading from `rufh-v31`
 
-The previous stable release, `rufh-v31`, is no longer published; this release replaces it. Its server, database and
-upload protocol are unchanged, so you do not need to change the server image. Install this release's Android app over
-the `rufh-v31` app; it keeps your login, album choice and upload queue, then restart it once.
+The previous stable release, `rufh-v31`, remains published but is no longer the latest; this release replaces it as the
+current stable release. Its server, database and upload protocol are unchanged, so you do not need to change the server
+image. Install this release's Android app over the `rufh-v31` app; it keeps your login, album choice and upload queue,
+then restart it once.
 
-## What changed since `rufh-v30`
+## What changed in `rufh-v32`
+
+The server, database and upload protocol are unchanged from `rufh-v31`. The Android app, build `3040308`, uses the new
+RUFH logos in the top-left header, the account/settings menu, the native splash screens, the notification icons and the
+text wordmarks.
+
+## What changed in `rufh-v31` (since `rufh-v30`)
 
 Uploads work as before: same Immich base, same upload settings, same way back. Most changes are under the hood, to
 keep the fork's code and data further apart from Immich's; the one you will see is the release notice.
@@ -45,12 +52,10 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   by the checksum when the upload completes, and the app recovers.
 - **`rufh-purge` and `revert-to-immich.sh` remove the fork's settings** from Immich's configuration, so standard Immich
   no longer logs "Unknown keys found" after the way back.
-- **A migration, upgrade, rollback and recovery guide** ([MIGRATION.md](MIGRATION.md)) is now part of the release. The
+- **A migration, upgrade, rollback and recovery guide** ([MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md)) is now part of the release. The
   README and these notes link to it, and the release gate fails without it.
 - **New RUFH for Immich logos and icons** replace Immich's own web and app icon files under their stock names. The
-  Android app now uses the RUFH logo in its top-left header, account/settings menu, splash screens, notification icons
-  and text wordmarks as well. The fork's separate icon layers and `web-static` copy are gone, so stock Immich code
-  shows the new branding.
+  fork's separate icon layers and `web-static` copy are gone, so stock Immich code shows the new branding.
 - **A database user named `rufh` no longer puts Immich's tables in the fork's schema.** For that user, Immich's search
   path found the fork's schema first, so under `rufh-v30` Immich's geodata import, and any later Immich migration,
   created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
@@ -72,7 +77,7 @@ keep the fork's code and data further apart from Immich's; the one you will see 
 
 ## Trying it over `rufh-v30`
 
-The exact steps are in [MIGRATION.md](MIGRATION.md#rufh-v30-to-rufh-rc31-8). For this release, note only:
+The exact steps are in [MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v30-to-rufh-v32). For this release, note only:
 
 1. Back up your database.
 2. Change the server image to `{{IMAGE}}:{{TAG}}` and start it. If you installed `rufh-v30` with `rufh-setup.sh`, the image
@@ -84,7 +89,7 @@ The exact steps are in [MIGRATION.md](MIGRATION.md#rufh-v30-to-rufh-rc31-8). For
 ## Going back to `rufh-v30`
 
 The tested image swap and its in-flight-upload behaviour are in
-[MIGRATION.md](MIGRATION.md#rufh-rc31-8-to-rufh-v30-server-image-swap). The release-specific points are:
+[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v32-to-rufh-v30-server-image-swap). The release-specific points are:
 
 1. **Server:** change the image back to `rufh-v30` and start it. An upload left unfinished at that point is finished by
    `rufh-v30` with its original inside `rufh-partial`; the next start of this release or a later release moves it
@@ -151,8 +156,10 @@ On our own test server, also with the tested release image:
 | A database user named `rufh`: a fresh install, an upgrade from `rufh-v30` and a switch to the standard image keep Immich's tables in Immich's schema                                                                                                                                                                                                                                                                  | Passed |
 
 The manual rows above were recorded on the previous release; the automated gate above ran on this release's image.
-The `rufh-v32` app rebuilds the same upload code as the tested `3040304` app with the new in-app logos; the server code
-is unchanged.
+The stocked-library, setup-script and database-user checks have not been rerun on this image; see the promotion blocker
+in MIGRATION.md.
+The `rufh-v32` app, build `3040308`, rebuilds the same upload code as the tested `3040304` app with the new in-app logos;
+the server code is unchanged.
 
 The gate compares every core table and every finished file before and after each switch. The Android app has been in
 daily use on our own server since November 2026. The current app version has not been tested on iOS, and no version on a
@@ -171,7 +178,7 @@ the README.
 ## Leaving the fork
 
 Stop backups in RUFH for Immich, then `./rufh-setup.sh uninstall`, or go by hand as
-[MIGRATION.md](MIGRATION.md#rufh-rc31-8-to-standard-immich) describes. You return to standard Immich v3.4.2 or newer,
+[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v32-to-standard-immich) describes. You return to standard Immich v3.4.2 or newer,
 never older. Your photos, videos and albums are normal Immich data and stay where they are. Switching the image alone is
 not uninstalling the fork: the `rufh` schema, the `rufh-partial` files and the fork's settings remain until the clean-up
 runs.
