@@ -48,7 +48,7 @@ export class RufhDoctorCommand extends CommandRunner {
 @Command({
   name: 'rufh-purge',
   description:
-    "Remove everything the resumable-upload fork keeps: unfinished uploads, their files, its schema and its settings",
+    'Remove everything the resumable-upload fork keeps: unfinished uploads, their files, its schema and its settings',
 })
 export class RufhPurgeCommand extends CommandRunner {
   constructor(private service: AssetUploadCliService) {
