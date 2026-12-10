@@ -410,9 +410,9 @@ For the complete test descriptions, pass/fail criteria and historical observatio
 
 Each release should identify its base Immich version, RUFH release tag and verification status.
 
-| Immich base | RUFH release tag | Server             | Android            | Migration / rollback | Release                                                                           |
-| ----------- | ---------------- | ------------------ | ------------------ | -------------------- | --------------------------------------------------------------------------------- |
-| v3.4.2      | `rufh-v32`       | Passed             | Passed             | Passed               | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
+| Immich base | RUFH release tag | Server | Android | Migration / rollback | Release                                                                           |
+| ----------- | ---------------- | ------ | ------- | -------------------- | --------------------------------------------------------------------------------- |
+| v3.4.2      | `rufh-v32`       | Passed | Passed  | Passed               | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
 
 This table is intended to be updated as verified release records become available.
 
