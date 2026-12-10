@@ -61,9 +61,9 @@ the documentation changes, this report included.
 | Tests     | 43        | 21,808             | 8                    | +127 / −30                    | 99.4%                             |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 22        | 3,365              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 28        | 2,882              | 4                    | +766 / −258                   | 79.0%                             |
+| Docs      | 28        | 2,883              | 4                    | +766 / −258                   | 79.0%                             |
 | Config    | 14        | 120                | 10                   | +17 / −12                     | 87.6%                             |
-| **All**   | **151**   | **36,660**         | **57**               | **+1,371 / −404**             | **96.4%**                         |
+| **All**   | **151**   | **36,661**         | **57**               | **+1,371 / −404**             | **96.4%**                         |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -80,9 +80,9 @@ The same totals by area, to show that they add up:
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 24 (2 are the installation scripts, counted as source above) | 4,117 (752 counted as source above) | 0                    |
-| Documentation           | 28                                                           | 2,882                               | 4                    |
+| Documentation           | 28                                                           | 2,883                               | 4                    |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **151**                                                      | **36,660**                          | **57**               |
+| **All**                 | **151**                                                      | **36,661**                          | **57**               |
 
 ## Server
 
