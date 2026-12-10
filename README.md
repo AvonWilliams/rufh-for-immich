@@ -53,7 +53,7 @@ applications continue to work normally, without needing to know that RUFH exists
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
-release ▸ **rufh-v31** ▸ _next: iOS_ ▸ _next: upstream_
+release ▸ **rufh-v32** ▸ _next: iOS_ ▸ _next: upstream_
 
 ## Code separation
 
@@ -412,7 +412,7 @@ Each release should identify its base Immich version, RUFH release tag and verif
 
 | Immich base | RUFH release tag | Server             | Android            | Migration / rollback | Release                                                                           |
 | ----------- | ---------------- | ------------------ | ------------------ | -------------------- | --------------------------------------------------------------------------------- |
-| v3.4.2      | `rufh-v31`       | Passed             | Passed             | Passed               | [rufh-v31](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v31) |
+| v3.4.2      | `rufh-v32`       | Passed             | Passed             | Passed               | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
 | v3.4.2      | See releases     | See release record | See release record | See release record   | [Releases](https://github.com/AvonWilliams/rufh-for-immich/releases)              |
 
 This table is intended to be updated as verified release records become available.
@@ -478,7 +478,7 @@ do.
    image: ghcr.io/avonwilliams/rufh-for-immich-server:<release-tag>
    ```
 
-   Pin the release tag, for example `rufh-v31`. Do not use `release`: it moves to each new release, which may be
+   Pin the release tag, for example `rufh-v32`. Do not use `release`: it moves to each new release, which may be
    based on a newer Immich and will upgrade the database the next time you pull.
 
 3. Stop the old server, then pull and start the new one:

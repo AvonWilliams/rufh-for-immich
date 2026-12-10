@@ -4,11 +4,10 @@ This is the authoritative procedure for moving between standard Immich, `rufh-v3
 recovering when one of those moves goes wrong. The README and the release notes summarise these steps and link here;
 they do not repeat them.
 
-This guide describes the `rufh-rc32-1` pre-release candidate, built on Immich v3.4.2. Its server code, database schema
-and upload protocol are the same as `rufh-v31`; the app adds the new RUFH in-app logos and is build `3040308`. When the
-candidate is approved and promoted, the stable release is tagged `rufh-v32` from that same commit. The compatibility
-matrix below names the `rufh-rc31-8`/`rufh-v31` candidates it was verified against; the upload protocol and database
-behaviour are unchanged.
+This guide describes `rufh-v32`, the stable release built on Immich v3.4.2. Its server code, database schema and upload
+protocol are the same as `rufh-v31`, whose server it replaces; the app adds the new RUFH in-app logos and is build
+`3040308`. `rufh-v31` is no longer published. The compatibility matrix below names the `rufh-v31`/`rufh-rc31-8`
+candidates it was verified against; the upload protocol and database behaviour are unchanged.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
 is known.
@@ -210,7 +209,7 @@ Scenario B passed on the release gate, and the release notes record a manual upg
 - The repair is only attempted when the table is present; a normal database is not touched.
 - Reports from the maintainer's test server record upgrades in place from `rufh-v30` and from the previous build with
   uploads in flight.
-- The `rufh-rc32-1` pre-release rebuilds the app as build `3040308` with the new RUFH logos in the top-left header, the
+- The `rufh-v32` release rebuilds the app as build `3040308` with the new RUFH logos in the top-left header, the
   account/settings menu, the native splash screens and the notification icon. The upload code is identical to `3040304`.
   The release gate builds and tests the new APK. The app/server compatibility tests above used the published `3040304`
   APK, which has the same upload code.

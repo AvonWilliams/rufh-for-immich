@@ -1,11 +1,11 @@
 <!-- The notes of the next release. The release workflow fills in the values in double braces. -->
 
-**RUFH for Immich `{{TAG}}`: a test pre-release of the next release, based on Immich v3.4.2 following `rufh-v31`.**
+**RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v30`.**
 
-> **This is a test pre-release, not a release.** Try it on a test installation, not on the server that holds your
-> library. Back up your database first (and, if you can, the whole machine Immich runs on). The server is unchanged from
-> `rufh-v31`; this pre-release is for checking the new app branding. Going back to `rufh-v31` means switching the server
-> image back and, if needed, installing the `rufh-v31` app after uninstalling this one.
+> **This is a stable release. Back up your database before you install it**, and try it on a test installation first if
+> you can. If possible, back up the whole machine Immich runs on too. Going back to `rufh-v30` means switching the
+> server image back; this release's app can stay on the v30 server (the upload protocol is unchanged), or the v30 app
+> can be installed after uninstalling this one.
 
 **Upgrade, rollback and recovery:** the authoritative procedures, the full compatibility matrix and the failure-recovery
 steps are in [MIGRATION.md](MIGRATION.md). Read it before switching. This release changes no database migration and no
@@ -22,12 +22,11 @@ Its code is kept in files of its own as far as possible; the README's "Code sepa
 over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring
 that backup.
 
-## What changed since `rufh-v31`
+## Upgrading from `rufh-v31`
 
-The server, database and upload protocol are unchanged from `rufh-v31`. The Android app, build `3040308`, now uses the
-new RUFH logos throughout: the top-left header, the account/settings menu, the native splash screens and the Android
-notification icon, plus the in-app text wordmarks. This pre-release is for checking that the app branding appears where
-it should; the server can stay on `rufh-v31`.
+The previous stable release, `rufh-v31`, is no longer published; this release replaces it. Its server, database and
+upload protocol are unchanged, so you do not need to change the server image. Install this release's Android app over
+the `rufh-v31` app; it keeps your login, album choice and upload queue, then restart it once.
 
 ## What changed since `rufh-v30`
 
@@ -49,7 +48,9 @@ keep the fork's code and data further apart from Immich's; the one you will see 
 - **A migration, upgrade, rollback and recovery guide** ([MIGRATION.md](MIGRATION.md)) is now part of the release. The
   README and these notes link to it, and the release gate fails without it.
 - **New RUFH for Immich logos and icons** replace Immich's own web and app icon files under their stock names. The
-  fork's separate icon layers and `web-static` copy are gone, so stock Immich code shows the new branding.
+  Android app now uses the RUFH logo in its top-left header, account/settings menu, splash screens, notification icons
+  and text wordmarks as well. The fork's separate icon layers and `web-static` copy are gone, so stock Immich code
+  shows the new branding.
 - **A database user named `rufh` no longer puts Immich's tables in the fork's schema.** For that user, Immich's search
   path found the fork's schema first, so under `rufh-v30` Immich's geodata import, and any later Immich migration,
   created tables there, where a purge or the way back would drop them. The server now sets that user's search path to
@@ -69,20 +70,14 @@ keep the fork's code and data further apart from Immich's; the one you will see 
 - The fork's server code moved out of Immich's files into files of its own; the README's "Code separation" section has
   the new figures.
 
-## Trying this pre-release
-
-The server is unchanged from `rufh-v31`; you do not need to change it to check the app. Install the `3040308` APK over
-the `rufh-v31` app; it keeps your login and upload queue. Then check the top-left header and the account/settings menu.
-The app can stay on a `rufh-v31` server after the check.
-
 ## Trying it over `rufh-v30`
 
-The exact steps are in [MIGRATION.md](MIGRATION.md#rufh-v30-to-rufh-rc31-8). For this pre-release, note only:
+The exact steps are in [MIGRATION.md](MIGRATION.md#rufh-v30-to-rufh-rc31-8). For this release, note only:
 
 1. Back up your database.
-2. Change the server image to `{{IMAGE}}:{{TAG}}` and start it. If you installed `rufh-v30` with `rufh-setup.sh`, the
-   image is in `docker-compose.override.yml`, not in `docker-compose.yml`. `--tag` accepts stable `rufh-vN` tags only,
-   so an RC image is installed with `./rufh-setup.sh install --image {{IMAGE}}:{{TAG}}`.
+2. Change the server image to `{{IMAGE}}:{{TAG}}` and start it. If you installed `rufh-v30` with `rufh-setup.sh`, the image
+   is in `docker-compose.override.yml`, not in `docker-compose.yml`. You can install it with
+   `./rufh-setup.sh install --tag {{TAG}}`, or with `--image {{IMAGE}}:{{TAG}}`.
 3. Install the new Android app over the old one. It keeps your login, album choice and upload queue. Restart the app
    once after the server is upgraded. Uploads that were unfinished carry on.
 
@@ -92,10 +87,11 @@ The tested image swap and its in-flight-upload behaviour are in
 [MIGRATION.md](MIGRATION.md#rufh-rc31-8-to-rufh-v30-server-image-swap). The release-specific points are:
 
 1. **Server:** change the image back to `rufh-v30` and start it. An upload left unfinished at that point is finished by
-   `rufh-v30` with its original inside `rufh-partial`; the next start of this pre-release or a later release moves it
+   `rufh-v30` with its original inside `rufh-partial`; the next start of this release or a later release moves it
    into Immich's upload folder.
-2. **App:** Android does not install an older version over a newer one. Uninstall this app, which removes its login,
-   settings and upload queue on the phone (photos already on the server stay), then install the `rufh-v30` app, sign in
+2. **App:** This release's app can stay with the `rufh-v30` server: the upload protocol is unchanged. To run the `rufh-v30`
+   app instead, Android does not install an older version over a newer one; uninstall this app (it removes the login,
+   settings and upload queue on the phone; photos already on the server stay), then install the `rufh-v30` app, sign in
    and choose the albums again. Uploads that were unfinished start again from the beginning.
 3. **Clean up with this release's scripts.** `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses.
    Those of `rufh-v30` leave the files in `rufh-partial` behind.
@@ -108,16 +104,17 @@ way back too, so you know the steps work on your system.
 
 - **Server image:** `{{IMAGE}}:{{TAG}}`, digest `{{DIGEST}}`, built from commit `{{COMMIT}}`.
 - **Android app:** `{{APK}}` (SHA-256 `{{APK_SHA256}}`, also in the `.sha256` file next to it). It installs beside the
-  official Immich app; turn the official app's backup off so the two do not back up the same photos at the same time.
+  official Immich app: its package id is different and its icon is the RUFH for Immich logo. Its launcher name is
+  Immich, the same as the official app. Turn the official app's backup off so the two do not back up the same photos at
+  the same time.
 - **Setup scripts:** `rufh/rufh-setup.sh` installs or removes the fork on a Docker Compose setup, with a database backup
-  first; `rufh/revert-to-immich.sh` removes the fork from the database without its image. See the README. `--tag`
-  takes only a release tag, so install this pre-release with `./rufh-setup.sh install --image {{IMAGE}}:{{TAG}}`.
+  first; `rufh/revert-to-immich.sh` removes the fork from the database without its image. See the README. Install it with `./rufh-setup.sh install --tag {{TAG}}`.
 
 ## Where this release stands
 
-MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
-release** ▸ _next: iOS_ ▸ _next: upstream_. The README tells the story of each step. This pre-release tests the code
-separation that follows the first public release.
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
+release ▸ **rufh-v32** ▸ _next: iOS_ ▸ _next: upstream_. The README tells the story of each step. This release carries
+the code separation, the new in-app RUFH branding and the migration guide that follow the first public release.
 
 ## How it was tested
 
@@ -132,12 +129,12 @@ Automated release gate, on this commit and this image's digest ([the run]({{RUN_
 | R2: `rufh-v30` to this release and back, by switching the image                      | Passed |
 | P1: standard Immich to the fork, back, and to the fork again                         | Passed |
 | P4: Immich's documented backup and restore                                           | Passed |
-| P5: `rufh-doctor` and `rufh-purge`                                                   | Passed |
+| P5: `rufh-doctor` and `rufh-purge`, including the fork's settings                    | Passed |
 | P6: restore from the web UI, of a fork backup and of a standard backup               | Passed |
 | P7: `revert-to-immich.sh` back to standard Immich, on the current layout             | Passed |
 | Android app built from this commit and signed with the fork's release key            | Passed |
 
-On our own test server, with this pre-release's published image and app:
+On our own test server, with the tested release image and app:
 
 | Check                                                                                                                                                                      | Result |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
@@ -145,13 +142,17 @@ On our own test server, with this pre-release's published image and app:
 | `rufh-v30` with uploads in flight to this release, back to `rufh-v30` mid-upload, forward again, then `revert-to-immich.sh`: every photo's checksum matched at every step  | Passed |
 | The app updated in place over the previous builds (from `rufh-v30`, and from the build before this one) with uploads in flight; the official 3.4.2 app against this server | Passed |
 
-On our own test server, also with this pre-release's published image:
+On our own test server, also with the tested release image:
 
 | Check                                                                                                                                                                                                                                                                                                                                                                                                                 | Result |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
 | `rufh-setup.sh` install and uninstall on Immich's own Compose setup, with an upload left unfinished; it refuses without a release tag, and its uninstall refuses a standard image older than the database                                                                                                                                                                                                             | Passed |
 | A stocked library with machine learning (photos, videos, RAW, live photos, albums, people, search, external library): standard Immich to this release, back and to it again with `rufh-setup.sh`, and `rufh-v30` to this release by changing the image and back, with uploads left unfinished at every switch and new uploads from the official app and RUFH for Immich after each; no finished photo or row was lost | Passed |
 | A database user named `rufh`: a fresh install, an upgrade from `rufh-v30` and a switch to the standard image keep Immich's tables in Immich's schema                                                                                                                                                                                                                                                                  | Passed |
+
+The manual rows above were recorded on the previous release; the automated gate above ran on this release's image.
+The `rufh-v32` app rebuilds the same upload code as the tested `3040304` app with the new in-app logos; the server code
+is unchanged.
 
 The gate compares every core table and every finished file before and after each switch. The Android app has been in
 daily use on our own server since November 2026. The current app version has not been tested on iOS, and no version on a
