@@ -24,7 +24,7 @@ that backup.
 
 ## What changed since `rufh-v31`
 
-The server, database and upload protocol are unchanged from `rufh-v31`. The Android app, build `3040307`, now uses the
+The server, database and upload protocol are unchanged from `rufh-v31`. The Android app, build `3040308`, now uses the
 new RUFH logos throughout: the top-left header, the account/settings menu, the native splash screens and the Android
 notification icon, plus the in-app text wordmarks. This pre-release is for checking that the app branding appears where
 it should; the server can stay on `rufh-v31`.
@@ -71,7 +71,7 @@ keep the fork's code and data further apart from Immich's; the one you will see 
 
 ## Trying this pre-release
 
-The server is unchanged from `rufh-v31`; you do not need to change it to check the app. Install the `3040307` APK over
+The server is unchanged from `rufh-v31`; you do not need to change it to check the app. Install the `3040308` APK over
 the `rufh-v31` app; it keeps your login and upload queue. Then check the top-left header and the account/settings menu.
 The app can stay on a `rufh-v31` server after the check.
 
