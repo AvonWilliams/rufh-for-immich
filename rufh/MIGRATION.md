@@ -207,6 +207,9 @@ Scenario B passed on the release gate, and the release notes record a manual upg
 - The repair is only attempted when the table is present; a normal database is not touched.
 - Reports from the maintainer's test server record upgrades in place from `rufh-v30` and from the previous build with
   uploads in flight.
+- The final candidate rebuilds the app as build `3040306` with the new RUFH icons and stock Immich branding resources;
+  the upload code is identical to `3040304`. The release gate builds and tests the new APK. The app/server
+  compatibility tests above used the published `3040304` APK, which has the same upload code.
 
 ## Rollback
 

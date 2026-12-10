@@ -177,7 +177,7 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`package.json`](../server/package.json)                                       | +1  | config    | One dependency, `structured-headers`.      |
 
 Immich's `server/Dockerfile` is unchanged. The release builds Immich's image from it first, then the fork's layer,
-[`rufh/Dockerfile`](Dockerfile), on top: the fork's web icons and the links to the fork's repository.
+[`rufh/Dockerfile`](Dockerfile), on top: the links to the fork's repository.
 
 ## Database
 
@@ -338,7 +338,7 @@ Twenty-two new CI files, about 3,300 lines, and no Immich workflow edited:
 | End-to-end environment  | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.                  |
 | Upstream base record    | 1     | 1     | The Immich release the branch is based on, read by CI.                                               |
 | Documentation check     | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.                          |
-| Migration documentation | 1     | 101   | Fails when the migration guide, its required sections or its links are missing.                      |
+| Migration documentation | 1     | 112   | Fails when the migration guide, its required sections or its links are missing.                      |
 | Figures check           | 1     | 216   | Fails when the report's totals tables or the README's rounded figures no longer match the code.      |
 
 The fork's workflows are self-contained: pinned action commits and scoped permissions. They need no organisation
