@@ -6,7 +6,7 @@ they do not repeat them.
 
 This guide describes `rufh-v32`, the stable release built on Immich v3.4.2. Its server code, database schema and upload
 protocol are the same as `rufh-v31`, whose server it replaces; the app adds the new RUFH in-app logos and is build
-`3040308`. `rufh-v31` remains published, but is no longer the latest stable release. The compatibility matrix below
+`3040308`. This release replaces `rufh-v31`, which has been retired. The compatibility matrix below
 records the `rufh-rc31-8` evidence it was verified against; the upload protocol and database behaviour are unchanged.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back

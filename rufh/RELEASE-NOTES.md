@@ -24,8 +24,7 @@ by restoring that backup.
 
 ## Upgrading from `rufh-v31`
 
-The previous stable release, `rufh-v31`, remains published but is no longer the latest; this release replaces it as the
-current stable release. Its server, database and upload protocol are unchanged, so you do not need to change the server
+This release replaces `rufh-v31`, which has been retired. Its server, database and upload protocol are unchanged, so you do not need to change the server
 image. Install this release's Android app over the `rufh-v31` app; it keeps your login, album choice and upload queue,
 then restart it once.
 
