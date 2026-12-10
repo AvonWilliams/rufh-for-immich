@@ -1,10 +1,11 @@
 <!-- The notes of the next release. The release workflow fills in the values in double braces. -->
 
-**RUFH for Immich `{{TAG}}`: a test pre-release of the next release, based on Immich v3.4.2 like `rufh-v30`.**
+**RUFH for Immich `{{TAG}}`: a test pre-release of the next release, based on Immich v3.4.2 following `rufh-v31`.**
 
 > **This is a test pre-release, not a release.** Try it on a test installation, not on the server that holds your
-> library. Back up your database first (and, if you can, the whole machine Immich runs on). Going back to `rufh-v30`
-> means switching the server image back and uninstalling this app before you install the `rufh-v30` app again.
+> library. Back up your database first (and, if you can, the whole machine Immich runs on). The server is unchanged from
+> `rufh-v31`; this pre-release is for checking the new app branding. Going back to `rufh-v31` means switching the server
+> image back and, if needed, installing the `rufh-v31` app after uninstalling this one.
 
 **Upgrade, rollback and recovery:** the authoritative procedures, the full compatibility matrix and the failure-recovery
 steps are in [MIGRATION.md](MIGRATION.md). Read it before switching. This release changes no database migration and no
@@ -20,6 +21,13 @@ Its code is kept in files of its own as far as possible; the README's "Code sepa
 **Back up your database before you install it.** Installing upgrades the database to Immich v3.4.2. Do not install it
 over an Immich newer than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring
 that backup.
+
+## What changed since `rufh-v31`
+
+The server, database and upload protocol are unchanged from `rufh-v31`. The Android app, build `3040307`, now uses the
+new RUFH logos throughout: the top-left header, the account/settings menu, the native splash screens and the Android
+notification icon, plus the in-app text wordmarks. This pre-release is for checking that the app branding appears where
+it should; the server can stay on `rufh-v31`.
 
 ## What changed since `rufh-v30`
 
@@ -60,6 +68,12 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   image through when a fork start upgraded the database but failed before recording its version.
 - The fork's server code moved out of Immich's files into files of its own; the README's "Code separation" section has
   the new figures.
+
+## Trying this pre-release
+
+The server is unchanged from `rufh-v31`; you do not need to change it to check the app. Install the `3040307` APK over
+the `rufh-v31` app; it keeps your login and upload queue. Then check the top-left header and the account/settings menu.
+The app can stay on a `rufh-v31` server after the check.
 
 ## Trying it over `rufh-v30`
 
