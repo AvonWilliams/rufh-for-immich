@@ -4,6 +4,10 @@ This is the authoritative procedure for moving between standard Immich, `rufh-v3
 recovering when one of those moves goes wrong. The README and the release notes summarise these steps and link here;
 they do not repeat them.
 
+This guide describes the code published as `rufh-rc31-8`. When that exact candidate is approved and promoted, the stable
+release is tagged `rufh-v31` from the same commit: replace `rufh-rc31-8` with `rufh-v31` in the image names and the
+procedures are unchanged.
+
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
 is known.
 
