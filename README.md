@@ -15,7 +15,24 @@ Unlike solutions that only address large-file limitations, RUFH makes every uplo
 
 Includes a RUFH-enabled Android application and an independently maintained Immich server. Experimental iOS pre-release builds are also available, with important limitations.
 
-[Server Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
+## Try RUFH for Immich
+
+### [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server)
+
+### [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases)
+
+> [!WARNING]
+> Don't run random code from the internet without checking it first, including the project's setup and revert scripts.
+> Read them, or ask someone you trust to review them, before you run them on your server.
+>
+> If you don't know how to check code, an LLM (for example ChatGPT, Claude or Gemini) can help you understand what it
+> does and spot anything unexpected. Treat its answer as a starting point, not a guarantee. You can paste a prompt like
+> this:
+>
+> ```text
+> Review https://github.com/AvonWilliams/rufh-for-immich for safety before I install it. Explain what the setup and revert scripts change and flag anything risky. Do not run anything.
+> ```
+
 [Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
 [Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues)
 
