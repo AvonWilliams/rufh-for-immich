@@ -34,6 +34,8 @@ is known.
   `immich.sqlite`, plus RUFH's reservations (server upload URL, confirmed offset, checksum) in `immich_rufh.sqlite`.
   It lives on the phone. Purging the server does not delete it, and deleting it does not delete photos already on the
   server or in the phone's gallery.
+- **The fork's app.** It uses the package id `app.alextran.immich.rufh`, the RUFH for Immich icon and the stock Immich
+  launcher name. It installs beside the official app; use the icon to tell them apart.
 - **`rufh` schema.** The PostgreSQL schema that holds the fork's table and migration records
   (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). Immich's own tables and
   `kysely_migrations` are untouched, which is why standard Immich can start on a fork database.

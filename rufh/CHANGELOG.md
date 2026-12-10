@@ -1,5 +1,12 @@
 # Changelog
 
+## `rufh-v31`, on Immich v3.4.2
+
+The first stable release after `rufh-v30`. It carries the release-candidate line's separation work (unfinished uploads
+in `rufh-partial`, the app's own `immich_rufh.sqlite`, the RUFH release notices), the `rufh-purge` settings cleanup, the
+migration, upgrade, rollback and recovery guide, and the new RUFH logos in Immich's own web and app icon files. There is
+no Immich database migration and no upload-protocol change; the Immich base is the same as `rufh-v30`.
+
 ## First release, on Immich v3.4.2
 
 Each change is listed under the stage that introduced it. The stages are the steps of the README's progress line, and

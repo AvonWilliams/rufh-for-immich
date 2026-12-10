@@ -32,8 +32,8 @@ keep the fork's code and data further apart from Immich's; the one you will see 
   were unfinished under `rufh-v30` move there, and each upload carries on from the byte it had reached.
 - **The app keeps its upload queue in a database of its own** (`immich_rufh.sqlite`). Immich's own app database is back
   to its standard layout; the first start repairs a database `rufh-v30` changed.
-- **The server image is built with Immich's unchanged Dockerfile**, and a small layer on top adds the fork's icons and
-  links.
+- **The server image is built with Immich's unchanged Dockerfile**, and a small layer on top adds the links to the
+  fork's repository. The icons are in Immich's own web and app files.
 - **Unfinished uploads are no longer cut back** to a 1 MiB boundary when the server starts. A torn last piece is caught
   by the checksum when the upload completes, and the app recovers.
 - **`rufh-purge` and `revert-to-immich.sh` remove the fork's settings** from Immich's configuration, so standard Immich

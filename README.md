@@ -52,8 +52,8 @@ applications continue to work normally, without needing to know that RUFH exists
 
 ## Where this release stands
 
-MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ **first public
-release** ▸ _next: iOS_ ▸ _next: upstream_
+MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
+release ▸ **rufh-v31** ▸ _next: iOS_ ▸ _next: upstream_
 
 ## Code separation
 
@@ -375,7 +375,7 @@ pick the work up.
 
 Reliability is particularly important for software that manages irreplaceable personal photographs and videos. For this
 reason, releases are subject to multiple layers of verification. The first three testing layers run automatically for
-every release candidate:
+every release:
 
 | Layer                  | Verification                                                                                       |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
@@ -477,7 +477,7 @@ do.
    image: ghcr.io/avonwilliams/rufh-for-immich-server:<release-tag>
    ```
 
-   Pin the release tag, for example `rufh-v30`. Do not use `release`: it moves to each new release, which may be
+   Pin the release tag, for example `rufh-v31`. Do not use `release`: it moves to each new release, which may be
    based on a newer Immich and will upgrade the database the next time you pull.
 
 3. Stop the old server, then pull and start the new one:
@@ -493,12 +493,14 @@ do.
 
 Download the APK from the [RUFH releases page](https://github.com/AvonWilliams/rufh-for-immich/releases).
 
-Allow your browser or file manager to install unknown apps, then open the downloaded APK. It appears separately as
-RUFH for Immich. Log in using your existing Immich server address and account.
+Allow your browser or file manager to install unknown apps, then open the downloaded APK. It installs as a separate app
+(its package id differs) and its icon is the RUFH for Immich logo. Its launcher name is Immich, the same as the official
+app. Log in using your existing Immich server address and account.
 
 > [!TIP]
-> The official application can remain installed alongside it. At a minimum, turn its backup off or force-stop it, and
-> ideally archive it, so that the two applications do not back up the same photos at the same time.
+> The official application can remain installed alongside it. Both are labelled Immich; the RUFH icon identifies the
+> fork. At a minimum, turn the official app's backup off or force-stop it, and ideally archive it, so that the two
+> applications do not back up the same photos at the same time.
 
 ### Reverse proxies
 
@@ -605,8 +607,9 @@ To inspect the fork's current data at any time:
 docker exec immich_server immich-admin rufh-doctor
 ```
 
-In the application, uninstall RUFH for Immich and install the official Immich application. Your completed library
-remains on the server. Anything that had not yet been uploaded remains on your phone.
+In the application, uninstall the fork's app (labelled Immich, with the RUFH icon) and install the official Immich
+application. Your completed library remains on the server. Anything that had not yet been uploaded remains on your
+phone.
 
 ## Known limitations
 
