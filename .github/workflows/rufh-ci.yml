@@ -51,6 +51,11 @@ jobs:
           fi
           echo "server/src/schema/migrations is identical to upstream $base"
 
+      # The migration, upgrade, rollback and recovery guide is a release requirement. This fails when it is missing,
+      # loses a required section, or the README and release notes stop linking to it.
+      - name: Check the migration documentation
+        run: python3 .github/scripts/rufh-migration-docs.py
+
       # The code separation figures in rufh/SEPARATION.md and README.md must match the code. To refresh the report's
       # tables after a change: python3 .github/scripts/rufh-separation-figures.py --write v3.4.2 (the upstream base).
       - name: Check the code separation figures

@@ -6,6 +6,11 @@
 > library. Back up your database first (and, if you can, the whole machine Immich runs on). Going back to `rufh-v30`
 > means switching the server image back and uninstalling this app before you install the `rufh-v30` app again.
 
+**Upgrade, rollback and recovery:** the authoritative procedures, the full compatibility matrix and the failure-recovery
+steps are in [MIGRATION.md](MIGRATION.md). Read it before switching. This release changes no database migration and no
+upload protocol, but it does add the `rufh-partial` folder and the app's own database, so use this release's scripts:
+those of `rufh-v30` do not know `rufh-partial`.
+
 This is an unofficial fork, not affiliated with or supported by the Immich project. It adds resumable uploads for large
 photos and videos alongside Immich's normal upload, so a long video can get through a proxy such as a Cloudflare tunnel
 and an interrupted upload carries on instead of starting again. The resumable server is mertalev's work, from
@@ -54,23 +59,28 @@ keep the fork's code and data further apart from Immich's; the one you will see 
 
 ## Trying it over `rufh-v30`
 
+The exact steps are in [MIGRATION.md](MIGRATION.md#rufh-v30-to-rufh-rc31-8). For this pre-release, note only:
+
 1. Back up your database.
-2. Change the server image to `{{IMAGE}}:{{TAG}}`, pull and start it. If you installed `rufh-v30` with
-   `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`. Uploads that were
-   unfinished carry on.
+2. Change the server image to `{{IMAGE}}:{{TAG}}` and start it. If you installed `rufh-v30` with `rufh-setup.sh`, the
+   image is in `docker-compose.override.yml`, not in `docker-compose.yml`. `--tag` accepts stable `rufh-vN` tags only,
+   so an RC image is installed with `./rufh-setup.sh install --image {{IMAGE}}:{{TAG}}`.
 3. Install the new Android app over the old one. It keeps your login, album choice and upload queue. Restart the app
-   once after the server is upgraded.
+   once after the server is upgraded. Uploads that were unfinished carry on.
 
 ## Going back to `rufh-v30`
 
+The tested image swap and its in-flight-upload behaviour are in
+[MIGRATION.md](MIGRATION.md#rufh-rc31-8-to-rufh-v30-server-image-swap). The release-specific points are:
+
 1. **Server:** change the image back to `rufh-v30` and start it. An upload left unfinished at that point is finished by
    `rufh-v30` with its original inside `rufh-partial`; the next start of this pre-release or a later release moves it
-   into Immich's upload folder. `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses. To leave the
-   fork from there, use this pre-release's `rufh-setup.sh` and `revert-to-immich.sh`: those of `rufh-v30` leave the
-   files in `rufh-partial` behind.
+   into Immich's upload folder.
 2. **App:** Android does not install an older version over a newer one. Uninstall this app, which removes its login,
    settings and upload queue on the phone (photos already on the server stay), then install the `rufh-v30` app, sign in
    and choose the albums again. Uploads that were unfinished start again from the beginning.
+3. **Clean up with this release's scripts.** `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses.
+   Those of `rufh-v30` leave the files in `rufh-partial` behind.
 
 **Try it on a test installation first.** Before you install it on the server that holds your library, install it on a
 spare test installation (for example a copy of your setup with a few test photos), upload from the app, and try the
@@ -141,6 +151,8 @@ the README.
 
 ## Leaving the fork
 
-Stop backups in RUFH for Immich, then `./rufh-setup.sh uninstall`, or go by hand as the README describes. You return to
-standard Immich v3.4.2 or newer, never older. Your photos, videos and albums are normal Immich data and stay where they
-are.
+Stop backups in RUFH for Immich, then `./rufh-setup.sh uninstall`, or go by hand as
+[MIGRATION.md](MIGRATION.md#rufh-rc31-8-to-standard-immich) describes. You return to standard Immich v3.4.2 or newer,
+never older. Your photos, videos and albums are normal Immich data and stay where they are. Switching the image alone is
+not uninstalling the fork: the `rufh` schema, the `rufh-partial` files and the fork's settings remain until the clean-up
+runs.

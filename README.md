@@ -46,8 +46,9 @@ applications continue to work normally, without needing to know that RUFH exists
   [Disclaimer](#disclaimer)
 - **Community:** [A contribution to the Immich community](#a-contribution-to-the-immich-community) ·
   [Reporting problems and contributing feedback](#reporting-problems-and-contributing-feedback) · [Licence](#licence)
-- **More documents:** [Testing](rufh/TESTING.md) · [Upstream notes](rufh/UPSTREAM.md) · [Changelog](rufh/CHANGELOG.md) ·
-  [Roadmap](rufh/ROADMAP.md) · [Code separation report](rufh/SEPARATION.md)
+- **More documents:** [Migration, upgrade and recovery](rufh/MIGRATION.md) · [Testing](rufh/TESTING.md) ·
+  [Upstream notes](rufh/UPSTREAM.md) · [Changelog](rufh/CHANGELOG.md) · [Roadmap](rufh/ROADMAP.md) ·
+  [Code separation report](rufh/SEPARATION.md)
 
 ## Where this release stands
 
@@ -239,6 +240,11 @@ The client chooses its upload method based on the capabilities advertised by the
 An important distinction is that older applications do not need to detect RUFH. They continue uploading normally. The
 RUFH server accepts either method. It does not require every client to support resumable uploads.
 
+These are the upload-path rules. The version-specific status — including `rufh-v30` ↔ `rufh-rc31-8`, what is covered by
+the automated gate, what was tested manually and what is expected but unverified — is in the
+[compatibility matrix](rufh/MIGRATION.md#compatibility-matrix). RUFH does not claim compatibility with arbitrary Immich
+versions.
+
 The resumable path follows the IETF draft "Resumable Uploads for HTTP": the server is built for draft interop versions 3
 to 8, and the Android application uses version 6, the version recent iOS releases use for their own resumable uploads.
 Creating an upload needs Immich's asset details, as Immich's standard upload does, so a generic RUFH client cannot
@@ -412,6 +418,9 @@ This table is intended to be updated as verified release records become availabl
 
 ## Installation
 
+The authoritative upgrade, rollback, removal and recovery procedures are in
+[MIGRATION.md](rufh/MIGRATION.md). This section is the short path.
+
 > [!WARNING]
 > **Back up your database before installing or upgrading.** If you can, also back up the whole machine Immich runs on,
 > for example a snapshot of the Proxmox container or virtual machine, before you consider this upgrade.
@@ -500,6 +509,9 @@ the proxy's request limit will still fail.
 
 ### Upgrading to a new release
 
+The exact procedure, including the app upgrade, is in
+[MIGRATION.md](rufh/MIGRATION.md#upgrade). In short:
+
 1. Back up your database.
 2. Read the release notes for the new release's Immich base version, and update the other Compose images if the base has
    changed.
@@ -508,15 +520,18 @@ the proxy's request limit will still fail.
 A new release may apply Immich migrations. After that, the previous release may no longer start against the database;
 going back then means restoring the backup.
 
-Going back to `rufh-v30` or older after this release has run: an upload that was unfinished at the switch has its
-file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in that
-folder. It works from there, and the next start of this release or a later one moves it into Immich's upload folder.
+Going back to `rufh-v30` or older after this release has run is the tested image swap described in
+[MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-rufh-v30-server-image-swap). An upload that was unfinished at the switch
+has its file in the `rufh-partial` folder, and if the older server completes it, the finished photo's original stays in
+that folder. It works from there, and the next start of this release or a later one moves it into Immich's upload folder.
 `rufh-purge` and `revert-to-immich.sh` never delete a file a photo uses: they remove only the unfinished uploads'
 files and the folders left empty, and list anything else they leave in `rufh-partial`.
 
 ## Leaving the fork
 
-Returning to standard Immich is designed to be straightforward.
+Returning to standard Immich is designed to be straightforward. The authoritative procedures, including rollback
+without the fork's image and the cases that need manual intervention, are in
+[MIGRATION.md](rufh/MIGRATION.md#rollback).
 
 ### With the setup script
 
@@ -546,6 +561,9 @@ shows what it would remove and changes nothing.
    older one.
 5. Restart the server.
 
+[MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-standard-immich) gives the exact commands for each step, including the
+case where the fork image no longer starts.
+
 The fork stores its additional database information in the separate `rufh` schema and does not add entries to Immich's
 own migration list. Standard Immich can therefore start against the same database without requiring the RUFH schema.
 Your completed photographs, videos and albums remain normal Immich data.
@@ -556,7 +574,8 @@ folder of the media folder) stay behind unused. Standard Immich does not remove 
 ### Removing RUFH data completely
 
 Purge before you switch back. Once standard Immich has been upgraded to a newer release, the RUFH image may no longer
-start against that database; `./revert-to-immich.sh` then does the same clean-up without it.
+start against that database; `./revert-to-immich.sh` then does the same clean-up without it. The full procedure and its
+safety checks are in [MIGRATION.md](rufh/MIGRATION.md#rufh-rc31-8-to-standard-immich).
 
 Take a database backup first. Run the commands while the RUFH server image is still running and no application is
 uploading. `immich_server` is the default container name; use yours if you changed it.

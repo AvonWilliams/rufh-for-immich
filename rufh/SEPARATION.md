@@ -336,16 +336,17 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Twenty-one new CI files, about 3,200 lines, and no Immich workflow edited:
+Twenty-two new CI files, about 3,300 lines, and no Immich workflow edited:
 
-| Group                  | Files | Lines | Purpose                                                                                              |
-| ---------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------- |
-| Fork workflows         | 5     | 1,106 | Server and application tests, the migration and way-back checks, the release gate and the iOS build. |
-| Migration harness      | 6     | 1,791 | Upgrade, rollback and revert scenarios; API harness and its tests; static checks; job summary.                     |
-| End-to-end environment | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.                  |
-| Upstream base record   | 1     | 1     | The Immich release the branch is based on, read by CI.                                               |
-| Documentation check    | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.                          |
-| Figures check          | 1     | 216   | Fails when the report's totals tables or the README's rounded figures no longer match the code.      |
+| Group                   | Files | Lines | Purpose                                                                                              |
+| ----------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------- |
+| Fork workflows          | 5     | 1,111 | Server and application tests, the migration and way-back checks, the release gate and the iOS build. |
+| Migration harness       | 6     | 1,791 | Upgrade, rollback and revert scenarios; API harness and its tests; static checks; job summary.       |
+| End-to-end environment  | 7     | 16    | A compose override and a small geodata set so a server built on the host can start.                  |
+| Upstream base record    | 1     | 1     | The Immich release the branch is based on, read by CI.                                               |
+| Documentation check     | 1     | 98    | Fails when a Dart documentation comment is attached to another declaration.                          |
+| Migration documentation | 1     | 99    | Fails when the migration guide, its required sections or its links are missing.                      |
+| Figures check           | 1     | 216   | Fails when the report's totals tables or the README's rounded figures no longer match the code.      |
 
 The fork's workflows are self-contained: pinned action commits and scoped permissions. They need no organisation
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
@@ -360,11 +361,11 @@ Two new installation scripts, about 750 lines, are counted as source in the tota
 
 ## Documentation
 
-New files: this report, [`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md), [`CHANGELOG.md`](CHANGELOG.md),
-[`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md), [`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the
-[migration harness README](../.github/migration-check/README.md), and the [design folder](design): the README
-wordmark (light and dark), the app icon sources, the derived icon layers and the web UI icons
-([`design/web-static`](design/web-static), copied over Immich's `web/static` when the server image is built).
+New files: this report, [`MIGRATION.md`](MIGRATION.md), [`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md),
+[`CHANGELOG.md`](CHANGELOG.md), [`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md),
+[`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the [migration harness README](../.github/migration-check/README.md), and the
+[design folder](design): the README wordmark (light and dark), the app icon sources, the derived icon layers and the web
+UI icons ([`design/web-static`](design/web-static), copied over Immich's `web/static` when the server image is built).
 
 Four Immich files change:
 
