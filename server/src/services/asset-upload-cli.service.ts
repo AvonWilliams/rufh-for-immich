@@ -25,13 +25,13 @@ export class AssetUploadCliService {
     return { ...state, presentFiles: present.filter(Boolean).length };
   }
 
-  // `immich-admin rufh-purge`: removes every unfinished upload with its file, then the fork's schema. Each upload is
-  // removed under its upload lock and only when its row still exists, because a server that is still running can
-  // complete it meanwhile: the asset then owns the file. A file is deleted only when its path is inside the partials
-  // folder or the upload folder (where an older build kept it), so a bad row can never point the purge at anything
-  // else, and never when a photo uses it. Then the folders left empty in the partials folder go: a photo that an older
-  // build completed after a rollback can have its original there (the next start of this build moves it out). The old
-  // layout (fork records still in Immich's track) is refused: starting
+  // `immich-admin rufh-purge`: removes every unfinished upload with its file, then the fork's schema and the fork's
+  // settings. Each upload is removed under its upload lock and only when its row still exists, because a server that is
+  // still running can complete it meanwhile: the asset then owns the file. A file is deleted only when its path is
+  // inside the partials folder or the upload folder (where an older build kept it), so a bad row can never point the
+  // purge at anything else, and never when a photo uses it. Then the folders left empty in the partials folder go: a
+  // photo that an older build completed after a rollback can have its original there (the next start of this build
+  // moves it out). The old layout (fork records still in Immich's track) is refused: starting
   // this fork once moves it first. So is a schema that holds more than the fork's tables.
   async rufhPurge() {
     let state = await this.assetUploadRepository.getRufhState();

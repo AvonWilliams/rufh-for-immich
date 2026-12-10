@@ -92,6 +92,41 @@ export const otherRufhObjectsError = (objects: string[]) =>
       '(for a table: ALTER TABLE rufh.<name> SET SCHEMA public), then run this again.',
   );
 
+// The parts of Immich's stored configuration and metadata that only the fork writes. `rufh-purge` and
+// rufh/revert-to-immich.sh remove exactly these; every other setting is left alone. The script has the same literals;
+// rufh-schema.spec.ts fails when they drift.
+export const RUFH_SETTINGS = {
+  configSections: [
+    ['backup', 'upload'],
+    ['nightlyTasks', 'removeStaleUploads'],
+  ],
+  metadataKeys: ['rufh-release-check-state'],
+} as const;
+
+// Removes the fork's settings from Immich's system configuration. A section left empty goes too, because Immich stores
+// only what differs from its defaults (the same rule as rufh/revert-to-immich.sh). Nothing else is touched.
+export const removeRufhSettings = async (db: Kysely<any>): Promise<void> => {
+  const removals = sql.join(
+    RUFH_SETTINGS.configSections.map(([section, key]) => sql`#- ${sql.lit(`{${section},${key}}`)}`),
+    sql` `,
+  );
+  await sql`UPDATE "public"."system_metadata"
+    SET "value" = "value" ${removals}
+    WHERE "key" = 'system-config'`.execute(db);
+
+  for (const section of new Set(RUFH_SETTINGS.configSections.map(([name]) => name))) {
+    await sql`UPDATE "public"."system_metadata"
+      SET "value" = "value" - ${sql.lit(section)}
+      WHERE "key" = 'system-config' AND "value" -> ${sql.lit(section)} = '{}'::jsonb`.execute(db);
+  }
+
+  await sql`DELETE FROM "public"."system_metadata"
+    WHERE "key" IN (${sql.join(
+      RUFH_SETTINGS.metadataKeys.map((key) => sql.lit(key)),
+      sql`, `,
+    )})`.execute(db);
+};
+
 // Moves the layout of a pre-release build out of Immich's track, before Immich's migrator runs (it would otherwise
 // stop on the four recorded migrations whose files are gone). One transaction, so a crash leaves the old layout whole
 // and the next start tries again. Acts only when the fork's own rows are present, so a `public.asset_upload` that is

@@ -176,6 +176,52 @@ describe('fork schema layout', () => {
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
   });
 
+  // `rufh-purge` must leave standard Immich clean: the fork's settings go, and nothing else in the configuration does.
+  it("removes only the fork's settings when it purges", async () => {
+    const db = await getKyselyDB();
+    await runMigrations(db);
+    const config = {
+      backup: { upload: { maxAgeHours: 72 }, database: { keep: true } },
+      nightlyTasks: { removeStaleUploads: true },
+      ffmpeg: { crf: 23 },
+    };
+    await sql`INSERT INTO "system_metadata" ("key", "value")
+      VALUES ('system-config', ${sql.lit(JSON.stringify(config))}::jsonb)
+      ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`.execute(db);
+    await sql`INSERT INTO "system_metadata" ("key", "value")
+      VALUES ('rufh-release-check-state', '{"checkedAt":"2026-12-08T00:00:00.000Z"}'::jsonb)
+      ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`.execute(db);
+    const repository = new AssetUploadRepository(db, LoggingRepository.create());
+
+    await expect(repository.dropRufhSchema([])).resolves.toBe(true);
+
+    const { rows } = await sql<{ value: unknown }>`
+      SELECT "value" FROM "system_metadata" WHERE "key" = 'system-config'`.execute(db);
+    expect(rows[0].value).toEqual({
+      backup: { database: { keep: true } },
+      ffmpeg: { crf: 23 },
+    });
+    const { rows: state } = await sql<{ count: number }>`
+      SELECT count(*)::int AS "count" FROM "system_metadata" WHERE "key" = 'rufh-release-check-state'`.execute(db);
+    expect(state[0].count).toBe(0);
+  });
+
+  it('keeps the settings when the purge refuses a rufh schema that holds more than the fork', async () => {
+    const db = await getKyselyDB();
+    await runMigrations(db);
+    await sql`INSERT INTO "system_metadata" ("key", "value")
+      VALUES ('system-config', '{"backup":{"upload":{"maxAgeHours":72}}}'::jsonb)
+      ON CONFLICT ("key") DO UPDATE SET "value" = EXCLUDED."value"`.execute(db);
+    await sql`CREATE TABLE "rufh"."passkey" ("id" uuid PRIMARY KEY)`.execute(db);
+    const repository = new AssetUploadRepository(db, LoggingRepository.create());
+
+    await expect(repository.dropRufhSchema([])).rejects.toThrow(/table rufh\.passkey/);
+
+    const { rows } = await sql<{ upload: unknown }>`
+      SELECT "value" #> '{backup,upload}' AS "upload" FROM "system_metadata" WHERE "key" = 'system-config'`.execute(db);
+    expect(rows[0].upload).toEqual({ maxAgeHours: 72 });
+  });
+
   // On the old layout the unfinished uploads are still in public.asset_upload; the doctor must count them there,
   // not report none.
   it('reports the unfinished uploads of the old layout', async () => {

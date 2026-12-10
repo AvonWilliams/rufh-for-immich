@@ -573,9 +573,9 @@ Then, if you are certain:
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-This removes unfinished uploads, their files, the folders of `rufh-partial` left empty and the RUFH database schema. A
-file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and left untouched. It does
-not remove completed photographs or videos.
+This removes unfinished uploads, their files, the folders of `rufh-partial` left empty, the RUFH database schema and
+the fork's settings in Immich's configuration. A file recorded outside that folder and Immich's upload folder, or one a
+photo uses, is listed and left untouched. It does not remove completed photographs or videos.
 
 Switch back to standard Immich immediately afterwards. Until you do, the running RUFH server cannot accept resumable
 uploads, and its storage-usage job fails.

@@ -254,10 +254,11 @@ Displays what would be removed.
 immich-admin rufh-purge --yes
 ```
 
-Removes unfinished uploads, their files, the folders of `rufh-partial` left empty and the RUFH database schema. A file
-recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and left untouched. A photo that
-a server older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its original in
-`rufh-partial`; the next start of this layout moves it into Immich's upload folder.
+Removes unfinished uploads, their files, the folders of `rufh-partial` left empty, the RUFH database schema and the
+fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads` and the release-check record) from Immich's stored
+system configuration. A file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and
+left untouched. A photo that a server older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its
+original in `rufh-partial`; the next start of this layout moves it into Immich's upload folder.
 
 These operations are designed to leave completed Immich media untouched.
 
@@ -272,9 +273,9 @@ Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.s
 
 `rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
 It removes unfinished uploads, their partial files and the folders of `rufh-partial` left empty, the `rufh` schema and,
-on databases from early pre-release builds, the fork's table and migration records in Immich's own schema. It also
-removes the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`) from Immich's stored system config, so
-standard Immich does not report them as unknown keys.
+on databases from early pre-release builds, the fork's table and migration records in Immich's own schema. Like
+`rufh-purge`, it also removes the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads` and the
+release-check record) from Immich's stored system config, so standard Immich does not report them as unknown keys.
 
 ## 8. Testing as an architectural safeguard
 

@@ -47,7 +47,8 @@ export class RufhDoctorCommand extends CommandRunner {
 
 @Command({
   name: 'rufh-purge',
-  description: 'Remove everything the resumable-upload fork keeps: unfinished uploads, their files and its schema',
+  description:
+    "Remove everything the resumable-upload fork keeps: unfinished uploads, their files, its schema and its settings",
 })
 export class RufhPurgeCommand extends CommandRunner {
   constructor(private service: AssetUploadCliService) {
@@ -69,14 +70,16 @@ export class RufhPurgeCommand extends CommandRunner {
         }
         console.log(
           `Would remove ${report.uploads.length} unfinished upload(s), their ${report.presentFiles} file(s) on disk, ` +
-            'and the "rufh" schema. Finished photos and videos are not touched. Run again with --yes to do it.',
+            'the "rufh" schema and the fork\'s settings. Finished photos and videos are not touched. ' +
+            'Run again with --yes to do it.',
         );
         return;
       }
 
       const result = await this.service.rufhPurge();
       console.log(
-        `Removed ${result.uploads} unfinished upload(s), ${result.filesRemoved} file(s) and the "rufh" schema.`,
+        `Removed ${result.uploads} unfinished upload(s), ${result.filesRemoved} file(s), the "rufh" schema and the ` +
+          "fork's settings.",
       );
       console.log(
         'A fork server that is still running now fails on resumable uploads and the storage usage job: switch it to ' +

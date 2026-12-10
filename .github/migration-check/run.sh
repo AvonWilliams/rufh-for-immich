@@ -600,18 +600,44 @@ scenario_p5() {
   # Each unfinished upload left by extras is reported, with its file on disk.
   admin_expect "Unfinished uploads: [1-9][0-9]* \\(.*\\), [1-9][0-9]* with a file on disk" rufh-doctor
   admin_expect "Would remove [1-9][0-9]* unfinished upload" rufh-purge
-  local before files_before
+  local before files_before assets_before
   before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM rufh.asset_upload')
   files_before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT path FROM rufh.asset_upload')
+  assets_before=$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM asset')
+  # The fork's settings, with an unrelated setting beside them: the purge must remove only the fork's. The release
+  # check's record is in `system_metadata` too.
+  docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
+    VALUES ('system-config', '{\"backup\":{\"upload\":{\"maxAgeHours\":72},\"database\":{\"keep\":true}},\"nightlyTasks\":{\"removeStaleUploads\":true},\"ffmpeg\":{\"crf\":23}}'::jsonb)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+  docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
+    VALUES ('rufh-release-check-state', '{\"checkedAt\": \"2026-12-08T00:00:00.000Z\"}'::jsonb)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
   fp p5-before
   docker exec "$DB" psql -U postgres -d immich -q -c 'CREATE TABLE rufh.migtest_not_the_forks (id int)'
   admin_expect "table rufh.migtest_not_the_forks" rufh-purge --yes
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT (value #> '{backup,upload}' IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM system_metadata WHERE key = 'rufh-release-check-state')
+    FROM system_metadata WHERE key = 'system-config'" | grep -qx t \
+    || { echo "P5 FAIL: the refused purge changed the fork settings" >&2; exit 3; }
   docker exec "$DB" psql -U postgres -d immich -q -c 'DROP TABLE rufh.migtest_not_the_forks'
   fp p5-other
   $PY compare --before p5-before --after p5-other --verdict identical
   admin_expect "Removed $before unfinished upload" rufh-purge --yes
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL" | grep -qx t \
     || { echo "P5 FAIL: the rufh schema is still there after the purge" >&2; exit 3; }
+  # Only the fork's settings go; an unrelated key in the same sections stays, and a section left empty goes.
+  docker exec "$DB" psql -U postgres -d immich -At -c "SELECT
+    value #> '{backup,upload}' IS NULL
+    AND value #> '{nightlyTasks,removeStaleUploads}' IS NULL
+    AND value #> '{backup,database}' = '{\"keep\": true}'::jsonb
+    AND value #> '{ffmpeg,crf}' = '23'::jsonb
+    FROM system_metadata WHERE key = 'system-config'" | grep -qx t \
+    || { echo "P5 FAIL: the purge did not remove only the fork settings" >&2; exit 3; }
+  [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT count(*) FROM system_metadata
+    WHERE key = 'rufh-release-check-state'")" = 0 ] \
+    || { echo "P5 FAIL: the release-check record is still there after the purge" >&2; exit 3; }
+  [ "$(docker exec "$DB" psql -U postgres -d immich -At -c 'SELECT count(*) FROM asset')" = "$assets_before" ] \
+    || { echo "P5 FAIL: the purge changed the finished assets" >&2; exit 3; }
   for f in $files_before; do
     if docker exec "$SERVER" test -e "$f"; then echo "P5 FAIL: $f still on disk after the purge" >&2; exit 3; fi
   done
@@ -623,6 +649,11 @@ scenario_p5() {
   log "stock starts after the purge, and the fork recreates its schema"
   swap "$STOCK"
   stock_clean
+  if docker logs "$SERVER" 2>&1 | grep -q "Unknown keys found"; then
+    echo "P5 FAIL: stock Immich reported unknown settings after the purge" >&2
+    docker logs "$SERVER" 2>&1 | grep "Unknown keys found" >&2
+    exit 3
+  fi
   swap "$TARGET_IMAGE"
   expect_layout new
   $PY smoke --url "$BASE"

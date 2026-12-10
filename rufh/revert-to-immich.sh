@@ -282,7 +282,8 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;"
 fi
-# Immich stores only the settings that differ from its defaults, so a section left empty goes too.
+# Immich stores only the settings that differ from its defaults, so a section left empty goes too. The settings are the
+# same ones `rufh-purge` removes (server/src/utils/rufh-schema.ts); rufh-schema.spec.ts keeps the two in step.
 settings_sql="UPDATE public.system_metadata SET value = value #- '{backup,upload}' #- '{nightlyTasks,removeStaleUploads}'
   WHERE key = 'system-config';
 UPDATE public.system_metadata SET value = value - 'backup' WHERE key = 'system-config' AND value -> 'backup' = '{}';
