@@ -710,7 +710,7 @@ The first fork commit contains that work, reapplied onto Immich v3.4.2 with conf
 design and implementation belongs to mertalev.
 
 
-**Improvements from independent reviews**
+## Improvements from independent reviews
 
 After a few independent reviews of the project, we identified several areas where we could strengthen installation security, data preservation, recovery, and long-term maintainability. We’re working on the following improvements for the next release.
 
