@@ -708,3 +708,24 @@ The original resumable server implementation is the work of mertalev, developed 
 
 The first fork commit contains that work, reapplied onto Immich v3.4.2 with conflicts resolved. Credit for the original
 design and implementation belongs to mertalev.
+
+
+**Improvements from independent reviews**
+
+After a few independent reviews of the project, we identified several areas where we could strengthen installation security, data preservation, recovery, and long-term maintainability. We’re working on the following improvements for the next release.
+
+**Planned features and improvements**
+
+**Verified installation and software supply chain** — Add cryptographic verification of release metadata, container images, build provenance, and Android packages so installed artifacts can be traced back to the intended source and release process.
+
+**Hardened backup protection** — Enforce stricter permissions, atomic backup creation, symlink protection, and disk-space checks to better safeguard database backups and recovery manifests.
+
+**Dependency compatibility and installation recovery** — Validate resolved Docker Compose dependencies before installation, and add safe automatic recovery if an upgraded server fails to start.
+
+**Non-destructive uninstallation** — By default, preserve unfinished uploads and their associated database state when uninstalling RUFH. Permanent removal will require an explicit opt-in.
+
+**Post-restore media recovery** — Detect original media files that may have been uploaded after a database backup, and provide clear recovery procedures so users can restore assets after a database restore.
+
+**Expanded recovery and security documentation** — Split installation, security, architecture, and recovery guidance into separate documents, with clearer explanations of limitations, trust verification, and data recovery.
+
+These improvements are being developed and tested independently. They won’t be available until they’re finished and included in a published release.
