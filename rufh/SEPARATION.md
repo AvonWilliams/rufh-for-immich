@@ -70,13 +70,13 @@ little whenever the code or documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43 | 8,846 | 30 | +363 / −74 | 96.1% |
+| Source    | 43 | 8,849 | 30 | +363 / −74 | 96.1% |
 | Tests     | 44 | 21,880 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
-| CI        | 26 | 4,513 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,820 | 4 | +273 / −258 | 93.3% |
+| CI        | 26 | 4,579 | 0 | +0 / −0 | 100.0% |
+| Docs      | 29 | 3,843 | 4 | +273 / −258 | 93.4% |
 | Config    | 5         | 40                 | 90                   | +207 / −176                   | 16.2%                             |
-| **All**   | **148** | **39,377** | **137** | **+1,067 / −560** | **97.4%** |
+| **All**   | **148** | **39,469** | **137** | **+1,067 / −560** | **97.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -92,10 +92,10 @@ The same totals by area, to show that they add up:
 | Web application         | 6 | 179 | 9 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
-| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,835 (1,322 counted as source above) | 0 |
-| Documentation           | 29 | 3,820 | 4 |
+| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,904 (1,325 counted as source above) | 0 |
+| Documentation           | 29 | 3,843 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **148** | **39,377** | **137** |
+| **All**                 | **148** | **39,469** | **137** |
 
 ## Server
 
