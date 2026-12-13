@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Fast unit test suite for rufh/rufh-setup.sh using stubbed docker and curl binaries.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SETUP="$ROOT/rufh/rufh-setup.sh"
+DIGEST="sha256:$(printf 'a%.0s' {1..64})"
+PINNED="ghcr.io/avonwilliams/rufh-for-immich-server@$DIGEST"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+BIN="$TMP/bin"; mkdir -p "$BIN"
+PASS=0 FAIL=0
+
+cat > "$BIN/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${STUB_CURL_BODY:-}"
+EOF
+chmod +x "$BIN/curl"
+
+cat > "$BIN/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${STUB_STATE:?}
+log() { printf '%s\n' "$*" >> "$state/calls.log"; }
+case "${1:-}" in
+  compose)
+    shift; dir="$PWD"; main_only=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project-directory) dir=$2; shift 2 ;;
+        -f) main_only=1; shift 2 ;;
+        *) break ;;
+      esac
+    done
+    case "${1:-}" in
+      version) echo "Docker Compose version v2.29.0" ;;
+      config)
+        shift
+        if [ "${1:-}" = -q ]; then exit 0
+        elif [ "${1:-}" = --services ]; then printf 'immich-server\nimmich-machine-learning\nredis\ndatabase\n'
+        elif [ $# -gt 0 ]; then echo "config accepts 0 args" >&2; exit 1
+        else
+          srv_img=${STUB_STOCK_IMG:-ghcr.io/immich-app/immich-server:v2.5.6}
+          if [ "$main_only" = 0 ] && [ -f "$dir/docker-compose.override.yml" ]; then
+            oimg=$(awk '/image:/ {print $2; exit}' "$dir/docker-compose.override.yml")
+            [ -n "$oimg" ] && srv_img=$oimg
+          fi
+          printf 'services:\n  immich-server:\n    image: %s\n    volumes:\n      - type: bind\n        source: %s\n        target: /data\n  immich-machine-learning:\n    image: %s\n  redis:\n    image: %s\n  database:\n    image: %s\n' \
+            "$srv_img" "${STUB_MEDIA_DIR:-$dir/library}" \
+            "${STUB_ML_IMG:-ghcr.io/immich-app/immich-machine-learning:v2.5.6}" \
+            "${STUB_REDIS_IMG:-docker.io/valkey/valkey:8}" \
+            "${STUB_PG_IMG:-ghcr.io/immich-app/postgres:14-vectorchord0.3.0}"
+        fi ;;
+      stop) log "compose stop $*"; touch "$state/stopped" ;;
+      up)
+        log "compose up $*"; rm -f "$state/stopped"
+        c=$(cat "$state/up_count" 2>/dev/null || echo 0); echo $((c + 1)) > "$state/up_count" ;;
+      ps)
+        shift; all=0; [ "${1:-}" = -aq ] && all=1; shift
+        if [ "${1:-}" = database ]; then echo "db_cid"
+        elif [ "$all" = 1 ] || [ ! -f "$state/stopped" ]; then echo "srv_cid"; fi ;;
+      logs) echo "stub log line" ;;
+    esac ;;
+  inspect)
+    fmt=''; [ "${2:-}" = -f ] || [ "${2:-}" = --format ] && fmt=$3
+    target=${*: -1}
+    case "$fmt" in
+      '{{.Name}}') [ "$target" = db_cid ] && echo "/immich_postgres" || echo "/immich_server" ;;
+      *oneoff*) echo "false" ;;
+      *RestartCount*)
+        c=$(cat "$state/up_count" 2>/dev/null || echo 0)
+        if [ "${STUB_HEALTH:-healthy}" = unhealthy_once ]; then [ "$c" -eq 1 ] && echo "unhealthy 0" || echo "healthy 0"
+        else echo "${STUB_HEALTH:-healthy} 0"; fi ;;
+      *State.Health*) echo "${STUB_HEALTH:-healthy}" ;;
+      *Config.Image*) echo "stub-pg" ;;
+      *Config.Env*) echo "IMMICH_MEDIA_LOCATION=/data" ;;
+      *Mounts*) echo "/data|${STUB_MEDIA_DIR:-/tmp}" ;;
+      *Image*) echo "${STUB_CONTAINER_IMG_ID:-sha256:targetid}" ;;
+      *) echo "{}" ;;
+    esac ;;
+  image)
+    shift 2; fmt=''; [ "${1:-}" = -f ] || [ "${1:-}" = --format ] && { fmt=$2; shift 2; }
+    ref=${1:-}
+    case "$fmt" in
+      *RepoDigests*)
+        [ "${STUB_BAD_DIGEST:-0}" = 1 ] && echo "ghcr.io/other@sha256:$(printf '0%.0s' {1..64})" || printf '%s\n' "${STUB_REPO_DIGEST:-$ref}" ;;
+      *Id*) [[ "$ref" == *rufh* ]] && echo "sha256:targetid" || echo "sha256:stockid" ;;
+      *) echo "ok" ;;
+    esac ;;
+  pull) log "pull $*" ;;
+  run)
+    img=''; cmd=''
+    for a in "$@"; do [[ "$a" == *immich* || "$a" == *rufh* ]] && img=$a; done
+    cmd=${*: -1}
+    case "$cmd" in
+      *asset-upload.controller.js*) [[ "$img" == *rufh* ]] ;;
+      *package.json*) [[ "$img" == *rufh* ]] && echo "${STUB_FORK_VER:-2.5.6}" || echo "${STUB_STOCK_VER:-2.5.6}" ;;
+      *) exit 0 ;;
+    esac ;;
+  exec)
+    shift; [ "${1:-}" = -i ] && shift; shift
+    tool=${1:-}; shift
+    case "$tool" in
+      pg_dump) log "pg_dump $*"; printf 'PGDMP-stub-archive\n' ;;
+      pg_restore)
+        log "pg_restore $*"
+        if [[ " $* " == *" --list "* ]]; then grep -q '^PGDMP'
+        else cat >/dev/null; fi ;;
+      psql)
+        sql=''; while [ $# -gt 0 ]; do [ "$1" = -c ] && { sql=$2; break; }; shift; done
+        if [ -z "$sql" ]; then
+          body=$(cat); [[ "$body" == *"DROP SCHEMA IF EXISTS rufh"* ]] && touch "$state/rufh_dropped"; exit 0
+        fi
+        case "$sql" in
+          "SELECT 1") echo 1 ;;
+          *pg_depend*) ;;
+          *"|| ' ' ||"*) [ -f "$state/rufh_dropped" ] && echo "0 false false false false" || echo "0 false true true false" ;;
+          *"to_regclass('public.kysely_migrations') IS NOT NULL"*) echo t ;;
+          *pg_database_size*) echo 1048576 ;;
+          *pg_stat_activity*) echo "${STUB_DB_CONNS:-0}" ;;
+          *version_history*) echo "${STUB_DB_VER:-2.5.6}" ;;
+          *"to_regclass('rufh.asset_upload') IS NOT NULL"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && echo t || echo f ;;
+          *"FROM rufh.asset_upload"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && printf '%s\n' "$STUB_ACTIVE_RUFH" ;;
+          *originalPath*) if [ -n "${STUB_OWNED_PATHS:-}" ]; then printf '%s\n' "$STUB_OWNED_PATHS"; fi ;;
+          *kysely_migrations*system_metadata*) [ -f "$state/rufh_dropped" ] && echo 0 || echo 1 ;;
+          *to_regnamespace*int*) [ "${STUB_HAD_RUFH:-1}" = 0 ] && echo 0 || { [ -f "$state/rufh_dropped" ] && echo 0 || echo 1; } ;;
+          *to_regnamespace*) [ -f "$state/rufh_dropped" ] && echo f || echo t ;;
+          *DROP\ SCHEMA*) log "drop_rufh_schema"; touch "$state/rufh_dropped" ;;
+          *) ;;
+        esac ;;
+      sh) echo "${STUB_RUN_VER:-2.5.6}" ;;
+    esac ;;
+esac
+EOF
+chmod +x "$BIN/docker"
+
+export PATH="$BIN:$PATH" RUFH_POLL_SLEEP=0 RUFH_QUIESCE_TIMEOUT=2
+
+mkcase() {
+  local d="$TMP/$1"
+  mkdir -p "$d/library/rufh-partial" "$d/state"
+  printf 'services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v2.5.6\n' > "$d/docker-compose.yml"
+  printf 'DB_USERNAME=postgres\nDB_DATABASE_NAME=immich\nUPLOAD_LOCATION=%s/library\n' "$d" > "$d/.env"
+  printf '%s' "$d"
+}
+
+assert_ok() { local name=$1; shift; if "$@" >"$TMP/out" 2>&1; then PASS=$((PASS+1)); echo "PASS: $name"; else FAIL=$((FAIL+1)); echo "FAIL: $name"; cat "$TMP/out"; fi; }
+assert_fail() {
+  local name=$1 pat=$2; shift 2
+  if "$@" >"$TMP/out" 2>&1; then FAIL=$((FAIL+1)); echo "FAIL (expected failure): $name"; cat "$TMP/out"
+  elif grep -Eq "$pat" "$TMP/out"; then PASS=$((PASS+1)); echo "PASS: $name"
+  else FAIL=$((FAIL+1)); echo "FAIL (missing /$pat/): $name"; cat "$TMP/out"; fi
+}
+
+# 1. CLI help & unknown flag/subcommand refusal
+assert_ok "1a: --help exits 0" "$SETUP" --help
+assert_fail "1b: unknown flag refused" "unknown argument" "$SETUP" --bogus-flag
+assert_fail "1c: unknown subcommand refused" "unknown argument" "$SETUP" bogus-cmd
+
+# 2. Digest validation: unpinned --image refused; --digest-file/--digest/--tag accepted; RepoDigest mismatch refused
+d=$(mkcase t2)
+assert_fail "2a: unpinned --image refused" "digest-pinned" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --image "ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34"
+printf '%s\n' "$DIGEST" > "$d/rufh.digest"
+assert_ok "2b: --digest-file accepted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --digest-file "$d/rufh.digest"
+assert_ok "2c: --digest accepted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "2d: --tag downloads digest via curl" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+assert_fail "2e: RepoDigest mismatch refused" "RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_BAD_DIGEST=1 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "2f: tag+digest ref normalized in RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_REPO_DIGEST="$PINNED" "$SETUP" install --yes --compose-dir "$d" --image "ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34@$DIGEST"
+d2o=$(mkcase t2ovr); echo "services: {}" > "$d2o/docker-compose.override.yml"
+assert_fail "2g: non-rufh override refused" "not written by this script" env STUB_STATE="$d2o/state" STUB_MEDIA_DIR="$d2o/library" "$SETUP" install --yes --compose-dir "$d2o" --digest "$DIGEST"
+
+# 3. Version guards: install running > fork base refused; downgrade stock < base refused
+d=$(mkcase t3)
+assert_fail "3a: install refuses running > fork base" "newer than fork base" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.6.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_fail "3b: downgrade refuses stock < base" "older than database/fork base" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_DB_VER=2.6.0 STUB_STOCK_VER=2.5.6 "$SETUP" downgrade --yes --compose-dir "$d"
+
+# 4. Dependency guard: PG <14 refused; PG 15/16/17 warns and succeeds; unknown warns
+d=$(mkcase t4)
+assert_fail "4a: PG <14 refused" "PostgreSQL 13.*unsupported" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_PG_IMG="postgres:13" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "4b: PG 16 warns and succeeds" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_PG_IMG="postgres:16-alpine" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+grep -q "WARN: PostgreSQL 16" "$TMP/out" && PASS=$((PASS+1)) && echo "PASS: 4b warning emitted" || { FAIL=$((FAIL+1)); echo "FAIL: 4b missing PG16 warn"; }
+assert_ok "4c: unknown PG warns and succeeds" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_PG_IMG="postgres:latest" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+grep -q "WARN: could not determine PostgreSQL major" "$TMP/out" && PASS=$((PASS+1)) && echo "PASS: 4c unknown PG warning emitted" || { FAIL=$((FAIL+1)); echo "FAIL: 4c missing unknown warn"; }
+assert_fail "4d: Redis <6 refused" "Redis 5.*unsupported" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_REDIS_IMG="redis:5-alpine" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+
+# 5. Backup permissions (0700/0600) & symlink refusal on rufh-backups
+d=$(mkcase t5)
+assert_ok "5a: backup creates snapshot" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" backup --yes --compose-dir "$d"
+snap=$(find "$d/rufh-backups" -maxdepth 1 -type d -name 'snapshot-backup-*' | head -1)
+assert_ok "5b: permissions 0700/0600" bash -c '[ "$(stat -c %a "'"$d/rufh-backups"'")" = 700 ] && [ "$(stat -c %a "'"$snap"'")" = 700 ] && [ "$(stat -c %a "'"$snap/database.dump"'")" = 600 ] && [ "$(stat -c %a "'"$snap/snapshot.meta"'")" = 600 ]'
+d5s=$(mkcase t5sym); ln -s /tmp "$d5s/rufh-backups"
+assert_fail "5c: symlink rufh-backups refused" "refusing symlink" env STUB_STATE="$d5s/state" STUB_MEDIA_DIR="$d5s/library" "$SETUP" backup --yes --compose-dir "$d5s"
+assert_ok "5d: compose stop precedes pg_dump" awk '/^compose stop/{s=NR} /^pg_dump/{d=NR} END{exit !(s>0 && d>s)}' "$d/state/calls.log"
+assert_fail "5e: active DB connections refuse snapshot" "did not quiesce" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_DB_CONNS=2 "$SETUP" backup --yes --compose-dir "$d"
+
+# 6. flock lock contention refused
+d=$(mkcase t6); mkdir -m 0700 "$d/rufh-backups"; : > "$d/rufh-backups/.rufh-setup.lock"
+assert_fail "6: flock contention refused" "already running" flock "$d/rufh-backups/.rufh-setup.lock" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" backup --yes --compose-dir "$d"
+
+# 7. restore rejects corrupt .sha256 and mismatched DB_NAME, accepts valid dump path
+d=$(mkcase t7)
+env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" backup --yes --compose-dir "$d" >/dev/null 2>&1
+snap=$(find "$d/rufh-backups" -maxdepth 1 -type d -name 'snapshot-backup-*' | head -1)
+cp -a "$snap" "$d/snap-bad-hash"; printf 'corrupt' >> "$d/snap-bad-hash/database.dump"
+assert_fail "7a: restore rejects corrupt sha256" "checksum verification failed" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" restore --yes --compose-dir "$d" --backup "$d/snap-bad-hash"
+cp -a "$snap" "$d/snap-bad-db"; sed -i 's/^DB_NAME=.*/DB_NAME=otherdb/' "$d/snap-bad-db/snapshot.meta"
+assert_fail "7b: restore rejects mismatched DB_NAME" "does not match" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" restore --yes --compose-dir "$d" --backup "$d/snap-bad-db"
+assert_ok "7c: restore accepts database.dump path" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" restore --yes --compose-dir "$d" --backup "$snap/database.dump"
+ln -s "$snap" "$d/sym-snap"
+assert_fail "7d: restore refuses symlink backup (with slash)" "refusing symlink" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" restore --yes --compose-dir "$d" --backup "$d/sym-snap/"
+assert_fail "7e: restore refuses mismatched stock image" "does not match snapshot image" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_IMG="ghcr.io/immich-app/immich-server:v2.6.0" "$SETUP" restore --yes --compose-dir "$d" --backup "$snap"
+
+# 8. install & downgrade health failures trigger automatic pg_restore + override rollback
+d=$(mkcase t8)
+assert_fail "8a: install health failure rolls back" "automatic recovery" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_HAD_RUFH=0 STUB_HEALTH=unhealthy_once "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "8b: drop_rufh precedes pg_restore and override removed" bash -c 'awk "/^drop_rufh_schema/{r=NR} /^pg_restore --clean/{p=NR} END{exit !(r>0 && p>r)}" "'"$d/state/calls.log"'" && [ ! -e "'"$d/docker-compose.override.yml"'" ] && [ ! -e "'"$d/rufh-backups/.in-progress"'" ]'
+d8d=$(mkcase t8down)
+printf '# rufh-setup: test\nservices:\n  immich-server:\n    image: %s\n' "$PINNED" > "$d8d/docker-compose.override.yml"
+assert_fail "8c: downgrade health failure rolls back" "automatic recovery" env STUB_STATE="$d8d/state" STUB_MEDIA_DIR="$d8d/library" STUB_HEALTH=unhealthy_once "$SETUP" downgrade --yes --compose-dir "$d8d"
+assert_ok "8d: downgrade rollback restored override" grep -q "$PINNED" "$d8d/docker-compose.override.yml"
+
+# 9. downgrade keeps rufh-partial files, prints count/size and exact purge-partials command
+d=$(mkcase t9)
+printf '# rufh-setup: test\nservices:\n  immich-server:\n    image: %s\n' "$PINNED" > "$d/docker-compose.override.yml"
+printf 'hello-partial' > "$d/library/rufh-partial/u1.part"
+assert_ok "9a: downgrade succeeds and reports partials" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" downgrade --yes --compose-dir "$d"
+cp "$TMP/out" "$d/downgrade.out"
+assert_ok "9b: partial kept & purge-partials printed" bash -c '[ -f "'"$d/library/rufh-partial/u1.part"'" ] && grep -q "Files: 1 (13 B)" "'"$d/downgrade.out"'" && grep -q "purge-partials --compose-dir \"'"$d"'\"" "'"$d/downgrade.out"'"'
+
+# 10. purge-partials deletes only unowned partial files (and status smoke check)
+d=$(mkcase t10)
+mkdir -p "$d/library/rufh-partial/sub"
+printf 'owned' > "$d/library/rufh-partial/keep.part"
+printf 'active' > "$d/library/rufh-partial/active.part"
+printf 'orphan' > "$d/library/rufh-partial/sub/drop.part"
+assert_ok "10a: purge-partials runs" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_OWNED_PATHS="/data/rufh-partial/keep.part" STUB_ACTIVE_RUFH="/data/rufh-partial/active.part" "$SETUP" purge-partials --yes --compose-dir "$d"
+assert_ok "10b: owned & active kept, unowned & empty dir deleted" bash -c '[ -f "'"$d/library/rufh-partial/keep.part"'" ] && [ -f "'"$d/library/rufh-partial/active.part"'" ] && [ ! -e "'"$d/library/rufh-partial/sub/drop.part"'" ] && [ ! -d "'"$d/library/rufh-partial/sub"'" ]'
+assert_ok "10c: status read-only smoke check" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" status --compose-dir "$d"
+d10s=$(mkcase t10sym); rmdir "$d10s/library/rufh-partial"; ln -s /tmp "$d10s/library/rufh-partial"
+assert_fail "10d: purge-partials refuses symlink rufh-partial" "refusing symlink" env STUB_STATE="$d10s/state" STUB_MEDIA_DIR="$d10s/library" "$SETUP" purge-partials --yes --compose-dir "$d10s"
+
+echo "Summary: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

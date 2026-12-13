@@ -1,152 +1,99 @@
 #!/usr/bin/env bash
-# Installs or removes the RUFH fork on an Immich Docker Compose installation. Run it on the Docker host, from the folder
-# that holds Immich's docker-compose.yml and .env.
+# Deploy, back up, restore, or remove the RUFH fork on an Immich Docker Compose setup.
+# Run on the Docker host from the folder containing docker-compose.yml (or compose.yaml) and .env.
 #
-#   rufh/rufh-setup.sh                      asks what to do
-#   rufh/rufh-setup.sh status               shows which server runs and what the fork has in the database
-#   rufh/rufh-setup.sh install --tag TAG    backs up the database, then switches the server to the fork's release TAG
-#   rufh/rufh-setup.sh uninstall            backs up the database, stops the server, removes everything the fork added
-#                                           (rufh/revert-to-immich.sh) and starts standard Immich again
-#
-# Install writes one file next to your docker-compose.yml, docker-compose.override.yml (or compose.override.yaml), that
-# sets the server image. Your own compose file and .env are not changed. Uninstall renames that file away.
+# Usage:
+#   rufh/rufh-setup.sh                               interactive menu
+#   rufh/rufh-setup.sh status                        show server, database, partial files, and backups
+#   rufh/rufh-setup.sh backup                        stop services, take atomic DB snapshot, restart
+#   rufh/rufh-setup.sh install --tag rufh-v34        pin by digest, snapshot, install/upgrade RUFH
+#   rufh/rufh-setup.sh downgrade                     snapshot, strip RUFH DB objects, start standard Immich
+#   rufh/rufh-setup.sh uninstall                     alias for downgrade
+#   rufh/rufh-setup.sh restore --backup PATH         validate snapshot, restore DB and compose override
+#   rufh/rufh-setup.sh purge-partials                delete unowned partial upload files in rufh-partial
 #
 # Options:
-#   --tag TAG              the fork release to install, for example rufh-v30
-#   --image REF            the full image to install instead of --tag
-#   --yes                  do not ask before each step
-#   --no-backup            skip the database backup (not recommended)
-#   --compose-dir DIR      the folder with docker-compose.yml and .env (default: the current folder)
-#   --server-service NAME  the server's service name (default immich-server)
-#   --db-service NAME      the database's service name (default database)
+#   --tag TAG              release tag (rufh-v<N>); downloads digest unless --digest/--digest-file set
+#   --digest sha256:<hex>  pin ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64hex> directly
+#   --digest-file FILE     read <repo>@sha256:<64hex> or sha256:<64hex> from local file
+#   --image REF            digest-pinned image ref (<repo>@sha256:<64hex>; unpinned tags refused)
+#   --backup PATH          snapshot directory or database.dump inside it (for restore)
+#   --yes                  non-interactive; skip confirmation prompts
+#   --compose-dir DIR      directory with compose file and .env (default: $PWD)
+#   --server-service NAME  server Compose service name (default: immich-server)
+#   --db-service NAME      database Compose service name (default: database)
+#   -h, --help             show this help and exit
 
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPOSITORY=ghcr.io/avonwilliams/rufh-for-immich-server
+RELEASE_BASE_URL=https://github.com/AvonWilliams/rufh-for-immich/releases/download
 MARKER='# rufh-setup:'
-ACTION=
-TAG=
-IMAGE=
-YES=0
-BACKUP=1
-DIR=$PWD
-SERVER_SVC=immich-server
-DB_SVC=database
+DIGEST_RE='^sha256:[0-9a-f]{64}$'
+PINNED_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
+
+ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' YES=0
+DIR=$PWD SERVER_SVC=immich-server DB_SVC=database
+MAIN='' OVERRIDE='' ENV_FILE='' BACKUPS_DIR='' LOCK_FILE='' IN_PROGRESS_FILE=''
+DB_USER=postgres DB_NAME=immich DB_CONTAINER='' RUNNING_VERSION=''
+TARGET_IMAGE='' TARGET_IMAGE_ID='' SNAPSHOT_DIR='' VALIDATED_SNAPSHOT_DIR=''
+POLL_SLEEP=${RUFH_POLL_SLEEP:-5}
+QUIESCE_TIMEOUT=${RUFH_QUIESCE_TIMEOUT:-30}
+TMP_PATHS=()
 
 die() { echo "STOP: $*" >&2; exit 1; }
+warn() { echo "WARN: $*" >&2; }
 say() { printf '\n== %s\n' "$*"; }
+register_tmp() { TMP_PATHS+=("$1"); }
+cleanup() { local rc=$? p; for p in "${TMP_PATHS[@]:-}"; do if [ -n "$p" ]; then rm -rf "$p"; fi; done; return "$rc"; }
+trap cleanup EXIT
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    install|uninstall|status) ACTION=$1 ;;
-    --tag) TAG=${2:?}; shift ;;
-    --image) IMAGE=${2:?}; shift ;;
+    install|downgrade|uninstall|backup|restore|status|purge-partials)
+      [ -z "$ACTION" ] || die "multiple subcommands given: $ACTION and $1"; ACTION=$1 ;;
+    --tag) [ $# -ge 2 ] || die "--tag requires a value"; TAG=$2; shift ;;
+    --digest) [ $# -ge 2 ] || die "--digest requires a value"; DIGEST=$2; shift ;;
+    --digest-file) [ $# -ge 2 ] || die "--digest-file requires a value"; DIGEST_FILE=$2; shift ;;
+    --image) [ $# -ge 2 ] || die "--image requires a value"; IMAGE=$2; shift ;;
+    --backup) [ $# -ge 2 ] || die "--backup requires a value"; BACKUP_PATH=$2; shift ;;
     --yes) YES=1 ;;
-    --no-backup) BACKUP=0 ;;
-    --compose-dir) DIR=${2:?}; shift ;;
-    --server-service) SERVER_SVC=${2:?}; shift ;;
-    --db-service) DB_SVC=${2:?}; shift ;;
+    --compose-dir) [ $# -ge 2 ] || die "--compose-dir requires a value"; DIR=$2; shift ;;
+    --server-service) [ $# -ge 2 ] || die "--server-service requires a value"; SERVER_SVC=$2; shift ;;
+    --db-service) [ $# -ge 2 ] || die "--db-service requires a value"; DB_SVC=$2; shift ;;
     -h|--help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
   shift
 done
 
+[ -d "$DIR" ] || die "compose directory does not exist: $DIR"
 DIR=$(cd "$DIR" && pwd)
-dc() { docker compose --project-directory "$DIR" "$@"; }
+BACKUPS_DIR="$DIR/rufh-backups"
+LOCK_FILE="$BACKUPS_DIR/.rufh-setup.lock"
+IN_PROGRESS_FILE="$BACKUPS_DIR/.in-progress"
+
+dc() { docker compose --project-directory "$DIR" "$@" 9>&-; }
 
 confirm() {
   [ "$YES" = 1 ] && return 0
+  [ -r /dev/tty ] || die "no TTY available; pass --yes"
   local answer
   read -r -p "$1 [y/N] " answer < /dev/tty
-  case "$answer" in y|Y|yes|YES) return 0 ;; *) echo "Stopped; nothing more was changed."; exit 1 ;; esac
+  case "$answer" in y|Y|yes|YES) return 0 ;; *) echo "Aborted; no further changes were made."; exit 1 ;; esac
 }
 
-# The compose file Docker Compose loads by default, and the override file it loads beside it.
-MAIN=
-for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
-  if [ -f "$DIR/$name" ]; then MAIN=$DIR/$name; break; fi
-done
-[ -n "$MAIN" ] || die "no docker-compose.yml in $DIR (use --compose-dir)"
-main_name=$(basename "$MAIN")
-OVERRIDE=$DIR/${main_name%.*}.override.${main_name##*.}
-ENV_FILE=$DIR/.env
-ours() { [ -f "$OVERRIDE" ] && head -1 "$OVERRIDE" | grep -q "^$MARKER"; }
-
-docker compose version >/dev/null 2>&1 || die "Docker Compose v2 (docker compose) is needed"
-dc config -q >/dev/null || die "docker compose cannot read the configuration in $DIR"
-
-container() { # the running container of a service, by name
-  local id
-  id=$(dc ps -q "$1" 2>/dev/null | head -1)  # running containers only
-  [ -n "$id" ] && docker inspect -f '{{.Name}}' "$id" | sed 's|^/||'
-}
-# The image of the server service in the resolved configuration (config --images also lists its dependencies).
-service_image() {
-  awk -v svc="  $SERVER_SVC:" '
-    $0 == svc { inside = 1; next }
-    inside && /^  [^ ]/ { exit }
-    inside && /^    image: / { sub(/^    image: /, ""); gsub(/"/, ""); print; exit }'
-}
-configured_image() { dc config "$SERVER_SVC" 2>/dev/null | service_image; }
-main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config "$SERVER_SVC" 2>/dev/null | service_image; }
-# The server's own container: the running one, else the service's stopped one. Never a one-off left by
-# `docker compose run`, which may mount different storage.
-server_container() {
-  local candidate
-  for candidate in $(dc ps -q "$SERVER_SVC" 2>/dev/null) $(dc ps -aq "$SERVER_SVC" 2>/dev/null); do
-    case "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate")" in
-      [Tt]rue) ;;
-      *) printf '%s' "$candidate"; return ;;
-    esac
-  done
+fmt_bytes() {
+  awk -v b="${1:-0}" 'BEGIN {
+    if (b >= 1073741824) printf "%.2f GiB", b / 1073741824
+    else if (b >= 1048576) printf "%.2f MiB", b / 1048576
+    else if (b >= 1024) printf "%.1f KiB", b / 1024
+    else printf "%d B", b
+  }'
 }
 
-# "<host folder or volume>|<folder in the container>" of the server's media mount. Read from the server's container
-# when there is one (it names a volume by its real name), otherwise from the resolved configuration.
-media_mount() {
-  local id media mount
-  id=$(server_container)
-  if [ -n "$id" ]; then
-    media=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id" | sed -n 's/^IMMICH_MEDIA_LOCATION=//p' | tail -1)
-    mount=$(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{println}}{{end}}' "$id" \
-      | awk -F'|' -v media="${media%/}" '
-          (media != "" && $1 == media) || (media == "" && ($1 == "/data" || $1 == "/usr/src/app/upload")) { print $2 "|" $1; exit }')
-    if [ -n "$mount" ]; then printf '%s\n' "$mount"; return; fi
-  fi
-  # The configuration names a volume by its key; its real name is under the top-level volumes.
-  mount=$(dc config "$SERVER_SVC" 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
-    $0 == svc { inside = 1; next }
-    inside && /^  [^ ]/ { inside = 0 }
-    inside && /^ +IMMICH_MEDIA_LOCATION: / { sub(/^ +IMMICH_MEDIA_LOCATION: /, ""); gsub(/"/, ""); media = $0 }
-    inside && /^ +source: / { sub(/^ +source: /, ""); gsub(/"/, ""); source = $0 }
-    inside && /^ +target: / { sub(/^ +target: /, ""); gsub(/"/, ""); n++; src[n] = source; dst[n] = $0 }
-    END {
-      for (i = 1; i <= n; i++) if ((media != "" && dst[i] == media) || (media == "" && (dst[i] == "/data" || dst[i] == "/usr/src/app/upload"))) {
-        print src[i] "|" dst[i]; exit
-      }
-    }')
-  [ -n "$mount" ] || return 0
-  local source=${mount%%|*} name
-  if [ "${source#/}" = "$source" ]; then
-    name=$(dc config 2>/dev/null | awk -v key="  $source:" '
-      /^volumes:/ { top = 1; next }
-      /^[^ ]/ { top = 0 }
-      top && $0 == key { found = 1; next }
-      top && found && /^  [^ ]/ { exit }
-      top && found && /^    name: / { sub(/^    name: /, ""); gsub(/"/, ""); print; exit }')
-    [ -n "$name" ] && source=$name
-  fi
-  printf '%s|%s\n' "$source" "${mount#*|}"
-}
-image_version() { # the Immich version an image is built from
-  docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"
-}
-is_fork_image() { docker run --rm --entrypoint sh "$1" -c 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
-version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
-
-env_value() { # one plain KEY=value line of .env, without running the file; an unquoted value ends at " #"
+env_value() {
   [ -f "$ENV_FILE" ] || return 0
   local value
   value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -1)
@@ -158,200 +105,692 @@ env_value() { # one plain KEY=value line of .env, without running the file; an u
   printf '%s' "$value"
 }
 
-backup_note() { # where the backup of this run is, when one was taken
-  [ "$BACKUP" = 0 ] && return 0
-  printf ' The backup taken before this %s is the newest file in %s.' "$ACTION" "$DIR/rufh-backups"
+meta_value() { sed -n "s/^${2}=//p" "$1" | head -1; }
+ours() { [ -f "$OVERRIDE" ] && [ ! -L "$OVERRIDE" ] && head -1 "$OVERRIDE" | grep -q "^$MARKER"; }
+
+init_compose() {
+  local name main_name u n
+  for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+    [ -f "$DIR/$name" ] && { MAIN=$DIR/$name; break; }
+  done
+  [ -n "$MAIN" ] || die "no compose file found in $DIR (use --compose-dir)"
+  main_name=$(basename "$MAIN")
+  OVERRIDE=$DIR/${main_name%.*}.override.${main_name##*.}
+  ENV_FILE=$DIR/.env
+  [ -f "$ENV_FILE" ] || die ".env not found in $DIR (use --compose-dir)"
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 (docker compose) is required"
+  dc config -q >/dev/null || die "docker compose cannot read the configuration in $DIR"
+  u=$(env_value DB_USERNAME); DB_USER=${u:-postgres}
+  n=$(env_value DB_DATABASE_NAME); DB_NAME=${n:-immich}
 }
 
-backup() {
-  [ "$BACKUP" = 1 ] || { echo "Database backup skipped (--no-backup)."; return 0; }
-  local db user name file
-  db=$(container "$DB_SVC") || true
-  [ -n "$db" ] || die "the database service $DB_SVC is not running; start it (docker compose up -d $DB_SVC)"
-  user=$(env_value DB_USERNAME)
-  name=$(env_value DB_DATABASE_NAME)
-  mkdir -p "$DIR/rufh-backups"
-  file=$DIR/rufh-backups/immich-before-rufh-$ACTION-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
-  say "Backing up the database to $file"
-  docker exec "$db" pg_dump --clean --if-exists --dbname="${name:-immich}" --username="${user:-postgres}" | gzip > "$file"
-  gzip -t "$file" && [ "$(gzip -dc "$file" | head -c 100000 | grep -c 'PostgreSQL database dump')" -ge 1 ] \
-    || die "the backup in $file is not a database dump; nothing was changed"
-  echo "Backup written ($(du -h "$file" | cut -f1)). Restore it as Immich's documentation describes if you need to."
+ensure_backups_dir() {
+  [ ! -L "$BACKUPS_DIR" ] || die "refusing symlink for backup directory: $BACKUPS_DIR"
+  [ ! -e "$BACKUPS_DIR" ] || [ -d "$BACKUPS_DIR" ] || die "backup path is not a directory: $BACKUPS_DIR"
+  (umask 077; mkdir -p "$BACKUPS_DIR")
+  [ ! -L "$BACKUPS_DIR" ] || die "refusing symlink for backup directory: $BACKUPS_DIR"
+  chmod 0700 "$BACKUPS_DIR"
+}
+
+check_in_progress() {
+  if [ -L "$IN_PROGRESS_FILE" ]; then warn "refusing symlink at $IN_PROGRESS_FILE"
+  elif [ -f "$IN_PROGRESS_FILE" ]; then
+    warn "previous operation may have been interrupted ($IN_PROGRESS_FILE exists):"
+    sed 's/^/  /' "$IN_PROGRESS_FILE" >&2 || true
+  fi
+}
+
+write_in_progress() {
+  local act=$1 snap=${2:-} ts
+  ensure_backups_dir
+  [ ! -L "$IN_PROGRESS_FILE" ] || die "refusing symlink at $IN_PROGRESS_FILE"
+  ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  (umask 077; printf 'ACTION=%s\nTIMESTAMP=%s\nSNAPSHOT=%s\n' "$act" "$ts" "$snap" > "$IN_PROGRESS_FILE")
+  chmod 0600 "$IN_PROGRESS_FILE"
+}
+
+clear_in_progress() { if [ ! -L "$IN_PROGRESS_FILE" ]; then rm -f "$IN_PROGRESS_FILE"; fi; }
+
+acquire_lock() {
+  ensure_backups_dir
+  [ ! -L "$LOCK_FILE" ] || die "refusing symlink at $LOCK_FILE"
+  (umask 077; [ -e "$LOCK_FILE" ] || : > "$LOCK_FILE")
+  [ ! -L "$LOCK_FILE" ] || die "refusing symlink at $LOCK_FILE"
+  chmod 0600 "$LOCK_FILE"
+  exec 9>>"$LOCK_FILE"
+  flock -n 9 || die "another rufh-setup.sh operation is already running (lock held: $LOCK_FILE)"
+  check_in_progress
+}
+
+container() {
+  local id; id=$(dc ps -q "$1" 2>/dev/null | head -1)
+  [ -n "$id" ] && docker inspect -f '{{.Name}}' "$id" | sed 's|^/||'
+}
+
+server_container() {
+  local candidate oneoff
+  for candidate in $(dc ps -q "$SERVER_SVC" 2>/dev/null) $(dc ps -aq "$SERVER_SVC" 2>/dev/null); do
+    oneoff=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$candidate" 2>/dev/null || true)
+    case "$oneoff" in [Tt]rue) ;; *) printf '%s' "$candidate"; return 0 ;; esac
+  done
+}
+
+service_image() {
+  awk -v svc="  $1:" '/^services:/ { in_svcs = 1; next } /^[^ ]/ { in_svcs = 0; inside = 0 }
+    in_svcs && $0 == svc { inside = 1; next } inside && /^  [^ ]/ { exit }
+    inside && /^    image: / { sub(/^    image: /, ""); gsub(/["'\'' ]/, ""); print; exit }'
+}
+configured_image() { dc config 2>/dev/null | service_image "$SERVER_SVC"; }
+main_image() { docker compose --project-directory "$DIR" -f "$MAIN" config 2>/dev/null 9>&- | service_image "$SERVER_SVC"; }
+
+config_service_images() {
+  dc config 2>/dev/null | awk '/^services:/ { in_svcs = 1; next } /^[^ ]/ { in_svcs = 0 }
+    in_svcs && /^  [A-Za-z0-9_.-]+:/ { svc = $1; sub(/:$/, "", svc); next }
+    in_svcs && svc != "" && /^    image: / {
+      img = $0; sub(/^    image: /, "", img); gsub(/["'\'' ]/, "", img); print svc " " img; svc = ""
+    }'
+}
+
+media_mount() {
+  local id media mount source name
+  id=$(server_container)
+  if [ -n "$id" ]; then
+    media=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$id" 2>/dev/null | sed -n 's/^IMMICH_MEDIA_LOCATION=//p' | tail -1)
+    mount=$(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{println}}{{end}}' "$id" 2>/dev/null \
+      | awk -F'|' -v media="${media%/}" '(media != "" && $1 == media) || (media == "" && ($1 == "/data" || $1 == "/usr/src/app/upload")) { print $2 "|" $1; exit }')
+    [ -n "$mount" ] && { printf '%s\n' "$mount"; return 0; }
+  fi
+  mount=$(dc config 2>/dev/null | awk -v svc="  $SERVER_SVC:" '
+    /^services:/ { in_svcs = 1; next } /^[^ ]/ { in_svcs = 0; inside = 0 }
+    in_svcs && $0 == svc { inside = 1; next } inside && /^  [^ ]/ { inside = 0 }
+    inside && /^ +IMMICH_MEDIA_LOCATION: / { sub(/^ +IMMICH_MEDIA_LOCATION: /, ""); gsub(/["'\'']/, ""); sub(/\/$/, ""); media = $0 }
+    inside && /^ +source: / { sub(/^ +source: /, ""); gsub(/["'\'']/, ""); source = $0 }
+    inside && /^ +target: / { sub(/^ +target: /, ""); gsub(/["'\'']/, ""); n++; src[n] = source; dst[n] = $0; source = "" }
+    END { for (i = 1; i <= n; i++) if (src[i] != "" && ((media != "" && dst[i] == media) || (media == "" && (dst[i] == "/data" || dst[i] == "/usr/src/app/upload")))) { print src[i] "|" dst[i]; exit } }')
+  [ -n "$mount" ] || return 0
+  source=${mount%%|*}
+  if [ "${source#/}" = "$source" ]; then
+    name=$(dc config 2>/dev/null | awk -v key="  $source:" '/^volumes:/ { top = 1; next } /^[^ ]/ { top = 0 }
+      top && $0 == key { found = 1; next } top && found && /^  [^ ]/ { exit }
+      top && found && /^    name: / { sub(/^    name: /, ""); gsub(/"/, ""); print; exit }')
+    [ -n "$name" ] && source=$name
+  fi
+  printf '%s|%s\n' "$source" "${mount#*|}"
+}
+
+psql_exec() { docker exec -i "$1" psql -X -q -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$2"; }
+db_latest_version() { psql_exec "$DB_CONTAINER" 'SELECT "version" FROM "version_history" ORDER BY "createdAt" DESC LIMIT 1'; }
+running_server_version() { docker exec "$1" sh -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"; }
+image_version() { docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"; }
+is_fork_image() { docker run --rm --entrypoint sh "$1" -c 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
+version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+image_tag() { local last=${1%%@*}; last=${last##*/}; [[ "$last" == *:* ]] && printf '%s' "${last#*:}"; }
+norm_pinned() {
+  local repo=${1%@*} dig=${1##*@} tail
+  tail=${repo##*/}
+  if [[ "$tail" == *:* ]]; then repo="${repo%:"${tail#*:}"}"; fi
+  repo=${repo#docker.io/library/}; repo=${repo#docker.io/}
+  printf '%s@%s' "$repo" "$dig"
+}
+has_repo_digest() {
+  local want line; want=$(norm_pinned "$1")
+  while IFS= read -r line; do
+    [ -n "$line" ] && [ "$(norm_pinned "$line")" = "$want" ] && return 0
+  done < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null)
+  return 1
+}
+non_db_services() { dc config --services 2>/dev/null | awk -v db="$DB_SVC" '$0 != "" && $0 != db'; }
+refused_by_immich() {
+  local since=${1:-}
+  if [ -n "$since" ]; then dc logs --since "$since" "$SERVER_SVC" 2>&1
+  else dc logs --tail 100 "$SERVER_SVC" 2>&1; fi | grep -Eq "Migrations failed|Downgrades are not supported|previously executed migration"
+}
+
+image_digest() {
+  local img=$1
+  if [[ "$img" == *@sha256:* ]]; then printf '%s' "${img##*@}"
+  elif [ -n "$img" ]; then
+    docker image inspect --format '{{index .RepoDigests 0}}' "$img" 2>/dev/null \
+      | sed -n 's/^.*@\(sha256:[0-9a-f]\{64\}\)$/\1/p' || true
+  fi
+}
+
+check_db_ready() {
+  DB_CONTAINER=$(container "$DB_SVC") || true
+  [ -n "$DB_CONTAINER" ] || die "database service $DB_SVC is not running; start it first"
+  psql_exec "$DB_CONTAINER" 'SELECT 1' >/dev/null || die "cannot reach database $DB_NAME as $DB_USER in $DB_CONTAINER"
+  [ "$(psql_exec "$DB_CONTAINER" "SELECT to_regclass('public.kysely_migrations') IS NOT NULL")" = t ] \
+    || die "$DB_NAME in $DB_CONTAINER is not an Immich database (public.kysely_migrations missing)"
+}
+
+check_disk_space() {
+  ensure_backups_dir
+  local db_bytes need_kib avail_kib
+  db_bytes=$(psql_exec "$DB_CONTAINER" 'SELECT pg_database_size(current_database())') || die "could not query database size"
+  [[ "$db_bytes" =~ ^[0-9]+$ ]] || die "unexpected pg_database_size output: $db_bytes"
+  need_kib=$(( (db_bytes * 2 + 1023) / 1024 ))
+  [ "$need_kib" -lt 262144 ] && need_kib=262144
+  avail_kib=$(df -Pk "$BACKUPS_DIR" | awk 'NR==2 {print $4}')
+  [[ "$avail_kib" =~ ^[0-9]+$ ]] || die "could not read available disk space for $BACKUPS_DIR"
+  [ "$avail_kib" -ge "$need_kib" ] || die "insufficient disk space in $BACKUPS_DIR: ${avail_kib} KiB available, need >= ${need_kib} KiB"
+}
+
+check_dependencies() {
+  local fork_base=$1 base_major=${1%%.*} svc img tag major
+  while read -r svc img; do
+    [ -n "$svc" ] && [ -n "$img" ] || continue
+    tag=$(image_tag "$img" || true); major=''
+    if [ "$svc" = "$DB_SVC" ] || [[ "$img" == *postgres* ]] || [[ "$img" == *pgvecto* ]] || [[ "$img" == *vectorchord* ]]; then
+      if [[ "$tag" =~ (^|[-_])pg([0-9]+) ]]; then major=${BASH_REMATCH[2]}
+      elif [[ "$tag" =~ ^v?([0-9]+)([.-]|$) ]]; then major=${BASH_REMATCH[1]}; fi
+      if [ -z "$major" ]; then warn "could not determine PostgreSQL major version from $img"
+      elif [ "$major" -lt 14 ]; then die "PostgreSQL $major ($img) is unsupported; PostgreSQL 14+ is required"
+      elif [ "$major" -ne 14 ]; then warn "PostgreSQL $major ($img) detected; RUFH is tested against PostgreSQL 14 (continuing)"; fi
+    elif [ "$svc" = redis ] || [ "$svc" = valkey ] || [[ "$img" == *redis* ]] || [[ "$img" == *valkey* ]]; then
+      [[ "$tag" =~ ^v?([0-9]+)([.-]|$) ]] && major=${BASH_REMATCH[1]}
+      if [[ "$img" == *valkey* ]]; then [ -n "$major" ] || warn "could not determine Valkey version from $img"
+      elif [ -z "$major" ]; then warn "could not determine Redis major version from $img"
+      elif [ "$major" -lt 6 ]; then die "Redis $major ($img) is unsupported; Redis 6+ or Valkey is required"; fi
+    elif [ "$svc" = immich-machine-learning ] || [[ "$img" == *immich-machine-learning* ]]; then
+      [[ "$tag" =~ ^v?([0-9]+)([.-]|$) ]] && major=${BASH_REMATCH[1]}
+      if [ -z "$major" ]; then warn "could not determine machine-learning major version from $img (fork base $fork_base)"
+      elif [ -n "$base_major" ] && [ "$major" != "$base_major" ]; then
+        warn "machine-learning image $img (major $major) differs from fork base $fork_base (major $base_major)"
+      fi
+    fi
+  done < <(config_service_images)
+}
+
+parse_digest_spec() {
+  local line
+  line=$(printf '%s\n' "$1" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | awk 'NF && $0 !~ /^#/ { print $1; exit }')
+  if [[ "$line" =~ $PINNED_RE ]]; then printf '%s' "$line"
+  elif [[ "$line" =~ $DIGEST_RE ]]; then printf '%s@%s' "$REPOSITORY" "$line"
+  else die "invalid digest format: ${line:-<empty>} (expected sha256:<64hex> or <repo>@sha256:<64hex>)"; fi
+}
+
+resolve_and_verify_target_image() {
+  if [ -n "$IMAGE" ] && { [ -n "$TAG" ] || [ -n "$DIGEST" ] || [ -n "$DIGEST_FILE" ]; }; then
+    die "cannot combine --image with --tag, --digest, or --digest-file"
+  fi
+  [ -z "$DIGEST" ] || [ -z "$DIGEST_FILE" ] || die "cannot combine --digest and --digest-file"
+  [ -z "$TAG" ] || [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "invalid --tag '$TAG' (expected ^rufh-v[0-9]+$, e.g. rufh-v34)"
+
+  if [ -n "$IMAGE" ]; then
+    [[ "$IMAGE" =~ $PINNED_RE ]] || die "--image must be digest-pinned (<repo>@sha256:<64hex>); unpinned tags are refused: $IMAGE"
+    TARGET_IMAGE=$IMAGE
+  elif [ -n "$DIGEST" ]; then
+    [[ "$DIGEST" =~ $DIGEST_RE ]] || die "invalid --digest '$DIGEST' (expected sha256:<64hex>)"
+    TARGET_IMAGE="$REPOSITORY@$DIGEST"
+  elif [ -n "$DIGEST_FILE" ]; then
+    [ -f "$DIGEST_FILE" ] && [ -r "$DIGEST_FILE" ] || die "digest file not readable: $DIGEST_FILE"
+    TARGET_IMAGE=$(parse_digest_spec "$(cat "$DIGEST_FILE")")
+  else
+    if [ -z "$TAG" ] && [ "$YES" = 0 ] && [ -r /dev/tty ]; then
+      read -r -p "Fork release tag to install (for example rufh-v34): " TAG < /dev/tty
+    fi
+    [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give --tag rufh-v<N>, --digest, --digest-file, or --image"
+    local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw
+    say "Fetching digest from $url"
+    raw=$(curl -fsSL "$url") || die "failed to download digest file from $url"
+    TARGET_IMAGE=$(parse_digest_spec "$raw")
+  fi
+
+  if ! has_repo_digest "$TARGET_IMAGE"; then
+    say "Pulling $TARGET_IMAGE"
+    docker pull "$TARGET_IMAGE" || die "failed to pull $TARGET_IMAGE"
+  fi
+  has_repo_digest "$TARGET_IMAGE" || die "RepoDigests verification failed: $TARGET_IMAGE not in local RepoDigests"
+  TARGET_IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$TARGET_IMAGE" 2>/dev/null || true)
+  [ -n "$TARGET_IMAGE_ID" ] || die "could not inspect image ID for $TARGET_IMAGE"
+  is_fork_image "$TARGET_IMAGE" || die "$TARGET_IMAGE is not a build of the RUFH fork"
+}
+
+confirm_all_stopped() {
+  local svcs=() svc still others i
+  mapfile -t svcs < <(non_db_services)
+  for i in $(seq 1 "$QUIESCE_TIMEOUT"); do
+    still=()
+    for svc in "${svcs[@]:-}"; do
+      if [ -n "$svc" ] && [ -n "$(dc ps -q "$svc" 2>/dev/null)" ]; then still+=("$svc"); fi
+    done
+    others=$(psql_exec "$DB_CONTAINER" "SELECT count(*) FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'" 2>/dev/null || echo err)
+    [ "${#still[@]}" -eq 0 ] && [ "$others" = 0 ] && return 0
+    [ "$i" -lt "$QUIESCE_TIMEOUT" ] && [ "$POLL_SLEEP" -gt 0 ] && sleep 1
+  done
+  echo "STOP: services did not quiesce within ${QUIESCE_TIMEOUT}s (running: ${still[*]:-none}; active DB connections: ${others:-unknown})" >&2
+  return 1
+}
+
+stop_non_db_services() {
+  local svcs=()
+  mapfile -t svcs < <(non_db_services)
+  if [ "${#svcs[@]}" -gt 0 ]; then
+    say "Stopping services: ${svcs[*]}"
+    dc stop "${svcs[@]}" || return 1
+  fi
+  confirm_all_stopped
+}
+
+confirm_and_stop_services() {
+  local act=$1 detail=$2 svcs=()
+  mapfile -t svcs < <(non_db_services)
+  printf '\nWARNING: About to stop all Immich services except database (%s):\n  Services to stop: %s\n  This prevents writes during the database snapshot/restore.\n  %s\n' \
+    "$DB_SVC" "${svcs[*]:-(none)}" "$detail"
+  confirm "Stop services and continue with $act?"
+  write_in_progress "$act" ""
+  stop_non_db_services || die "could not confirm all non-DB services stopped; aborting cleanly"
+}
+
+take_snapshot() {
+  local direction=$1 ts tmp final cur_image cur_image_id cur_digest cur_ver had_override had_rufh srv_id
+  ensure_backups_dir
+  cur_image=$(configured_image || true)
+  srv_id=$(server_container || true)
+  cur_image_id=''
+  [ -n "$srv_id" ] && cur_image_id=$(docker inspect -f '{{.Image}}' "$srv_id" 2>/dev/null || true)
+  [ -z "$cur_image_id" ] && [ -n "$cur_image" ] && cur_image_id=$(docker image inspect -f '{{.Id}}' "$cur_image" 2>/dev/null || true)
+  cur_digest=$(image_digest "$cur_image")
+  cur_ver=${RUNNING_VERSION:-$(db_latest_version 2>/dev/null || true)}
+  had_override=0; [ -f "$OVERRIDE" ] && [ ! -L "$OVERRIDE" ] && had_override=1
+  had_rufh=0
+  [ "$(psql_exec "$DB_CONTAINER" "SELECT (to_regnamespace('rufh') IS NOT NULL)::int" 2>/dev/null || echo 0)" = 1 ] && had_rufh=1
+
+  ts=$(date -u +%Y%m%dT%H%M%SZ)
+  tmp="$BACKUPS_DIR/.tmp-snapshot-${direction}-${ts}-$$"
+  final="$BACKUPS_DIR/snapshot-${direction}-${ts}"
+  { [ -e "$final" ] || [ -L "$final" ]; } && final="${final}-$$"
+  register_tmp "$tmp"
+
+  say "Taking atomic database snapshot ($direction)"
+  (umask 077; mkdir -m 0700 "$tmp")
+  (umask 077; docker exec "$DB_CONTAINER" pg_dump -Fc --dbname="$DB_NAME" --username="$DB_USER" > "$tmp/database.dump") \
+    || die "pg_dump failed while creating snapshot"
+  [ -s "$tmp/database.dump" ] || die "snapshot database.dump is empty"
+  docker exec -i "$DB_CONTAINER" pg_restore --list < "$tmp/database.dump" >/dev/null \
+    || die "snapshot database.dump failed pg_restore --list check"
+  (umask 077; cd "$tmp" && sha256sum database.dump > database.dump.sha256)
+  [ "$had_override" = 1 ] && (umask 077; cp "$OVERRIDE" "$tmp/override.yml"; chmod 0600 "$tmp/override.yml")
+  (umask 077; printf 'IMAGE=%s\nIMAGE_ID=%s\nDIGEST=%s\nIMMICH_VERSION=%s\nDIRECTION=%s\nTIMESTAMP=%s\nDB_NAME=%s\nDB_USER=%s\nHAD_OVERRIDE=%s\nHAD_RUFH=%s\n' \
+    "$cur_image" "$cur_image_id" "$cur_digest" "$cur_ver" "$direction" "$ts" "$DB_NAME" "$DB_USER" "$had_override" "$had_rufh" > "$tmp/snapshot.meta")
+  chmod 0600 "$tmp/database.dump" "$tmp/database.dump.sha256" "$tmp/snapshot.meta"
+  chmod 0700 "$tmp"
+  mv "$tmp" "$final"
+  SNAPSHOT_DIR=$final
+  write_in_progress "$ACTION" "$SNAPSHOT_DIR"
+  echo "Snapshot saved: $SNAPSHOT_DIR ($(fmt_bytes "$(wc -c < "$SNAPSHOT_DIR/database.dump")"))"
 }
 
 wait_healthy() {
-  local id status
-  for _ in $(seq 1 90); do
-    id=$(server_container)  # a stopped one counts too, so a crash is seen at once
+  local id info status restarts unhealthy=0 i
+  for i in $(seq 1 90); do
+    id=$(server_container || true)
     if [ -n "$id" ]; then
-      status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
+      info=$(docker inspect -f '{{if ne .State.Status "running"}}{{.State.Status}}{{else if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}} {{.RestartCount}}' "$id" 2>/dev/null || true)
+      read -r status restarts <<< "$info"
       case "$status" in
-        healthy) echo "The server is up."; return 0 ;;
-        exited|dead) break ;;
+        healthy) echo "Server is healthy."; return 0 ;;
+        exited|dead|restarting) break ;;
+        unhealthy) unhealthy=$((unhealthy + 1)); [ "$unhealthy" -ge 3 ] && break ;;
+        *) unhealthy=0 ;;
       esac
+      [ "${restarts:-0}" -ge 3 ] && break
     fi
-    sleep 5
+    [ "$i" -lt 90 ] && [ "$POLL_SLEEP" -gt 0 ] && sleep "$POLL_SLEEP"
   done
-  echo "The server did not become healthy. Its last log lines:" >&2
+  echo "Server did not become healthy. Last 40 log lines:" >&2
   dc logs --tail 40 "$SERVER_SVC" >&2 || true
   return 1
 }
 
-refused_by_immich() {
-  dc logs "$SERVER_SVC" 2>&1 | grep -E "Migrations failed|Downgrades are not supported|previously executed migration"
+validate_snapshot() {
+  local raw=${1%/} snap_dir f meta_db meta_had_ovr meta_img cur_main
+  [ -n "$raw" ] || die "snapshot path is empty"
+  [ ! -L "$raw" ] || die "refusing symlink backup path: $raw"
+  if [ "$(basename "$raw")" = database.dump ] && [ -f "$raw" ]; then snap_dir=$(dirname "$raw")
+  else snap_dir=$raw; fi
+  snap_dir=${snap_dir%/}
+  [ ! -L "$snap_dir" ] || die "refusing symlink snapshot directory: $snap_dir"
+  [ -d "$snap_dir" ] || die "snapshot directory not found: $snap_dir"
+  for f in database.dump database.dump.sha256 snapshot.meta; do
+    [ ! -L "$snap_dir/$f" ] || die "refusing symlink in snapshot: $snap_dir/$f"
+    [ -f "$snap_dir/$f" ] || die "snapshot missing required file: $snap_dir/$f"
+  done
+  [ ! -L "$snap_dir/override.yml" ] || die "refusing symlink in snapshot: $snap_dir/override.yml"
+  [ ! -L "$OVERRIDE" ] || die "refusing symlink at $OVERRIDE"
+  grep -Eq '^[0-9a-f]{64} [ *]database\.dump$' "$snap_dir/database.dump.sha256" && [ "$(wc -l < "$snap_dir/database.dump.sha256")" -eq 1 ] \
+    || die "invalid checksum file format: $snap_dir/database.dump.sha256"
+  (cd "$snap_dir" && sha256sum -c --status database.dump.sha256) || die "checksum verification failed for $snap_dir/database.dump"
+  docker exec -i "$DB_CONTAINER" pg_restore --list < "$snap_dir/database.dump" >/dev/null || die "pg_restore --list failed for $snap_dir/database.dump"
+  meta_db=$(meta_value "$snap_dir/snapshot.meta" DB_NAME)
+  [ -n "$meta_db" ] || die "snapshot.meta is missing DB_NAME"
+  [ "$meta_db" = "$DB_NAME" ] || die "snapshot DB_NAME ($meta_db) does not match .env DB_DATABASE_NAME ($DB_NAME)"
+  meta_had_ovr=$(meta_value "$snap_dir/snapshot.meta" HAD_OVERRIDE)
+  [ "$meta_had_ovr" != 1 ] || [ -f "$snap_dir/override.yml" ] || die "snapshot.meta has HAD_OVERRIDE=1 but override.yml is missing"
+  if [ "$meta_had_ovr" != 1 ] && [ -f "$OVERRIDE" ] && ! ours; then
+    die "$(basename "$OVERRIDE") was not written by this script; refusing to remove or overwrite it"
+  fi
+  meta_img=$(meta_value "$snap_dir/snapshot.meta" IMAGE)
+  if [ "$meta_had_ovr" != 1 ] && [ -n "$meta_img" ]; then
+    cur_main=$(main_image || true)
+    [ "$cur_main" = "$meta_img" ] || die "main compose image ($cur_main) does not match snapshot image ($meta_img); set IMMICH_VERSION in .env to match before restoring"
+  fi
+  VALIDATED_SNAPSHOT_DIR=$snap_dir
 }
 
-do_status() {
-  local server image
-  image=$(configured_image)
-  server=$(container "$SERVER_SVC") || true
-  echo "Compose folder: $DIR"
-  echo "Server image:   $image"
-  if ours; then echo "Override:       $(basename "$OVERRIDE") (written by this script)"; fi
-  if [ -n "$server" ]; then
-    echo "Server:         running as $server"
-    if docker exec "$server" sh -c 'command -v immich-admin >/dev/null' && is_fork_image "$image"; then
-      docker exec "$server" immich-admin rufh-doctor || true
+restore_from_snapshot() {
+  local snap_dir=$1 auto_mode=${2:-0} meta_had_ovr meta_had_rufh
+  meta_had_ovr=$(meta_value "$snap_dir/snapshot.meta" HAD_OVERRIDE)
+  meta_had_rufh=$(meta_value "$snap_dir/snapshot.meta" HAD_RUFH)
+  if [ "$auto_mode" = 1 ]; then
+    say "Automatic recovery: restoring snapshot $snap_dir"
+    stop_non_db_services || die "automatic recovery could not stop services; restore manually with: $0 restore --backup $snap_dir --compose-dir $DIR"
+  fi
+  if [ "$meta_had_rufh" = 0 ]; then
+    psql_exec "$DB_CONTAINER" 'DROP SCHEMA IF EXISTS rufh CASCADE;' >/dev/null || die "failed to drop rufh schema before restore"
+  fi
+  say "Restoring database from $snap_dir/database.dump"
+  docker exec -i "$DB_CONTAINER" pg_restore --clean --if-exists --no-owner --single-transaction \
+    --dbname="$DB_NAME" --username="$DB_USER" < "$snap_dir/database.dump" \
+    || die "pg_restore failed for $snap_dir/database.dump"
+  if [ "$meta_had_ovr" = 1 ]; then
+    [ ! -L "$OVERRIDE" ] || die "refusing symlink at $OVERRIDE"
+    cp "$snap_dir/override.yml" "$OVERRIDE" || die "failed to restore $OVERRIDE"
+  elif ours; then
+    rm -f "$OVERRIDE" || die "failed to remove $OVERRIDE"
+  fi
+  say "Starting services"
+  dc up -d || die "docker compose up -d failed after restore"
+  wait_healthy || die "server did not become healthy after restore from $snap_dir"
+  clear_in_progress
+}
+
+in_media() {
+  local upload_loc=$1 mode=$2 script=$3; shift 3
+  docker run --rm -v "$upload_loc:/media$mode" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
+}
+
+list_partial_files() {
+  local upload_loc=${1%/} f sz rel out rc=0
+  if [ "${upload_loc#/}" != "$upload_loc" ] && [ -d "$upload_loc" ] && [ -r "$upload_loc" ] && [ -x "$upload_loc" ]; then
+    [ ! -L "$upload_loc/rufh-partial" ] || die "refusing symlink at $upload_loc/rufh-partial"
+    if [ ! -e "$upload_loc/rufh-partial" ]; then return 0
+    elif [ -d "$upload_loc/rufh-partial" ] && [ -r "$upload_loc/rufh-partial" ] \
+      && [ -z "$(find "$upload_loc/rufh-partial" ! -readable 2>/dev/null)" ] \
+      && out=$(find "$upload_loc/rufh-partial" -type f 2>/dev/null | sort); then
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        sz=$(wc -c < "$f" | tr -d '[:space:]'); rel=${f#"$upload_loc"/}
+        printf '%s\t%s\n' "$sz" "$rel"
+      done <<< "$out"
+      return 0
     fi
-  else
-    echo "Server:         not running"
   fi
+  if [ -n "$DB_CONTAINER" ]; then
+    out=$(in_media "$upload_loc" :ro '[ ! -L /media/rufh-partial ] || exit 2
+      [ -d /media/rufh-partial ] || exit 0
+      find /media/rufh-partial -type f | sort | while IFS= read -r f; do
+        printf "%s\t%s\n" "$(wc -c < "$f" | tr -d " ")" "${f#/media/}"
+      done' 2>/dev/null) || rc=$?
+    [ "$rc" -ne 2 ] || die "refusing symlink at $upload_loc/rufh-partial"
+    [ -n "$out" ] && printf '%s\n' "$out"
+  fi
+  return 0
 }
 
-do_install() {
-  local server current base
-  [ -n "$IMAGE" ] || {
-    if [ -z "$TAG" ] && [ "$YES" = 0 ]; then read -r -p "Fork release tag to install (for example rufh-v30): " TAG < /dev/tty; fi
-    [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give the release tag, for example --tag rufh-v30"
-    IMAGE=$REPOSITORY:$TAG
-  }
-  if [ -f "$OVERRIDE" ] && ! ours; then
-    die "$(basename "$OVERRIDE") already exists and was not written by this script. Set the server image in it to $IMAGE yourself, as the README describes."
-  fi
-  server=$(container "$SERVER_SVC") || true
-  [ -n "$server" ] || die "the Immich server is not running; start it first, so its version can be checked"
-
-  say "Fetching $IMAGE"
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
-  is_fork_image "$IMAGE" || die "$IMAGE is not a build of the RUFH fork"
-  base=$(image_version "$IMAGE")
-  current=$(docker exec "$server" sh -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1")
-  [ -n "$current" ] && [ -n "$base" ] || die "could not read the Immich version of the running server or of $IMAGE"
-  echo "Running Immich: $current. The fork is based on Immich $base."
-  if version_gt "$current" "$base"; then
-    die "this server runs Immich $current, newer than the fork's base $base. Installing it would downgrade the database, which Immich refuses. Wait for a fork release based on $current or newer."
-  fi
-
-  echo
-  echo "Install will: back up the database, write $(basename "$OVERRIDE") so $SERVER_SVC uses $IMAGE,"
-  echo "and restart the server on it. It upgrades the database to Immich $base; going back to an older Immich"
-  echo "afterwards needs the backup."
-  confirm "Continue?"
-  backup
-
-  say "Switching the server to $IMAGE"
-  local previous=
-  if [ -f "$OVERRIDE" ]; then previous=$(mktemp); cp "$OVERRIDE" "$previous"; fi
-  printf '%s points %s at the RUFH fork. Run rufh-setup.sh uninstall to go back.\nservices:\n  %s:\n    image: %s\n' \
-    "$MARKER" "$SERVER_SVC" "$SERVER_SVC" "$IMAGE" > "$OVERRIDE"
-  if [ "$(configured_image)" != "$IMAGE" ]; then
-    if [ -n "$previous" ]; then mv "$previous" "$OVERRIDE"; else rm -f "$OVERRIDE"; fi
-    die "Docker Compose did not pick up $(basename "$OVERRIDE"); nothing was changed"
-  fi
-  [ -z "$previous" ] || rm -f "$previous"
-  dc up -d "$SERVER_SVC"
-  wait_healthy || die "the fork did not start. To go back: rufh/rufh-setup.sh uninstall (or restore the backup)."
-  server=$(container "$SERVER_SVC")
-  docker exec "$server" immich-admin rufh-doctor || true
-  say "Installed. Install the RUFH for Immich Android app from the releases page to use resumable uploads."
+summarize_partials() {
+  local upload_loc=$1 count=0 total=0 sz rel partials=''
+  partials=$(list_partial_files "$upload_loc") || return 1
+  while IFS=$'\t' read -r sz rel; do
+    [ -n "$rel" ] || continue
+    count=$((count + 1)); total=$((total + sz))
+  done <<< "$partials"
+  printf '%s %s' "$count" "$total"
 }
 
-do_uninstall() {
-  local image stock base fork_version stock_version db mount user name
-  image=$(configured_image)
-  if ours; then
-    stock=$(main_image)
-  elif [[ "$image" == *rufh* ]]; then
-    die "the server image ($image) is set in your own compose files, not by this script. Change it back to the standard Immich image there, then run uninstall again to clean the database."
-  else
-    stock=$image
-  fi
-  [[ "$stock" != *rufh* ]] || die "the standard image in $(basename "$MAIN") is still a fork image ($stock)"
+check_no_rufh_residue() {
+  local legacy="'1792998482788-AddAssetUploadTable','1793045122648-AddAssetUploadVisibility','1794048433474-AddAssetUploadSharedLink','1794700000000-AddAssetUploadMetadata'" left
+  left=$(psql_exec "$DB_CONTAINER" "SELECT (to_regnamespace('rufh') IS NOT NULL)::int
+    + (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($legacy))
+    + (EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
+        AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'rufh-release-check-state'))::int") || return 1
+  [ "$left" = 0 ]
+}
 
-  # Compare the real versions before anything is stopped: a tag such as v3 or release says nothing on its own. The
-  # newest version Immich recorded in the database is the one an older image would refuse.
-  db=$(container "$DB_SVC") || die "the database service $DB_SVC is not running; start it (docker compose up -d $DB_SVC)"
-  user=$(env_value DB_USERNAME)
-  name=$(env_value DB_DATABASE_NAME)
-  base=$(docker exec "$db" psql -At --username="${user:-postgres}" --dbname="${name:-immich}" \
-    -c 'SELECT "version" FROM "version_history" ORDER BY "createdAt" DESC LIMIT 1') \
-    || die "could not read the Immich version from the database"
-  # Immich records its version only once a start has finished, so a fork start that upgraded the database and then
-  # failed leaves the older version there. The fork image's own version covers that while the image is still here.
-  if ours && docker image inspect "$image" >/dev/null 2>&1; then
-    fork_version=$(image_version "$image")
-    if [ -n "$fork_version" ] && { [ -z "$base" ] || version_gt "$fork_version" "$base"; }; then base=$fork_version; fi
+apply_install_and_verify() {
+  local running_id
+  [ ! -L "$OVERRIDE" ] || return 1
+  say "Writing $(basename "$OVERRIDE") for $TARGET_IMAGE"
+  printf '%s points %s at the RUFH fork. Run rufh-setup.sh downgrade to go back.\nservices:\n  %s:\n    image: %s\n' \
+    "$MARKER" "$SERVER_SVC" "$SERVER_SVC" "$TARGET_IMAGE" > "$OVERRIDE" || return 1
+  if [ "$(configured_image)" != "$TARGET_IMAGE" ]; then
+    echo "Compose did not pick up $(basename "$OVERRIDE") (got: $(configured_image))" >&2; return 1
   fi
-  [ -n "$stock" ] || die "the server service has no image in $(basename "$MAIN"); set the standard Immich image there"
-  say "Fetching $stock"
-  # Always pull: a moving tag such as release or v3 may be stale on this machine.
-  docker pull "$stock" || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
-  stock_version=$(image_version "$stock")
-  [ -n "$stock_version" ] || die "could not read the Immich version of $stock"
-  if [ -n "$base" ] && version_gt "$base" "$stock_version"; then
-    die "the standard image $stock is Immich $stock_version, older than Immich $base, which this database is or may already be upgraded to, so Immich would refuse it. Set IMMICH_VERSION in .env to v$base or newer, then run uninstall again."
-  fi
+  say "Starting services"
+  dc up -d || return 1
+  wait_healthy || return 1
+  running_id=$(docker inspect --format '{{.Image}}' "$(server_container)" 2>/dev/null || true)
+  [ "$running_id" = "$TARGET_IMAGE_ID" ] || { echo "Running container image ID ($running_id) != expected ($TARGET_IMAGE_ID)" >&2; return 1; }
+}
 
-  mount=$(media_mount)
-  [ -n "$mount" ] || die "could not find the server's media folder in the Compose configuration"
-
-  echo "Uninstall will: back up the database, stop $SERVER_SVC, remove the fork's unfinished uploads, partial files"
-  echo "and database objects, then start standard Immich ($stock). Completed photos and videos are not touched."
-  echo "Stop backups in the RUFH for Immich app first: an upload in progress starts again from the beginning."
-  confirm "Continue?"
-  backup
-
-  db=$(container "$DB_SVC") || die "the database service $DB_SVC is not running"
-  say "Stopping the server"
-  dc stop "$SERVER_SVC"
-  say "Removing the fork from the database"
-  local status=0
-  "$HERE/revert-to-immich.sh" --yes --env-file "$ENV_FILE" --db-container "$db" \
-    --upload-location "${mount%%|*}" --media-location "${mount#*|}" || status=$?
-  case "$status" in
-    0) ;;
-    3) echo "The database is reverted; the partial files listed above are left for you to delete." ;;
-    2)
-      echo "STOP: the database was changed but its state could not be checked (see the message above). The server is" >&2
-      echo "stopped and was not started again." >&2
-      echo "$(backup_note)" >&2
-      exit 2
-      ;;
-    *)
-      say "The clean-up stopped before changing the database (see its message above); starting the server again"
-      dc start "$SERVER_SVC" || true
-      die "uninstall stopped and the fork server was started again.$(backup_note)"
-      ;;
-  esac
-  if ours; then
-    mv "$OVERRIDE" "$OVERRIDE.rufh-disabled-$(date -u +%Y%m%dT%H%M%SZ)"
-  fi
+apply_downgrade_and_verify() {
+  local upload_loc=$1 media_loc=$2 start_ts
+  say "Stripping RUFH database objects (leaving partial files on disk)"
+  "$HERE/revert-to-immich.sh" --yes --keep-files --env-file "$ENV_FILE" \
+    --db-container "$DB_CONTAINER" --upload-location "$upload_loc" --media-location "$media_loc" || return 1
+  check_no_rufh_residue || { echo "Database still contains RUFH objects after revert." >&2; return 1; }
+  if ours; then mv "$OVERRIDE" "$OVERRIDE.rufh-disabled-$(date -u +%Y%m%dT%H%M%SZ)" || return 1; fi
+  start_ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   say "Starting standard Immich"
-  dc up -d "$SERVER_SVC"
-  if ! wait_healthy || refused_by_immich; then
-    die "standard Immich did not start cleanly; see the log above.$(backup_note)"
-  fi
-  say "Uninstalled. Standard Immich is running. Replace the RUFH for Immich app with the official Immich app."
+  dc up -d || return 1
+  wait_healthy || return 1
+  ! refused_by_immich "$start_ts" || { echo "Standard Immich reported a migration or downgrade refusal in logs." >&2; return 1; }
 }
 
-if [ -z "$ACTION" ]; then
-  echo "1) status   2) install the RUFH fork   3) uninstall it and go back to standard Immich"
-  read -r -p "Choose 1, 2 or 3: " choice < /dev/tty
-  case "$choice" in 1) ACTION=status ;; 2) ACTION=install ;; 3) ACTION=uninstall ;; *) die "no choice made" ;; esac
-fi
+cmd_status() {
+  local image digest srv srv_id srv_ver health rufh_schema upload_count mount upload_loc pcount pbytes latest
+  image=$(configured_image || true); digest=$(image_digest "$image")
+  printf 'Compose dir:      %s\nConfigured image: %s\nImage digest:     %s\n' "$DIR" "${image:-<unknown>}" "${digest:-<none>}"
+  ours && echo "Override:         $(basename "$OVERRIDE") (managed by rufh-setup)"
 
+  srv=$(container "$SERVER_SVC" || true)
+  if [ -n "$srv" ]; then
+    srv_id=$(docker inspect -f '{{.Image}}' "$srv" 2>/dev/null || true)
+    health=$(docker inspect -f '{{if ne .State.Status "running"}}{{.State.Status}}{{else if .State.Health}}{{.State.Health.Status}}{{else}}running{{end}}' "$srv" 2>/dev/null || true)
+    srv_ver=$(running_server_version "$srv" 2>/dev/null || true)
+    printf 'Server container: %s (health: %s)\nServer image ID:  %s\nImmich version:   %s\n' \
+      "$srv" "${health:-unknown}" "${srv_id:-unknown}" "${srv_ver:-unknown}"
+  else echo "Server container: not running"; fi
+
+  DB_CONTAINER=$(container "$DB_SVC" || true)
+  if [ -n "$DB_CONTAINER" ] && psql_exec "$DB_CONTAINER" 'SELECT 1' >/dev/null 2>&1; then
+    rufh_schema=$(psql_exec "$DB_CONTAINER" "SELECT to_regnamespace('rufh') IS NOT NULL" 2>/dev/null || echo false)
+    if [ "$rufh_schema" = t ]; then
+      upload_count=$(psql_exec "$DB_CONTAINER" "SELECT count(*) FROM rufh.asset_upload" 2>/dev/null || echo unknown)
+      echo "RUFH schema:      present (rufh.asset_upload rows: $upload_count)"
+    else echo "RUFH schema:      absent"; fi
+  else echo "RUFH schema:      unknown (database not reachable)"; fi
+
+  mount=$(media_mount || true)
+  if [ -n "$mount" ]; then
+    upload_loc=${mount%%|*}
+    read -r pcount pbytes <<< "$(summarize_partials "$upload_loc")"
+    echo "Partial files:    $upload_loc/rufh-partial ($pcount file(s), $(fmt_bytes "$pbytes"))"
+  else echo "Partial files:    unknown (media mount not found)"; fi
+
+  if [ -L "$BACKUPS_DIR" ]; then warn "backup directory is a symlink: $BACKUPS_DIR"
+  elif [ -d "$BACKUPS_DIR" ]; then
+    latest=$(find "$BACKUPS_DIR" -maxdepth 1 -mindepth 1 -type d -name 'snapshot-*' 2>/dev/null | sort | tail -1)
+    echo "Latest snapshot:  ${latest:-none}"
+  else echo "Latest snapshot:  none"; fi
+  check_in_progress
+}
+
+cmd_backup() {
+  acquire_lock; check_db_ready; check_disk_space
+  local srv; srv=$(container "$SERVER_SVC" || true)
+  [ -n "$srv" ] && RUNNING_VERSION=$(running_server_version "$srv" 2>/dev/null || true)
+  confirm_and_stop_services backup "Will take an atomic snapshot in $BACKUPS_DIR, then restart services."
+  take_snapshot backup
+  say "Restarting services"
+  dc up -d || die "docker compose up -d failed after snapshot ($SNAPSHOT_DIR)"
+  wait_healthy || die "server did not become healthy after snapshot ($SNAPSHOT_DIR)"
+  clear_in_progress
+  say "Backup complete: $SNAPSHOT_DIR"
+}
+
+cmd_install() {
+  acquire_lock
+  [ ! -f "$OVERRIDE" ] || ours || die "$(basename "$OVERRIDE") already exists and was not written by this script"
+  resolve_and_verify_target_image
+  check_db_ready
+  check_disk_space
+
+  local srv base current
+  base=$(image_version "$TARGET_IMAGE")
+  srv=$(container "$SERVER_SVC" || true)
+  if [ -n "$srv" ]; then current=$(running_server_version "$srv" 2>/dev/null || true)
+  else current=$(db_latest_version 2>/dev/null || true); fi
+  [ -n "$current" ] && [ -n "$base" ] || die "could not determine running Immich version ($current) or target fork base ($base)"
+  RUNNING_VERSION=$current
+  echo "Running Immich: $current. Target fork base: $base."
+  version_gt "$current" "$base" && die "running Immich $current is newer than fork base $base; refusing to downgrade database"
+
+  check_dependencies "$base"
+  confirm_and_stop_services install "Will snapshot DB, switch $SERVER_SVC to $TARGET_IMAGE, and restart services."
+  take_snapshot install
+
+  if ! apply_install_and_verify; then
+    echo "Install failed after snapshot; initiating automatic recovery..." >&2
+    restore_from_snapshot "$SNAPSHOT_DIR" 1
+    die "install failed; automatic recovery from $SNAPSHOT_DIR completed and previous server is running"
+  fi
+  clear_in_progress
+  say "Installed $TARGET_IMAGE. Snapshot saved at $SNAPSHOT_DIR."
+}
+
+cmd_downgrade() {
+  acquire_lock
+  local image stock base fork_ver stock_ver mount upload_loc media_loc pcount pbytes
+  image=$(configured_image || true)
+  if ours; then stock=$(main_image || true)
+  elif [ -f "$OVERRIDE" ]; then die "$(basename "$OVERRIDE") already exists and was not written by this script"
+  elif [[ "$image" == *rufh* ]]; then die "server image ($image) is set in $(basename "$MAIN"), not by this script; set it to standard Immich first"
+  else stock=$image; fi
+  [ -n "$stock" ] || die "server service $SERVER_SVC has no image in $(basename "$MAIN")"
+  [[ "$stock" != *rufh* ]] || die "standard image in $(basename "$MAIN") is still a fork image ($stock)"
+
+  check_db_ready; check_disk_space
+
+  base=$(db_latest_version) || die "could not read version_history from database"
+  if ours && docker image inspect "$image" >/dev/null 2>&1; then
+    fork_ver=$(image_version "$image" 2>/dev/null || true)
+    if [ -n "$fork_ver" ] && { [ -z "$base" ] || version_gt "$fork_ver" "$base"; }; then base=$fork_ver; fi
+  fi
+  RUNNING_VERSION=$base
+
+  say "Checking stock image $stock"
+  docker pull "$stock" >/dev/null 2>&1 || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
+  stock_ver=$(image_version "$stock")
+  [ -n "$stock_ver" ] || die "could not read Immich version of stock image $stock"
+  if [ -n "$base" ] && version_gt "$base" "$stock_ver"; then
+    die "stock image $stock is Immich $stock_ver, older than database/fork base $base; update IMMICH_VERSION in .env first"
+  fi
+
+  mount=$(media_mount || true)
+  [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
+  upload_loc=${mount%%|*}; media_loc=${mount#*|}
+
+  confirm_and_stop_services downgrade "Will snapshot DB, strip RUFH objects, and start standard Immich ($stock)."
+  take_snapshot downgrade
+
+  if ! apply_downgrade_and_verify "$upload_loc" "$media_loc"; then
+    echo "Downgrade failed after snapshot; initiating automatic recovery..." >&2
+    restore_from_snapshot "$SNAPSHOT_DIR" 1
+    die "downgrade failed; automatic recovery from $SNAPSHOT_DIR completed and previous server is running"
+  fi
+  clear_in_progress
+
+  read -r pcount pbytes <<< "$(summarize_partials "$upload_loc")"
+  say "Downgrade complete. Standard Immich ($stock) is running."
+  printf 'Partial upload files were left in place (standard/legacy Immich cannot resume them):\n  Path:  %s/rufh-partial\n  Files: %s (%s)\nTo remove unowned partial files, run:\n  %s purge-partials --compose-dir "%s"\n' \
+    "$upload_loc" "$pcount" "$(fmt_bytes "$pbytes")" "$0" "$DIR"
+}
+
+cmd_restore() {
+  acquire_lock
+  [ -n "$BACKUP_PATH" ] || die "restore requires --backup PATH"
+  check_db_ready
+  validate_snapshot "$BACKUP_PATH"
+  local snap_dir=$VALIDATED_SNAPSHOT_DIR meta_img meta_dir
+  meta_img=$(meta_value "$snap_dir/snapshot.meta" IMAGE)
+  meta_dir=$(meta_value "$snap_dir/snapshot.meta" DIRECTION)
+  confirm_and_stop_services restore "Will restore snapshot $snap_dir (direction=$meta_dir, image=$meta_img)."
+  write_in_progress restore "$snap_dir"
+  restore_from_snapshot "$snap_dir" 0
+  say "Restore complete from $snap_dir."
+}
+
+cmd_purge_partials() {
+  acquire_lock; check_db_ready
+  local mount upload_loc media_loc owned active_rufh partials sz rel cpath unowned=() total=0 skipped=0 host_ok=0
+  mount=$(media_mount || true)
+  [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
+  upload_loc=${mount%%|*}; upload_loc=${upload_loc%/}; media_loc=${mount#*|}
+
+  owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'") \
+    || die "could not query public.asset to protect completed uploads"
+  if [ "$(psql_exec "$DB_CONTAINER" "SELECT to_regclass('rufh.asset_upload') IS NOT NULL" 2>/dev/null || echo f)" = t ]; then
+    active_rufh=$(psql_exec "$DB_CONTAINER" "SELECT path FROM rufh.asset_upload WHERE path LIKE '%/rufh-partial/%'") \
+      || die "could not query rufh.asset_upload to protect active resumable uploads"
+    [ -n "$active_rufh" ] && owned="${owned:+$owned$'\n'}$active_rufh"
+  fi
+
+  partials=$(list_partial_files "$upload_loc") || exit 1
+  while IFS=$'\t' read -r sz rel; do
+    [ -n "$rel" ] || continue
+    cpath="${media_loc%/}/$rel"
+    if [ -n "$owned" ] && grep -qxF -- "$cpath" <<< "$owned"; then skipped=$((skipped + 1)); continue; fi
+    unowned+=("$rel"); total=$((total + sz))
+  done <<< "$partials"
+
+  printf 'Partial files directory: %s/rufh-partial\nUnowned partial files:   %d (%s)\n' "$upload_loc" "${#unowned[@]}" "$(fmt_bytes "$total")"
+  [ "$skipped" -gt 0 ] && echo "Protected (referenced by DB): $skipped file(s) will NOT be deleted"
+  [ "${#unowned[@]}" -gt 0 ] || { echo "Nothing to delete."; return 0; }
+
+  confirm "Delete ${#unowned[@]} unowned partial file(s) ($(fmt_bytes "$total"))?"
+  if [ "${upload_loc#/}" != "$upload_loc" ] && [ -d "$upload_loc/rufh-partial" ]; then
+    [ ! -L "$upload_loc/rufh-partial" ] || die "refusing symlink at $upload_loc/rufh-partial"
+    host_ok=1
+    for rel in "${unowned[@]}"; do rm -f -- "$upload_loc/$rel" 2>/dev/null || { host_ok=0; break; }; done
+    if [ "$host_ok" = 1 ]; then find "$upload_loc/rufh-partial" -depth -type d -empty -delete 2>/dev/null || host_ok=0; fi
+  fi
+  if [ "$host_ok" = 0 ]; then
+    in_media "$upload_loc" "" '[ ! -L /media/rufh-partial ] || exit 2
+      for f; do rm -f -- "/media/$f"; done
+      if [ -d /media/rufh-partial ]; then find /media/rufh-partial -depth -type d -empty -delete; fi' "${unowned[@]}" \
+      || die "failed to delete partial files inside $upload_loc/rufh-partial"
+  fi
+  say "Deleted ${#unowned[@]} unowned partial file(s)."
+}
+
+show_menu() {
+  [ -r /dev/tty ] || die "no TTY available; pass a subcommand (see --help)"
+  local choice
+  printf 'RUFH setup (%s)\n  1) status\n  2) backup / snapshot current condition\n  3) install / upgrade RUFH\n  4) downgrade / uninstall to standard Immich\n  5) purge-partials\n' "$DIR"
+  read -r -p "Choose 1-5: " choice < /dev/tty
+  case "$choice" in
+    1) ACTION=status ;; 2) ACTION=backup ;; 3) ACTION=install ;;
+    4) ACTION=downgrade ;; 5) ACTION=purge-partials ;; *) die "invalid selection" ;;
+  esac
+}
+
+init_compose
+[ -n "$ACTION" ] || show_menu
+[ "$ACTION" = uninstall ] && ACTION=downgrade
 case "$ACTION" in
-  status) do_status ;;
-  install) do_install ;;
-  uninstall) do_uninstall ;;
+  status) cmd_status ;; backup) cmd_backup ;; install) cmd_install ;;
+  downgrade) cmd_downgrade ;; restore) cmd_restore ;; purge-partials) cmd_purge_partials ;;
 esac
