@@ -73,10 +73,10 @@ little whenever the code or documentation changes, this report included.
 | Source    | 43 | 8,846 | 30 | +363 / −74 | 96.1% |
 | Tests     | 44 | 21,879 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
-| CI        | 26 | 4,406 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,778 | 4 | +272 / −258 | 93.3% |
+| CI        | 26 | 4,506 | 0 | +0 / −0 | 100.0% |
+| Docs      | 29 | 3,793 | 4 | +272 / −258 | 93.3% |
 | Config    | 5         | 40                 | 90                   | +207 / −176                   | 16.2%                             |
-| **All**   | **148** | **39,227** | **137** | **+1,066 / −560** | **97.4%** |
+| **All**   | **148** | **39,342** | **137** | **+1,066 / −560** | **97.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -92,10 +92,10 @@ The same totals by area, to show that they add up:
 | Web application         | 6 | 179 | 9 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
-| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,728 (1,322 counted as source above) | 0 |
-| Documentation           | 29 | 3,778 | 4 |
+| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,828 (1,322 counted as source above) | 0 |
+| Documentation           | 29 | 3,793 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **148** | **39,227** | **137** |
+| **All**                 | **148** | **39,342** | **137** |
 
 ## Server
 
