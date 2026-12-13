@@ -274,10 +274,13 @@ fi
 locks='public."user", public.shared_link'
 [ "$fork_table" = true ] && locks="$locks, rufh.asset_upload"
 [ "$legacy" = 1 ] && [ "$legacy_table" = true ] && locks="$locks, public.asset_upload"
-# The fork charges an upload's full size to its owner when it starts. Give that back, as cancelling the upload does.
+# The fork charges an upload's full size to its owner when it starts. Give that back, as cancelling the upload does. A
+# restore from Immich's web UI replaces the users and cuts the table's link to them: those users were never charged.
 release_quota() {
   echo "UPDATE public.\"user\" o SET \"quotaUsageInBytes\" = greatest(o.\"quotaUsageInBytes\" - r.size, 0)
-    FROM (SELECT u.\"ownerId\", sum(u.size) AS size FROM $1 u WHERE $UNOWNED GROUP BY 1) r WHERE o.id = r.\"ownerId\";"
+    FROM (SELECT u.\"ownerId\", sum(u.size) AS size FROM $1 u WHERE $UNOWNED GROUP BY 1) r WHERE o.id = r.\"ownerId\"
+      AND EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND conrelid = '$1'::regclass
+        AND confrelid = 'public.\"user\"'::regclass);"
 }
 quota_sql=
 # With both layouts present, the old one came with the restored users and is the one their usage counts.
