@@ -16,7 +16,7 @@ resumable uploads.
 - Hardened stop-first Docker Compose deployment wrapper (`rufh/rufh-setup.sh`) with quiesce-verified `0700`/`0600`
   atomic snapshots, digest-pinned installs, Compose dependency preflight, automatic failure recovery, clean DB
   downgrade, and opt-in `purge-partials`.
-- Automated CI verification covering server, Android, migration/way-back scenarios, release-doc consistency, and 52
+- Automated CI verification covering server, Android, migration/way-back scenarios, release-doc consistency, and 58
   deployment-script unit tests.
 
 ## Next

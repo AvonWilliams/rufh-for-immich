@@ -33,6 +33,17 @@ Follows `rufh-v34`. The upload code, `rufh` database schema and upload protocol 
 - **Quota is released on the way back:** `revert-to-immich.sh` (and so `downgrade`) gives back the storage quota that
   unfinished uploads had reserved. Before, it stayed charged until Immich's nightly quota sync.
 
+### Upgrading from, and returning to, an older Immich
+
+- **Restoring an older Immich works after the upgrade:** `rufh-setup.sh restore`, and the automatic recovery of a failed
+  `install`, could not load a snapshot of an Immich older than v3.4.0 once the database had been upgraded (`cannot drop
+  constraint user_pkey`). The database was left as it was, but the old server could not start. Snapshots taken with
+  `rufh-v34` are fine: restore them with this version of the script.
+- **A slow upgrade is no longer cut off:** `install` stopped the server, and rolled back, when an Immich migration took
+  longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
+  database. Recovery also no longer stalls on the database session that a killed server leaves behind.
+- **Immich v3.2.0 is the oldest supported start.** Upgrades and restores are tested from there.
+
 ## `rufh-v34`, on Immich v3.4.2
 
 Follows `rufh-v32`. **There are no changes to the server, web UI, or mobile app code**

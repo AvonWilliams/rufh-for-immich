@@ -33,6 +33,17 @@ The upload code, `rufh` database schema and upload protocol are unchanged.
   unfinished uploads had reserved. Before, it stayed charged until Immich's nightly quota sync.
 - **Android app:** build `3040323` (Immich `v3.4.2` base; upload code unchanged).
 
+### Upgrading from, and returning to, an older Immich
+
+- **Restoring an older Immich works after the upgrade:** `rufh-setup.sh restore`, and the automatic recovery of a failed
+  `install`, could not load a snapshot of an Immich older than v3.4.0 once the database had been upgraded (`cannot drop
+  constraint user_pkey`). The database was left as it was, but the old server could not start. Snapshots taken with
+  `rufh-v34` are fine: restore them with this version of the script.
+- **A slow upgrade is no longer cut off:** `install` stopped the server, and rolled back, when an Immich migration took
+  longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
+  database. Recovery also no longer stalls on the database session that a killed server leaves behind.
+- **Immich v3.2.0 is the oldest supported start.** Upgrades and restores are tested from there.
+
 ## Installing or upgrading
 
 Ask all users to **finish/finalise any in-flight uploads and pause app backups** first. Then, in the folder holding your
@@ -76,7 +87,7 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | --- | --- |
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
-| Deployment script CI: `shellcheck`, `bash -n`, and 52 `rufh-setup.sh` unit tests | Passed |
+| Deployment script CI: `shellcheck`, `bash -n`, and 58 `rufh-setup.sh` unit tests | Passed |
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, and P7 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 

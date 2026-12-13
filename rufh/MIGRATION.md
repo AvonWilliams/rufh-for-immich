@@ -31,7 +31,7 @@ is known.
 
 - `rufh-v34` is built on **Immich v3.4.2**. It is tested against that release, `rufh-v32`, and `rufh-v30`, all built on
   Immich v3.4.2.
-- It may be installed on a standard Immich **v3.4.2 or older**. Installing it upgrades the database to v3.4.2, as
+- It may be installed on a standard Immich **v3.2.0 to v3.4.2**. Installing it upgrades the database to v3.4.2, as
   Immich's own migrations would.
 - It must **never** be installed on an Immich newer than v3.4.2. Immich refuses to start on a database a newer version
   migrated, and RUFH does not bypass that check.
@@ -514,17 +514,22 @@ If the backup is a `rufh-setup.sh` snapshot in `rufh-backups/`:
 ```
 
 It verifies the `.sha256` checksum, archive readability, `DB_NAME`, and target image before stopping non-DB services,
-drops `rufh` if the snapshot predates RUFH (`HAD_RUFH=0`), runs `pg_restore --clean --if-exists --no-owner
---single-transaction`, restores the matching Compose override/image, and waits for server health. If `install` or
-`downgrade` fails after taking its snapshot, `rufh-setup.sh` performs this restore automatically.
+empties the `public` and `rufh` schemas and loads the snapshot in one transaction, restores the matching Compose
+override/image, and waits for server health. If `install` or `downgrade` fails after taking its snapshot,
+`rufh-setup.sh` performs this restore automatically. A snapshot of an Immich older than v3.4.0 needs the `rufh-v35`
+script or later; see [DEPLOYMENT.md](DEPLOYMENT.md#automatic-failure-recovery-and-manual-restore).
 
 For a manual SQL dump taken with Immich's documented procedure:
 
 1. Ask all users to finish/finalise in-flight uploads and pause app backups, then stop all non-DB services (for example
    `docker compose stop immich-server immich-machine-learning redis`).
-2. Restore with all non-DB services stopped:
+2. Restore with all non-DB services stopped. Empty the database first: the dump removes only what it contains, so it
+   cannot replace tables that a newer Immich added. Keep the dump safe, because the first command deletes the current
+   data:
 
    ```sh
+   docker exec immich_postgres psql -U <DB_USERNAME> -d <DB_DATABASE_NAME> \
+     -c 'DROP SCHEMA IF EXISTS rufh CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'
    gunzip -c immich-before-rufh.sql.gz \
      | docker exec -i immich_postgres psql -U <DB_USERNAME> -d <DB_DATABASE_NAME>
    ```
@@ -565,6 +570,8 @@ For a manual SQL dump taken with Immich's documented procedure:
 ## Version restrictions and database downgrade limits
 
 - **Base:** Immich v3.4.2. Install on v3.4.2 or older only; never on newer.
+- **Oldest supported start:** Immich v3.2.0. From an older version, upgrade to a standard Immich between v3.2.0 and
+  v3.4.2 first, following Immich's own instructions.
 - **Database:** Immich migrations are one-way. The database's recorded version may only move forward. Going back to an
   older Immich, including the one you came from, needs a backup taken before the upgrade.
 - **Same-base swaps:** `rufh-v30` ↔ `rufh-v32` ↔ `rufh-v34` and standard Immich v3.4.2 ↔ `rufh-v34` are tested image
@@ -583,7 +590,7 @@ For a manual SQL dump taken with Immich's documented procedure:
 Every release is gated by automated server, Android, deployment-script, and migration/way-back checks on the exact
 commit and image digest being published, comparing nine core database tables and finished-file checksums across every
 transition. Because `rufh-v34` substantially updated `rufh/rufh-setup.sh`, the deployment wrapper was also re-verified
-directly through 41 CI unit tests and the multi-stage deployment, failure-recovery, and quiesce-abort pressure suites
+directly through the CI unit tests and the multi-stage deployment, failure-recovery, and quiesce-abort pressure suites
 recorded in [TESTING.md](TESTING.md#deployment-script-verification-rufh-v34).
 
 <details>

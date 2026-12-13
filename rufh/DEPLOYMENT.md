@@ -128,13 +128,18 @@ build provenance attestations for the image or the APK. The image in the registr
 ## Automatic failure recovery and manual restore
 
 If `install` or `downgrade` fails after taking its snapshot (health-check timeout, container crash, or migration
-refusal), `rufh-setup.sh` prints the last 40 server log lines and automatically restores the just-taken snapshot:
+refusal), `rufh-setup.sh` prints the last 40 server log lines and automatically restores the just-taken snapshot. Time
+that Immich spends updating the database does not count: the script says so and waits, so do not interrupt it.
 
-1. Stops non-DB services and verifies zero active DB clients.
-2. Runs `DROP SCHEMA IF EXISTS rufh CASCADE` if `HAD_RUFH=0` (so a pre-RUFH snapshot leaves no fork schema behind).
-3. Runs `pg_restore --clean --if-exists --no-owner --single-transaction` against `database.dump`.
+1. Stops non-DB services and verifies zero active DB clients, ending the session a stopped server may have left behind.
+2. Empties the `public` and `rufh` schemas, so nothing a newer Immich or RUFH added is left behind.
+3. Loads `database.dump` in the same transaction. If any of it fails, the database stays exactly as it was and the
+   services stay stopped.
 4. Restores `override.yml` (or removes the script-managed override if `HAD_OVERRIDE=0`) and starts the recorded image.
 5. Waits for server health and clears `.in-progress`.
+
+If you interrupt the script, Immich may be left stopped. The database is either unchanged or fully restored, so run the
+same command again, or start the services with `docker compose up -d`.
 
 To restore any saved snapshot manually:
 
@@ -144,6 +149,10 @@ To restore any saved snapshot manually:
 
 Before stopping services, `restore` validates the `.sha256` checksum, `pg_restore --list`, `DB_NAME`, and (when
 restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`.
+
+**Use the `rufh-v35` script or later to restore a snapshot of an Immich older than v3.4.0.** The `rufh-v34` script cannot
+load one over a database that has been upgraded since: it stops with `cannot drop constraint user_pkey` and leaves the
+database unchanged. The snapshot itself is fine and the newer script restores it.
 
 ## Planned downgrade, uninstall, and partial files
 

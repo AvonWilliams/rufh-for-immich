@@ -62,7 +62,7 @@ These automated checks run against the exact source commit intended for release:
 | **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
 | **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
 | **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040323`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
-| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **52 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts). | **PASS:** zero shellcheck/syntax/YAML errors and 52/52 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
+| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **58 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations). | **PASS:** zero shellcheck/syntax/YAML errors and 58/58 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
 
 ---
 
@@ -517,6 +517,12 @@ Truth manifest progression across the pressure suite:
 | D | `2 / 4 / 20 / 3 / 23 / 1 / 43 / 1` | 43 | 0 |
 | E | `2 / 4 / 20 / 3 / 23 / 1 / 48 / 1` | 48 | 1 |
 
+- **`rufh-v35` upgrade and restore from Immich v3.2.0, 13 December 2026 (PASS):** the `rufh-v35` scripts with the
+  `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
+  went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database
+  unchanged. A restored PostgreSQL 14 database was compared with its snapshot line by line, rows included, and matched.
+  On PostgreSQL 14 a migration slowed to four minutes completed, and a server killed during a migration was recovered.
+
 - **Post-fix quiesce-abort re-verification — 13 December 2026 (10/10 PASS, 0 FAIL):** Stage F initially noted that a
   refused snapshot left non-DB services stopped and `.in-progress` set. After fixing `rufh-setup.sh` to restart services
   and clear `.in-progress` on quiesce abort, a fresh disposable stack verified both `backup` and `install` under an
@@ -547,7 +553,7 @@ The following distinctions are important:
 | Android test suite                                   | Yes                          | Yes        |
 | Migration and way-back tests                         | Yes                          | Yes        |
 | Migration & release documentation checks             | Yes                          | Yes        |
-| Deployment script CI (`shellcheck`, `bash -n`, 52 tests) | Yes                      | Yes        |
+| Deployment script CI (`shellcheck`, `bash -n`, 58 tests) | Yes                      | Yes        |
 | Historical private-layout tests                      | Pre-release verification     | Partly     |
 | Artifact leak scans                                  | Pre-release verification     | Partly     |
 | Manual code review                                   | Pre-release verification     | No         |
