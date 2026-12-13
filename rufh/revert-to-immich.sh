@@ -172,7 +172,7 @@ upload_query() {
 # The first argument is the mount option: ":ro" to look, "" to delete.
 in_media() {
   local mode=$1 script=$2; shift 2
-  docker run --rm -v "$UPLOAD_LOCATION:/media$mode" --entrypoint sh \
+  docker run --rm --network none -v "$UPLOAD_LOCATION:/media$mode" --entrypoint sh \
     "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
 }
 

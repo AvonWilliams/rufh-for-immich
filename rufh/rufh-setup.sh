@@ -245,8 +245,10 @@ media_mount() {
 psql_exec() { docker exec -i "$1" psql -X -q -U "$DB_USER" -d "$DB_NAME" -At -v ON_ERROR_STOP=1 -c "$2"; }
 db_latest_version() { psql_exec "$DB_CONTAINER" 'SELECT "version" FROM "version_history" ORDER BY "createdAt" DESC LIMIT 1'; }
 running_server_version() { docker exec "$1" sh -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"; }
-image_version() { docker run --rm --entrypoint sh "$1" -c "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"; }
-is_fork_image() { docker run --rm --entrypoint sh "$1" -c 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
+# Runs a command in an image only to read from it: no network, no writable disk, no privileges.
+in_image() { docker run --rm --network none --read-only --cap-drop ALL --entrypoint sh "$1" -c "$2"; }
+image_version() { in_image "$1" "sed -n 's/^ *\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /usr/src/app/server/package.json | head -1"; }
+is_fork_image() { in_image "$1" 'test -f /usr/src/app/server/dist/controllers/asset-upload.controller.js'; }
 version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
 image_tag() { local last=${1%%@*}; last=${last##*/}; [[ "$last" == *:* ]] && printf '%s' "${last#*:}"; }
 norm_pinned() {
@@ -597,7 +599,7 @@ restore_from_snapshot() {
 
 in_media() {
   local upload_loc=$1 mode=$2 script=$3; shift 3
-  docker run --rm -v "$upload_loc:/media$mode" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
+  docker run --rm --network none -v "$upload_loc:/media$mode" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
 }
 
 list_partial_files() {

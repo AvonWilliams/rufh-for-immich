@@ -92,6 +92,7 @@ case "${1:-}" in
     esac ;;
   pull) log "pull $*" ;;
   run)
+    log "run $*"
     img=''; cmd=''
     for a in "$@"; do [[ "$a" == *immich* || "$a" == *rufh* ]] && img=$a; done
     cmd=${*: -1}
@@ -337,6 +338,15 @@ d=$(mkcase t12)
 assert_fail "12a: install declined at the download prompt" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_BAD_DIGEST=1 script -qec "'$SETUP' install --compose-dir '$d' --digest $DIGEST" /dev/null <<< n
 assert_fail "12b: downgrade declined at the download prompt" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' downgrade --compose-dir '$d'" /dev/null <<< n
 assert_ok "12c: nothing pulled or stopped" bash -c '! grep -Eq "^(pull|compose stop)" "'"$d/state/calls.log"'" 2>/dev/null'
+
+# 13. The helper containers get no network, and those that only read an image can change nothing
+d=$(mkcase t13)
+assert_ok "13a: install" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "13b: downgrade" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" downgrade --yes --compose-dir "$d"
+assert_ok "13c: image checks isolated" awk '/^run /{n++; if (!/ --network none / || !/ --read-only / || !/ --cap-drop ALL /) bad=1} END{exit !(n>1 && !bad)}' "$d/state/calls.log"
+d=$(mkcase t13vol)
+assert_ok "13d: purge-partials on a Docker volume" env STUB_STATE="$d/state" STUB_MEDIA_DIR=media-volume "$SETUP" purge-partials --yes --compose-dir "$d"
+assert_ok "13e: media checks have no network" awk '/^run /{n++; if (!/ --network none /) bad=1} END{exit !(n>0 && !bad)}' "$d/state/calls.log"
 
 echo "Summary: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
