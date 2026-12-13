@@ -329,7 +329,7 @@ The root Dockerfile, the compose files and the root package manifest are untouch
 
 ## CI and scripts
 
-Twenty-two new CI files, about 3,300 lines, and no Immich workflow edited:
+Twenty-six new CI files, about 4,300 lines, and no Immich workflow edited:
 
 | Group                   | Files | Lines | Purpose                                                                                              |
 | ----------------------- | ----- | ----- | ---------------------------------------------------------------------------------------------------- |
@@ -345,26 +345,27 @@ The fork's workflows are self-contained: pinned action commits and scoped permis
 secrets (the Android signing key is kept in three repository secrets), and they reuse Immich's own build tasks rather
 than duplicating them.
 
-Two new installation scripts, about 750 lines, are counted as source in the totals above:
+Two new installation scripts, about 1,200 lines, are counted as source in the totals above:
 
 | File                                         | Lines | Purpose                                                            |
 | -------------------------------------------- | ----- | ------------------------------------------------------------------ |
-| [`rufh-setup.sh`](rufh-setup.sh)             | 357   | Installs or removes the fork on a Compose setup.                   |
-| [`revert-to-immich.sh`](revert-to-immich.sh) | 394   | Removes the fork's database and file data with the server stopped. |
+| [`rufh-setup.sh`](rufh-setup.sh)             | 800   | Installs, snapshots, restores, or downgrades the fork on Compose.  |
+| [`revert-to-immich.sh`](revert-to-immich.sh) | 395   | Removes the fork's database and file data with the server stopped. |
 
 ## Documentation
 
-New files: this report, [`MIGRATION.md`](MIGRATION.md), [`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md),
-[`CHANGELOG.md`](CHANGELOG.md), [`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md),
-[`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the [migration harness README](../.github/migration-check/README.md), and the
-[design folder](design): the README wordmarks (light and dark) and the logo source set (the compact logo, the inline and
-stacked lockups and the text). The web and app icons are Immich's own files, replaced in place.
+New files: this report, [`DEPLOYMENT.md`](DEPLOYMENT.md), [`OVERVIEW.md`](OVERVIEW.md), [`MIGRATION.md`](MIGRATION.md),
+[`UPSTREAM.md`](UPSTREAM.md), [`TESTING.md`](TESTING.md), [`CHANGELOG.md`](CHANGELOG.md),
+[`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md), [`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the
+[migration harness README](../.github/migration-check/README.md), and the [design folder](design): the README wordmarks
+(light and dark) and the logo source set (the compact logo, the inline and stacked lockups and the text). The web and
+app icons are Immich's own files, replaced in place.
 
 Four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |
-| [`README.md`](../README.md)                                                           | +678/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
+| [`README.md`](../README.md)                                                           | +149/−119 | The root README is replaced by the fork's front page. This is the highest-conflict file outside the code. |
 | [`.github/ISSUE_TEMPLATE/bug_report.yaml`](../.github/ISSUE_TEMPLATE/bug_report.yaml) | +77/−90   | A fork-specific issue form.                                                                               |
 | [`.github/ISSUE_TEMPLATE/config.yml`](../.github/ISSUE_TEMPLATE/config.yml)           | +6/−12    | The fork's issue contacts.                                                                                |
 | [`.github/pull_request_template.md`](../.github/pull_request_template.md)             | +5/−37    | The fork's pull-request checks, replacing Immich's checklist.                                             |

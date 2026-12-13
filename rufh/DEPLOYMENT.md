@@ -1,0 +1,182 @@
+# Deploying RUFH for Immich (`rufh-v34`)
+
+This is the operational reference for installing, backing up, upgrading, restoring, and uninstalling RUFH for Immich on
+Docker Compose. For version rules, compatibility matrices, and detailed migration failure trees, see
+[MIGRATION.md](MIGRATION.md).
+
+> [!WARNING]
+> **Back up your database and host first.** Installing upgrades the Immich database to the fork's base (`v3.4.2`) if it
+> is older. Always practise the full install and downgrade cycle on a spare test copy before touching a production
+> library.
+
+## Setup script (`rufh/rufh-setup.sh`)
+
+Run `rufh-setup.sh` on the Docker host from the directory containing `docker-compose.yml` (or `compose.yaml`) and
+`.env`. It never modifies your main Compose file or `.env`; instead it manages a sibling override file
+(`docker-compose.override.yml` or `compose.override.yaml`). Mutating operations take an exclusive `flock` on
+`rufh-backups/.rufh-setup.lock` and record a small `rufh-backups/.in-progress` marker while in flight.
+
+### Subcommands
+
+| Subcommand | Behaviour |
+| --- | --- |
+| *(no arguments)* | Interactive menu (`status`, `backup`, `install`, `downgrade`, `purge-partials`) |
+| `status` | Shows configured image, digest, running container health/version, `rufh` schema/row count, `rufh-partial` count/size, latest snapshot, and any `.in-progress` warning |
+| `backup` | Stops non-DB services, verifies zero active DB clients, takes an atomic snapshot, restarts services |
+| `install` | Preflights, resolves digest-pinned image, stops services, snapshots DB, writes override, starts and verifies container image ID; auto-restores on failure |
+| `downgrade` / `uninstall` | Preflights stock image version, stops services, snapshots DB, strips RUFH DB objects via `revert-to-immich.sh --yes --keep-files`, disables override, starts stock Immich; leaves `rufh-partial` files in place |
+| `restore` | Validates snapshot checksum/structure/metadata, stops services, restores DB and override/image, starts services |
+| `purge-partials` | Deletes unowned files in `rufh-partial`, protecting completed `public.asset` and active `rufh.asset_upload` paths |
+
+### Key flags
+
+- `--tag TAG` — release tag (`rufh-v<N>`); fetches `rufh-server-<TAG>.digest` from GitHub Releases unless `--digest` or
+  `--digest-file` is set.
+- `--digest sha256:<64hex>` — pins `ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64hex>` directly.
+- `--digest-file FILE` — reads `<repo>@sha256:<64hex>` or `sha256:<64hex>` from a local file.
+- `--image REF` — digest-pinned image reference (`<repo>@sha256:<64hex>`); unpinned tags are refused. Cannot be combined
+  with `--tag`, `--digest`, or `--digest-file`.
+- `--backup PATH` — snapshot directory (or `database.dump` inside it) for `restore`.
+- `--yes` — non-interactive; skips confirmation prompts.
+- `--compose-dir DIR` — Compose directory (default: `$PWD`).
+- `--server-service NAME` / `--db-service NAME` — override default service names (`immich-server`, `database`).
+
+## Pre-flight checks and dependency guard
+
+Before stopping any service, `rufh-setup.sh` verifies:
+
+- Docker Compose v2 (`docker compose`) is available and parses your Compose configuration and `.env`.
+- The database service is running, reachable, and holds `public.kysely_migrations`.
+- `rufh-backups/` has at least `max(256 MiB, 2 × pg_database_size)` free disk space.
+- The running Immich version is not newer than the fork base (`v3.4.2`); downgrading a newer database is refused.
+- An existing override file not written by `rufh-setup.sh` is never overwritten or removed.
+- **Light dependency guard** (compares resolved Compose service images against the fork base):
+  - **PostgreSQL:** `< 14` is refused; `14` is the tested baseline; `15–17` (and other majors `!= 14`) print a warning
+    and continue; unknown tags warn.
+  - **Redis / Valkey:** Redis `< 6` is refused; Valkey is supported; unknown tags warn.
+  - **Machine learning:** a major version differing from the fork base (or an unknown tag) prints a warning and
+    continues.
+
+## Quiesce and stop-first atomic snapshots
+
+For `backup`, `install`, `downgrade`, and `restore`, the script prints a shutdown warning listing the non-DB services to
+stop, asks for confirmation (unless `--yes`), stops all non-DB services, and waits for `pg_stat_activity`
+(`backend_type = 'client backend'`) on the Immich database to reach `0` (default timeout: 30 s, configurable via
+`RUFH_QUIESCE_TIMEOUT`). If any service fails to stop or an external database client (such as `psql`, pgAdmin, or a
+backup tool) stays connected, the script automatically runs `docker compose up -d`, clears `.in-progress`, and aborts
+cleanly before creating any snapshot.
+
+Snapshots are created under `rufh-backups/snapshot-<direction>-<UTC-timestamp>/` by writing into a temporary staging
+directory and moving it atomically into place on completion:
+
+- `umask 077`; `rufh-backups/` and each snapshot directory are mode `0700`; every snapshot file is mode `0600`. Symlinks
+  at any backup, snapshot, or override path are refused.
+- `database.dump` — `pg_dump -Fc` custom-format archive, verified non-empty and checked with `pg_restore --list`.
+- `database.dump.sha256` — single-line SHA-256 sidecar verified before any restore.
+- `snapshot.meta` — records `IMAGE`, `IMAGE_ID`, `DIGEST`, `IMMICH_VERSION`, `DIRECTION`, `TIMESTAMP`, `DB_NAME`,
+  `DB_USER`, `HAD_OVERRIDE`, and `HAD_RUFH`.
+- `override.yml` — saved copy of the Compose override when `HAD_OVERRIDE=1`.
+
+## Digest pinning and artifact verification
+
+`install` never deploys a floating tag. `--tag rufh-v34` downloads `rufh-server-rufh-v34.digest` from the GitHub
+release, pulls `<repo>@sha256:...`, verifies the digest appears in local `RepoDigests`, records the local image ID,
+confirms the image is a RUFH build, and after startup confirms the running container's `.Image` ID matches.
+
+The Android release publishes a plain `<apk>.sha256` checksum next to the APK. **Matching legacy Immich, `rufh-v34` does
+not ship cosign signatures, signed release metadata, or build provenance attestations.**
+
+## Automatic failure recovery and manual restore
+
+If `install` or `downgrade` fails after taking its snapshot (health-check timeout, container crash, or migration
+refusal), `rufh-setup.sh` prints the last 40 server log lines and automatically restores the just-taken snapshot:
+
+1. Stops non-DB services and verifies zero active DB clients.
+2. Runs `DROP SCHEMA IF EXISTS rufh CASCADE` if `HAD_RUFH=0` (so a pre-RUFH snapshot leaves no fork schema behind).
+3. Runs `pg_restore --clean --if-exists --no-owner --single-transaction` against `database.dump`.
+4. Restores `override.yml` (or removes the script-managed override if `HAD_OVERRIDE=0`) and starts the recorded image.
+5. Waits for server health and clears `.in-progress`.
+
+To restore any saved snapshot manually:
+
+```sh
+./rufh-setup.sh restore --backup rufh-backups/snapshot-<direction>-<timestamp>
+```
+
+Before stopping services, `restore` validates the `.sha256` checksum, `pg_restore --list`, `DB_NAME`, and (when
+restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`.
+
+## Planned downgrade / uninstall and partial files
+
+Stop backups in the RUFH Android application first, then run:
+
+```sh
+./rufh-setup.sh downgrade    # or: ./rufh-setup.sh uninstall
+```
+
+The script checks that the stock image in your main Compose file is at least the database's Immich version, takes a
+stop-first snapshot, runs `revert-to-immich.sh --yes --keep-files` to strip every RUFH database object (`rufh` schema,
+legacy layout rows if any, `backup.upload` and `nightlyTasks.removeStaleUploads` settings, and
+`rufh-release-check-state`), verifies zero database residue, moves the override file aside
+(`*.rufh-disabled-<timestamp>`), and starts standard Immich.
+
+Physical files in `<UPLOAD_LOCATION>/rufh-partial` are **left in place** without writing a manifest file. At completion,
+`rufh-setup.sh` prints their path, count, and total size, states that legacy Immich cannot resume them, and prints the
+exact cleanup command:
+
+```sh
+./rufh-setup.sh purge-partials --compose-dir "/path/to/immich"
+```
+
+`purge-partials` queries `public.asset` (`originalPath`) and, if present, `rufh.asset_upload` (`path`), deleting only
+unowned files in `rufh-partial` plus empty subdirectories. Completed assets and active resumable uploads are protected
+and never deleted.
+
+For manual removal without `rufh-setup.sh`, run `docker exec immich_server immich-admin rufh-purge` (`--yes` to apply)
+while the RUFH server is running, or `./revert-to-immich.sh` (`--yes` to apply) with the server stopped. Inspect fork
+state at any time with `docker exec immich_server immich-admin rufh-doctor`. See [MIGRATION.md](MIGRATION.md#rollback)
+for full manual procedures.
+
+## Manual server installation
+
+1. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
+   images match that base release.
+2. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag `rufh-v34`.
+   Never use `:release`, which moves across upstream Immich versions:
+
+   ```yaml
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34
+   ```
+
+3. Stop the old server first, then pull and start: `docker compose pull && docker compose up -d immich-server`. Never
+   point two server builds at the same database simultaneously.
+
+## Android APK installation
+
+Download the APK and its `.sha256` file from the
+[Releases page](https://github.com/AvonWilliams/rufh-for-immich/releases), verify the checksum (`sha256sum -c`), allow
+installing unknown apps, and open the APK.
+
+- Installs beside the official Immich app (package ID `app.alextran.immich.rufh`, RUFH icon, launcher name **Immich**).
+- Turn off backup in, force-stop, or archive the official app so both apps do not back up the same photos at once.
+- After installing RUFH on the server, restart the RUFH app once so its startup capability probe enables resumable
+  uploads.
+
+## Reverse proxy requirements
+
+Your reverse proxy or firewall must allow `POST`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS` requests on `/api/upload` and
+the paths below it, and pass through `Upload-*`, `Repr-Digest`, and `X-Immich-*` headers. If any are blocked, resumable
+uploads fail or fall back to standard uploads, which still hit proxy request-size caps (such as Cloudflare Tunnel's
+100 MB limit).
+
+## Recovery limits
+
+- **Database backups exclude media files.** Originals, thumbnails, encoded videos, and `rufh-partial` live on disk and
+  must be backed up separately (filesystem, ZFS/Btrfs, or VM/container snapshots).
+- **Snapshots are unencrypted local files**, protected only by `0700`/`0600` filesystem modes. Copy them off-host and
+  encrypt them separately if required.
+- **No automatic post-restore media reconstruction.** After a disaster restore to an earlier snapshot, media uploaded
+  after that snapshot remains on disk without database rows. Use Immich's native integrity checks (Administration →
+  Repair / untracked files), external-library rescans, or device re-uploads to reconcile them; see
+  [Immich's backup and restore documentation](https://immich.app/docs/administration/backup-and-restore) and
+  [MIGRATION.md](MIGRATION.md#what-a-restore-does-and-does-not-bring-back).

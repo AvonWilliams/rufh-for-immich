@@ -352,8 +352,8 @@ The release workflow:
    certificate.
 6. Publishes the image only after all of the above pass.
 7. Verifies that the published image digest matches the tested image.
-8. Prepares a draft release with the image, the APK, its SHA-256 and the release notes. The release is published by
-   hand.
+8. Prepares a draft release with the image, `rufh-server-<TAG>.digest`, the APK, its SHA-256 and the release notes. The
+   release is published by hand.
 
 A failed check prevents publication.
 
@@ -386,9 +386,13 @@ Immich's own Docker Compose setup: standard Immich with a seeded library, `insta
 
 **PASS if:**
 
-- Install refuses without a release tag, writes a database backup and the override file, and the library is unchanged.
-- Uninstall writes a database backup, stops the server, leaves no fork database object or partial file, sets the
-  override aside, and standard Immich starts with no migration error and the same library.
+- Install requires a digest-pinned selector (`--tag`, `--digest`, `--digest-file`, or digest-pinned `--image`), takes a
+  stop-first `0700`/`0600` database snapshot, writes the digest-pinned override file, verifies the container image ID,
+  and leaves the library unchanged; a failed start automatically restores the snapshot and prior image.
+- `downgrade`/`uninstall` takes a stop-first snapshot, strips all fork database objects (zero `rufh` residue), leaves
+  physical `rufh-partial` files in place while reporting their path/count/size and exact `purge-partials` command, moves
+  the override aside, and starts standard Immich with no migration error and the same library; `purge-partials` removes
+  only unowned partial files.
 
 **FAIL:** Any of these is not met.
 
@@ -604,6 +608,47 @@ November 2026.
 The current application version has not yet been tested on iOS, and no version has been tested on a physical iPhone.
 
 **Status:** Experimental development and simulator verification. Not yet supported for general iOS deployment.
+
+---
+
+## Deployment script verification (rufh-v34)
+
+Because `rufh-v34` focuses on hardened Docker Compose deployment, `rufh/rufh-setup.sh` and `rufh/revert-to-immich.sh`
+were verified across automated CI checks and multi-stage end-to-end Docker Compose test suites on disposable stacks
+using stock Immich `v3.4.2`, the digest-pinned RUFH server image, Valkey 9, and PostgreSQL 14/16 vectorchord images:
+
+- **CI static & unit suite:** `shellcheck -S warning`, `bash -n`, and **40/40** unit tests in
+  `.github/scripts/test-rufh-setup.sh` covering argument parsing, digest parsing/pinning, dependency guard rules,
+  symlink/permission checks, quiesce-abort handling, and `purge-partials` ownership protection.
+- **Multi-stage 48-asset pressure suite — 13 December 2026 (39/39 PASS, 0 FAIL):** exercised 48 distinct, structurally
+  valid PNG originals uploaded via HTTP plus multi-chunk RUFH uploads (draft interop v6, 2+ `PATCH` chunks, valid
+  `Repr-Digest`) and genuine unfinished uploads across six stages with full database truth manifests and byte-identical
+  original-download checks:
+
+| Stage | Scope verified | Result |
+| --- | --- | --- |
+| A | Stock `v3.4.2` / PG 14 baseline: 2 users, 2 albums, 2 tags, upload-enabled shared link, favorites, archive, trash, 25 real assets; Truth Manifest A + byte-identical downloads | PASS |
+| B | Stop-first `backup` (`0700`/`0600`, `.sha256`, `snapshot.meta`), digest-pinned `install`, container `.Image` ID match, `rufh` schema present, Manifest A 0 mismatches | PASS |
+| C | 10 standard assets + 3 completed multi-chunk RUFH uploads + 3 unfinished uploads + persisted fork config (`backup.upload.maxAgeHours=47`); Truth Manifest C (38 assets) | PASS |
+| D | Planned `downgrade` (`HAD_RUFH=1`/`HAD_OVERRIDE=1` snapshot, zero RUFH DB residue, Manifest C 0 mismatches, 3 partial files preserved/reported without manifest); +5 assets (43); `purge-partials` removed only the 3 partials | PASS |
+| E | Cycle-2 fork install + 5 assets + 1 unfinished upload (Manifest E, 48 assets); failed install with immediately exiting digest-pinned RUFH build auto-recovered snapshot/override/fork health (0 mismatches); explicit `restore` to Manifest C then back to Manifest E; final downgrade + purge with all 48 originals downloaded byte-identically | PASS |
+| F | Active external `psql` client refused snapshot; 1-byte `database.dump` tamper refused checksum with server PID unchanged and zero downtime; PostgreSQL 16 stack printed warning and completed install + downgrade cleanly with assets intact | PASS |
+
+Truth manifest progression across the pressure suite:
+
+| Stage | Users / albums / album-assets / tags / tag-assets / shared links / assets / trashed | Completed assets | Unfinished uploads |
+| --- | --- | --- | --- |
+| A | `2 / 2 / 11 / 2 / 14 / 1 / 25 / 1` | 25 | 0 |
+| C | `2 / 4 / 18 / 3 / 23 / 1 / 38 / 1` | 38 | 3 |
+| D | `2 / 4 / 20 / 3 / 23 / 1 / 43 / 1` | 43 | 0 |
+| E | `2 / 4 / 20 / 3 / 23 / 1 / 48 / 1` | 48 | 1 |
+
+- **Post-fix quiesce-abort re-verification — 13 December 2026 (10/10 PASS, 0 FAIL):** Stage F initially noted that a
+  refused snapshot left non-DB services stopped and `.in-progress` set. After fixing `rufh-setup.sh` to restart services
+  and clear `.in-progress` on quiesce abort, a fresh disposable stack verified both `backup` and `install` under an
+  active external `psql` connection (non-zero exit, clear guidance message, zero snapshot/override written, automatic
+  `docker compose up -d` restart, `.in-progress` cleared, API healthy, originals byte-identical) and regressed all four
+  service-stopping subcommands (`backup`, `install`, `downgrade`, `restore`) plus `purge-partials`.
 
 ---
 

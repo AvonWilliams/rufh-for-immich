@@ -1,8 +1,26 @@
 # Changelog
 
+## `rufh-v34`, on Immich v3.4.2
+
+The current stable release; it follows `rufh-v32`. The server upload code, database schema, and upload protocol are
+unchanged from `rufh-v32` (and `rufh-v31`). This release hardens Docker Compose deployment and simplifies the project's
+documentation:
+
+- **Deployment hardening (`rufh/rufh-setup.sh`):** adds `install`, `downgrade`/`uninstall`, `backup`, `restore`,
+  `status`, and `purge-partials` subcommands; stop-first `0700`/`0600` atomic `pg_dump -Fc` snapshots with
+  `pg_stat_activity` quiesce checks (auto-restarting services on abort), symlink refusal, `.sha256` sidecars, and
+  `snapshot.meta`; digest-pinned installs via `rufh-server-<TAG>.digest` with local `RepoDigests` and container image
+  ID verification; light Compose dependency preflight (PostgreSQL, Redis/Valkey, machine learning); automatic snapshot
+  restore on failed `install` or `downgrade`; clean DB downgrade leaving `rufh-partial` files in place with safe
+  `purge-partials` cleanup.
+- **Release artifacts and CI guardrails:** publishes `rufh-server-<TAG>.digest` alongside the Android APK (build
+  `3040322`) and its `.sha256`, and runs `shellcheck`, `bash -n`, and 40 unit tests for `rufh-setup.sh` in CI.
+- **Documentation split:** trims `README.md` to a concise front page and moves full operational and background guides
+  into `rufh/DEPLOYMENT.md` and `rufh/OVERVIEW.md`.
+
 ## `rufh-v32`, on Immich v3.4.2
 
-The current stable release; it replaces `rufh-v31`. The server, database and upload protocol are unchanged from
+Previously the stable release; it replaced `rufh-v31`. The server, database and upload protocol are unchanged from
 `rufh-v31`. The Android app, build `3040308`, adds the RUFH logos in the top-left header, the account/settings menu, the
 native splash screens, the notification icons and the text wordmarks.
 
