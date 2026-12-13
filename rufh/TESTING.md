@@ -547,7 +547,7 @@ The following distinctions are important:
 | Android test suite                                   | Yes                          | Yes        |
 | Migration and way-back tests                         | Yes                          | Yes        |
 | Migration & release documentation checks             | Yes                          | Yes        |
-| Deployment script CI (`shellcheck`, `bash -n`, 41 tests) | Yes                      | Yes        |
+| Deployment script CI (`shellcheck`, `bash -n`, 52 tests) | Yes                      | Yes        |
 | Historical private-layout tests                      | Pre-release verification     | Partly     |
 | Artifact leak scans                                  | Pre-release verification     | Partly     |
 | Manual code review                                   | Pre-release verification     | No         |
