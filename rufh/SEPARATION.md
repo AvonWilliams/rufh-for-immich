@@ -70,13 +70,13 @@ little whenever the code or documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43 | 8,650 | 30 | +357 / −75 | 96.0% |
-| Tests     | 43        | 21,808             | 8                    | +127 / −30                    | 99.4%                             |
+| Source    | 43 | 8,766 | 30 | +363 / −74 | 96.0% |
+| Tests     | 44 | 21,861 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
-| CI        | 26 | 4,280 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,677 | 4 | +259 / −258 | 93.4% |
+| CI        | 26 | 4,332 | 0 | +0 / −0 | 100.0% |
+| Docs      | 29 | 3,697 | 4 | +267 / −258 | 93.3% |
 | Config    | 5         | 40                 | 90                   | +207 / −176                   | 16.2%                             |
-| **All**   | **147** | **38,733** | **137** | **+1,054 / −568** | **97.4%** |
+| **All**   | **148** | **38,974** | **137** | **+1,061 / −560** | **97.3%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -86,16 +86,16 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 55                                                           | 16,213                              | 23                   |
+| Server                  | 55 | 16,192 | 23 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 28                                                           | 11,350                              | 96                   |
-| Web application         | 5                                                            | 125                                 | 9                    |
+| Android application     | 28 | 11,445 | 96 |
+| Web application         | 6 | 173 | 9 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
-| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,475 (1,195 counted as source above) | 0 |
-| Documentation           | 29 | 3,677 | 4 |
+| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,574 (1,242 counted as source above) | 0 |
+| Documentation           | 29 | 3,697 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **147** | **38,733** | **137** |
+| **All**                 | **148** | **38,974** | **137** |
 
 ## Server
 
@@ -132,8 +132,8 @@ files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.2
 | [`src/repositories/upload-telemetry.repository.ts`](../server/src/repositories/upload-telemetry.repository.ts)           | 24    | The upload failure counter, with its reason.                                                                        |
 | [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                                                      |
 | [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                                         |
-| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 135   | The release check: the fork's latest release on Immich's channel, compared by release number, announced.            |
-| [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 39    | Sends a still-newer fork release to each client that connects; clears an Immich release a standard server recorded. |
+| [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 145   | The daily release check: the fork's latest release on Immich's channel, compared by release number, announced.      |
+| [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 25    | Sends a still-newer fork release to each client that connects.                                                      |
 
 One generated file, about 280 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
@@ -183,7 +183,7 @@ on top.
 | [`src/repositories/event.repository.ts`](../server/src/repositories/event.repository.ts)         | +3     | An event type for an aborted upload.                                                               |
 | [`src/controllers/index.ts`](../server/src/controllers/index.ts)                                 | +2     | Registers the upload controller.                                                                   |
 | [`src/repositories/websocket.repository.ts`](../server/src/repositories/websocket.repository.ts) | +4     | Sends an aborted-upload event and a newer fork release to connected clients.                       |
-| [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +7/−1  | Its version check looks up the fork's release instead of Immich's, on Immich's release channel.    |
+| [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +10/−0 | Its version check also looks for the fork's releases, on Immich's release channel.                 |
 
 #### Tests (5)
 
@@ -193,7 +193,7 @@ on top.
 | [`src/services/system-config.service.spec.ts`](../server/src/services/system-config.service.spec.ts) | +8     | New configuration defaults.                                                 |
 | [`src/controllers/index.spec.ts`](../server/src/controllers/index.spec.ts)                           | +7     | The route ledger gains the shared-link upload routes.                       |
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                 | +2     | The nightly cleanup in the expected job list.                               |
-| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +24/−7 | Its version-check cases expect the fork's release check, on either channel. |
+| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +17/−0 | Neither release check stops the other when it fails.                        |
 
 #### Generated and config (2)
 
@@ -250,8 +250,8 @@ reservations live in `immich_rufh.sqlite` next to Immich's database (leaving Imm
 | [`lib/data/db/rufh/table/rufh_upload.dart`](../mobile/lib/data/db/rufh/table/rufh_upload.dart)                                       | 32    | The table for one in-flight reservation.                                                  |
 | [`lib/data/db/rufh/dao/rufh_upload.dart`](../mobile/lib/data/db/rufh/dao/rufh_upload.dart)                                           | 28    | The data-access object for that table.                                                    |
 | [`lib/services/asset_metadata_builder.dart`](../mobile/lib/services/asset_metadata_builder.dart)                                     | 27    | The stock metadata builder, extracted so both upload paths share it.                      |
-| [`lib/widgets/common/app_bar_dialog/rufh_release_notice.dart`](../mobile/lib/widgets/common/app_bar_dialog/rufh_release_notice.dart) | 49    | Tells an administrator about a newer fork release, with a link to it.                     |
-| [`lib/providers/rufh_release.provider.dart`](../mobile/lib/providers/rufh_release.provider.dart)                                     | 26    | Reads the server's release notice; takes only a link to the fork's releases.              |
+| [`lib/widgets/common/app_bar_dialog/rufh_release_notice.dart`](../mobile/lib/widgets/common/app_bar_dialog/rufh_release_notice.dart) | 88    | A newer fork release, and the warning under Immich's own update notice.                   |
+| [`lib/providers/rufh_release.provider.dart`](../mobile/lib/providers/rufh_release.provider.dart)                                     | 35    | Reads the server's release notice and which fork release the server runs.                 |
 
 Eleven test files, about 8,200 lines:
 [`rufh_upload_worker_test.dart`](../mobile/test/services/rufh_upload_worker_test.dart) (4,960),
@@ -263,7 +263,7 @@ Eleven test files, about 8,200 lines:
 [`auth_provider_test.dart`](../mobile/test/providers/auth_provider_test.dart) (120),
 [`rufh_upload_repository_test.dart`](../mobile/test/repositories/rufh_upload_repository_test.dart) (100),
 [`asset_metadata_builder_test.dart`](../mobile/test/services/asset_metadata_builder_test.dart) (89),
-[`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (69) and
+[`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (116) and
 [`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65).
 
 Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id, applied
@@ -305,7 +305,7 @@ router hook and identity/icon files.
 | [`lib/data/data_controller.dart`](../mobile/lib/data/data_controller.dart)                                                           | +3       | Runs the one-time repair before Immich's database opens.                                                                                    |
 | [`lib/domain/models/store.model.dart`](../mobile/lib/domain/models/store.model.dart)                                                 | +3       | The upload-capability cache key, at 1142, far from Immich's own ids.                                                                        |
 | [`lib/providers/websocket.provider.dart`](../mobile/lib/providers/websocket.provider.dart)                                           | +5       | Hands the server's notice of a newer fork release to the fork's provider.                                                                   |
-| [`lib/widgets/common/app_bar_dialog/app_bar_server_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_server_info.dart) | +2       | Shows the fork's release notice.                                                                                                            |
+| [`lib/widgets/common/app_bar_dialog/app_bar_server_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_server_info.dart) | +3       | Shows the fork's release notice and warning.                                                                                                |
 
 #### Tests, config and generated (11)
 
@@ -327,13 +327,14 @@ router hook and identity/icon files.
 
 ## Web application
 
-The web app shows administrators a newer fork release in its sidebar, in place of Immich's release link. Three source
-files of the fork's own, in [`web/src/lib/rufh`](../web/src/lib/rufh), about 60 lines: the link
+The web app shows administrators a newer fork release in its sidebar, next to Immich's release link, and under Immich's
+link a warning that names both versions. Three source files of the fork's own, in
+[`web/src/lib/rufh`](../web/src/lib/rufh), about 90 lines: the link and the warning
 ([`RufhReleaseLink.svelte`](../web/src/lib/rufh/RufhReleaseLink.svelte)), the manager that receives the server's notice
 and the rule for what is shown ([`rufh-release.ts`](../web/src/lib/rufh/rufh-release.ts), which links only to the
-fork's releases), with two test files. Four Immich files change: `ServerStatus.svelte` (+3, places the link),
-`stores/websocket.ts` (+2, the type of the fork's release event), and `NewVersionCheckSettings.svelte` and
-`OnboardingServerPrivacy.svelte` (+1/−1 each, the version check's privacy text names `api.github.com`).
+fork's releases), with three test files. Four Immich files change: `ServerStatus.svelte` (+3, places the link),
+`stores/websocket.ts` (+2, the type of the fork's release event), and `NewVersionCheckSettings.svelte` (+3/−1) and
+`OnboardingServerPrivacy.svelte` (+1/−1), whose privacy text names `api.github.com` too.
 
 ## API description and SDK
 
@@ -388,8 +389,8 @@ Two new installation scripts, about 1,200 lines, are counted as source in the to
 
 | File                                         | Lines | Purpose                                                            |
 | -------------------------------------------- | ----- | ------------------------------------------------------------------ |
-| [`rufh-setup.sh`](rufh-setup.sh)             | 800   | Installs, snapshots, restores, or downgrades the fork on Compose.  |
-| [`revert-to-immich.sh`](revert-to-immich.sh) | 395   | Removes the fork's database and file data with the server stopped. |
+| [`rufh-setup.sh`](rufh-setup.sh)             | 836   | Installs, snapshots, restores, or downgrades the fork on Compose.  |
+| [`revert-to-immich.sh`](revert-to-immich.sh) | 406   | Removes the fork's database and file data with the server stopped. |
 
 ## Documentation
 
