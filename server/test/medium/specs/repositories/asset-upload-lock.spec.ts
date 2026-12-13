@@ -125,8 +125,9 @@ describe(AssetUploadRepository.name, () => {
         WHERE locktype = 'advisory' AND objsubid = 1
           AND classid = ((uuid_hash_extended(${id}, 0) >> 32) & 4294967295)::oid
           AND objid = (uuid_hash_extended(${id}, 0) & 4294967295)::oid`;
+      // `cat` reads the row: a program that ends before Postgres has written it fails the COPY with a broken pipe.
       const signal = (name: 'STOP' | 'CONT', pid: number, connection: Kysely<DB>) =>
-        sql.raw(`COPY (SELECT 1) TO PROGRAM 'kill -${name} ${pid}'`).execute(connection);
+        sql.raw(`COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; kill -${name} ${pid}'`).execute(connection);
 
       const waiterPid = await ctx.database.connection().execute(async (holder) => {
         await sql`SELECT pg_advisory_lock(uuid_hash_extended(${id}, 0))`.execute(holder);
