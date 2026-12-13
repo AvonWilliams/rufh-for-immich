@@ -1,7 +1,7 @@
 name: RUFH CI
 
 # Upstream's test.yml needs secrets of the immich-app organisation, so it cannot run in this repository. This runs the
-# same server checks through upstream's own mise tasks.
+# same server and web checks through upstream's own mise tasks.
 on:
   push:
     branches: ['main']
@@ -86,6 +86,30 @@ jobs:
         run: mise run //server:ci-unit
         # Type-aware eslint peaks at 3.46 GB RSS, which does not fit in the
         # 2 GB default heap of the hosted runner.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+
+  web-unit-tests:
+    name: Test & Lint Web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Formatting, types and unit tests
+      - name: Run ci-unit
+        run: mise run //web:ci-unit
+
+      # Immich's four lint workers need about 14 GB, close to all a hosted runner has; two need about 8 GB.
+      - name: Run lint
+        run: mise run //web:lint --concurrency 2
         env:
           NODE_OPTIONS: --max-old-space-size=4096
 
