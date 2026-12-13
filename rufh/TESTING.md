@@ -1,20 +1,32 @@
 # RUFH Testing and Release Verification
 
-This document describes the testing and verification process used to maintain and release the RUFH implementation of
-Immich.
+This document explains how RUFH for Immich is tested and gated before each release, for users evaluating the fork's
+safety claims, independent reviewers auditing the deployment and rollback path, and contributors running the test
+suites themselves. Because Immich manages irreplaceable personal photos and videos, verification focuses on data
+integrity, isolation from Immich's own migrations, standard-upload compatibility, and proven reversibility — not just
+whether a chunked upload succeeds.
 
-The project handles personal photographs, videos and other irreplaceable media. Reliability, data integrity and
-compatibility with standard Immich deployments are therefore central release requirements.
+Every release must pass automated server, Android, deployment-script, documentation, and migration/way-back gates on
+the exact commit and container image digest being published. Those automated gates are backed by private pre-release
+checks, real-device Android tests, production soak observations, and disposable Docker Compose deployment pressure
+suites (including the `rufh-v34` verification suite below).
 
-Testing is designed to verify more than whether an upload succeeds. It also verifies that:
+### In this guide
 
-- Existing Immich functionality remains operational.
-- The standard upload pathway remains unchanged.
-- RUFH data is isolated from Immich's own database migrations.
-- Interrupted uploads can resume correctly.
-- Completed media remains intact through upgrades and rollbacks.
-- Standard Immich can start against a database previously used by RUFH.
-- The published server image is exactly the image that passed testing.
+| Section | What it covers |
+| --- | --- |
+| [Deployment script verification (`rufh-v34`)](#deployment-script-verification-rufh-v34) | 40 CI unit tests, 48-asset multi-stage Compose pressure suite (39/39), and quiesce-abort re-verification (10/10) |
+| [Automated release gates (Layers 1–3)](#1-server-ci-and-documentation-tests) | Server tests, CI/doc/script guardrails, Android suite, and migration/way-back scenarios |
+| [Running the checks yourself](#37-running-the-checks-yourself) | Reproducing migration and way-back scenarios locally in disposable `rufh-migtest*` containers |
+| [Pre-release, Android, soak, and iOS checks](#4-private-pre-release-checks) | Historical-layout checks, leak scans, stocked-library runs, physical phone logs, soak metrics, and iOS Simulator runs |
+| [Release verification summary](#release-verification-summary) | Which checks gate publication, which are automated, and overall testing philosophy |
+
+Testing verifies that:
+
+- Existing Immich functionality and the standard `/api/assets` upload pathway remain unchanged.
+- RUFH data stays isolated from Immich's own database migrations, and standard Immich can start against a fork database.
+- Interrupted uploads resume cleanly and completed media remains intact through upgrades, downgrades, and restores.
+- The published server image is the exact digest that passed the automated gates.
 
 ## Testing overview
 
@@ -35,196 +47,33 @@ evidence and platform development verification.
 
 ---
 
-## 1. Server tests
+## 1. Server, CI, and documentation tests
 
-These tests run against the exact source commit intended for release.
+These automated checks run against the exact source commit intended for release:
 
-### 1.1 GitHub Actions pinned
-
-**Purpose:** Ensure workflow dependencies are pinned to exact commits.
-
-Every GitHub Action used by the fork's own `rufh-*` workflows must reference a specific commit rather than a floating
-version or branch.
-
-**PASS:** All actions are pinned to exact commits.
-
-**FAIL:** Any action is not pinned. The check lists the offending references.
-
-### 1.2 Immich migrations unchanged
-
-**Purpose:** Protect compatibility with standard Immich database migrations.
-
-The fork's `server/src/schema/migrations` directory is compared against the corresponding directory in the Immich
-release on which the fork is based.
-
-The initial comparison baseline was Immich v3.4.2. Future rebases must compare against their corresponding upstream base
-release.
-
-**PASS:** No differences are found.
-
-**FAIL:** Any change is detected.
-
-This is an important architectural safeguard. RUFH maintains its own database schema and must not silently modify
-Immich's migration history.
-
-It helps ensure that standard Immich can start against a database previously used by the fork.
-
-### 1.3 Formatting, lint, types and unit tests
-
-**Purpose:** Verify code quality and the correctness of server-side functionality.
-
-The checks include:
-
-- Immich's server formatting requirements.
-- Lint checks.
-- Type checking.
-- Immich's server unit tests.
-- RUFH upload unit tests across 11 specification files.
-
-**PASS:** Every check completes without errors, warnings or failing tests.
-
-**FAIL:** Any check reports an error, warning or test failure.
-
-### 1.4 Tests against a real database
-
-**Purpose:** Verify database interactions and the isolation of RUFH data.
-
-The database test suite includes Immich's own database tests and five additional RUFH specification files covering:
-
-1. Upload table behaviour.
-2. The RUFH database schema.
-3. Upload service behaviour.
-4. Equivalent results between a completed RUFH upload and a standard Immich upload.
-5. Upload locking.
-
-**PASS:** Every database test passes.
-
-**FAIL:** Any test fails.
-
-These checks are important because the new upload implementation must coexist with Immich's existing database and
-asset-management functionality.
-
-### 1.5 API files up to date
-
-**Purpose:** Prevent generated API definitions and SDK files from drifting out of sync with the implementation.
-
-The workflow regenerates:
-
-- The OpenAPI specification.
-- The relevant SDK.
-
-**PASS:** Generated files match the committed versions.
-
-**FAIL:** Either generated output differs from the committed copy.
-
-### 1.6 End-to-end upload tests
-
-**Purpose:** Verify the actual server upload behaviour using a running server.
-
-The test harness starts a real server and executes 59 upload tests.
-
-Coverage includes:
-
-- Upload creation.
-- Initial transfer.
-- Resuming interrupted transfers.
-- Checksum mismatch recovery.
-- Truncating an upload.
-- Upload cancellation.
-- Upload status.
-- Adversarial callers.
-- Shared-link uploads.
-- Standard Immich upload routes.
-
-**PASS:** All 59 tests pass.
-
-**FAIL:** Any test fails. The server log is printed to help diagnose the failure.
-
-This suite is particularly important because it exercises actual HTTP interactions rather than relying solely on
-isolated unit tests.
-
-### 1.7 Code separation figures
-
-**Purpose:** Keep the published figures about how the fork's code is kept apart from Immich's true to the code.
-
-The figures in [SEPARATION.md](SEPARATION.md) and in the README's "Code separation" section are recounted from the
-difference between the Immich release the fork is based on and the commit under test.
-
-**PASS:** The report's tables match exactly, and the README's rounded figures are within a small margin.
-
-**FAIL:** A figure has drifted. `python3 .github/scripts/rufh-separation-figures.py --write <base>` rewrites the
-report's tables; the README's figures are corrected by hand.
-
-### 1.8 Migration documentation
-
-**Purpose:** Make the upgrade, rollback, removal and recovery guide a release requirement, not an optional extra.
-
-`.github/scripts/rufh-migration-docs.py` checks that `rufh/MIGRATION.md` exists, is substantial, and still has the
-compatibility matrix, upgrade, rollback, stock-Immich, data-preservation, failure-recovery and version-restriction
-sections. It also checks the facts a reader must not have to infer: the six app/server combinations, the difference
-between server-side unfinished uploads and the Android local upload queue, the `rufh-partial` folder, the rule that a
-database is never downgraded without a compatible backup, and the rule that switching the image is not uninstalling
-the fork. Finally, it checks that the README and the release notes link to the guide, and, on a release tag, that the
-guide covers the release being published: the exact stable tag, or the RC series (so the next RC in the same series
-needs no documentation-only commit). A stale guide from another series or a stable release cannot pass.
-
-**PASS:** Every required section and term is present, both documents link to `rufh/MIGRATION.md`, and the release being
-published is covered by the guide.
-
-**FAIL:** The guide is missing, a section or term was removed, a link was dropped, or the release is not covered. The
-release is not published.
+| Check | Scope and purpose | PASS / FAIL rule |
+| --- | --- | --- |
+| **1.1 GitHub Actions pinned** | Every action referenced by the fork's `rufh-*` workflows must be pinned to a full commit SHA rather than a floating version or branch. | **PASS:** all actions pinned to exact commits. **FAIL:** lists any unpinned reference. |
+| **1.2 Immich migrations unchanged** | Compares `server/src/schema/migrations` against the upstream Immich base release (`v3.4.2`; future rebases compare against their base) so standard Immich can always start on a fork database. | **PASS:** zero differences. **FAIL:** any change detected. |
+| **1.3 Formatting, lint, types, and unit tests** | Runs Immich server formatting, lint, type checking, Immich's server unit tests, and RUFH upload unit tests across **11 specification files**. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
+| **1.4 Tests against a real database** | Runs Immich's database suite plus **5 RUFH specification files**: upload table behaviour, `rufh` schema isolation, upload service behaviour, completed-upload equivalence with standard Immich, and upload locking. | **PASS:** every database test passes. **FAIL:** any failure. |
+| **1.5 API files up to date** | Regenerates the OpenAPI specification and SDK and compares them with committed files so generated definitions cannot drift. | **PASS:** generated files match committed versions. **FAIL:** any diff. |
+| **1.6 End-to-end upload tests** | Starts a real server and runs **59 HTTP upload tests**: creation, initial transfer, resuming interrupted transfers, checksum-mismatch recovery, truncation, cancellation, status, adversarial callers, shared-link uploads, and standard Immich routes. | **PASS:** all 59 tests pass. **FAIL:** any failure (prints server log for diagnosis). |
+| **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
+| **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
+| **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040322`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
+| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **40 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection). | **PASS:** zero shellcheck/syntax/YAML errors and 40/40 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
 
 ---
 
 ## 2. Android application tests
 
-The Android application has its own verification process.
-
-### 2.1 Documentation comment placement
-
-**Purpose:** Protect Dart documentation comments from becoming attached to the wrong declaration.
-
-The check detects whether a `///` comment has ended up associated with a different declaration.
-
-On a branch push it compares the Dart files modified since the previous branch tip. On a release tag it compares every
-Immich Dart file the fork modifies with the Immich release the fork is based on. A manual run from a branch has no
-previous tip, and the check reports itself as skipped there.
-
-**PASS:** All documentation comments in the changed files remain correctly positioned.
-
-**FAIL:** A comment has moved to a different declaration.
-
-### 2.2 Formatting
-
-The application is checked using `dart format`.
-
-**PASS:** No file requires formatting changes.
-
-**FAIL:** Any file would be modified by the formatter.
-
-### 2.3 Static analysis
-
-The application is checked using `flutter analyze`.
-
-**PASS:** No issues are reported.
-
-**FAIL:** Any issue is reported.
-
-### 2.4 Full unit test suite
-
-The complete Flutter unit test suite is executed.
-
-**PASS:** All tests complete successfully.
-
-**FAIL:** Any test fails.
-
-The last recorded run completed with:
-
-- 1,929 passed.
-- 1 skipped.
-- 0 failed.
-
-These figures are a historical test result, not a fixed expected count for future releases.
+| Check | Scope and purpose | PASS / FAIL rule |
+| --- | --- | --- |
+| **2.1 Doc-comment placement** | Ensures no `///` Dart doc comment became attached to the wrong declaration (compares changed Dart files vs previous branch tip on branch push, or all fork-modified Immich Dart files vs upstream base on release tags; skipped on manual branch runs with no previous tip). | **PASS:** all doc comments stay on their original declaration. **FAIL:** any comment moved. |
+| **2.2 Formatting** | Runs `dart format` across the mobile application. | **PASS:** no file requires formatting changes. **FAIL:** any diff. |
+| **2.3 Static analysis** | Runs `flutter analyze`. | **PASS:** zero issues reported. **FAIL:** any issue. |
+| **2.4 Full unit test suite** | Executes the complete Flutter unit test suite (last recorded historical result: **1,929 passed, 1 skipped, 0 failed** — a historical result, not a fixed count for future releases). | **PASS:** all tests succeed with 0 failures. **FAIL:** any failure. |
 
 ---
 
@@ -366,7 +215,7 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=<release tag>
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v34
 export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
@@ -380,19 +229,22 @@ remove themselves. `.github/migration-check/run.sh down` removes the rest.
 
 ### 3.8 Install and uninstall script
 
-`rufh/rufh-setup.sh` is tested end to end before each release on the private test server, on a throwaway copy of
-Immich's own Docker Compose setup: standard Immich with a seeded library, `install`, an unfinished upload, then
-`uninstall`.
+`rufh/rufh-setup.sh` is tested end to end before each release on a throwaway copy of Immich's own Docker Compose setup:
+standard Immich with a seeded library, `install`, an unfinished upload, then `downgrade`/`uninstall` and
+`purge-partials`.
 
 **PASS if:**
 
-- Install requires a digest-pinned selector (`--tag`, `--digest`, `--digest-file`, or digest-pinned `--image`), takes a
-  stop-first `0700`/`0600` database snapshot, writes the digest-pinned override file, verifies the container image ID,
-  and leaves the library unchanged; a failed start automatically restores the snapshot and prior image.
-- `downgrade`/`uninstall` takes a stop-first snapshot, strips all fork database objects (zero `rufh` residue), leaves
-  physical `rufh-partial` files in place while reporting their path/count/size and exact `purge-partials` command, moves
-  the override aside, and starts standard Immich with no migration error and the same library; `purge-partials` removes
-  only unowned partial files.
+- `install` requires a digest-pinned selector (`--tag`, `--digest`, `--digest-file`, or digest-pinned `--image`), stops
+  all non-DB services and verifies `pg_stat_activity == 0` before writing a stop-first `0700`/`0600` database snapshot
+  (automatically restarting services, clearing `.in-progress`, and aborting cleanly without snapshotting if quiesce
+  fails), writes the digest-pinned override file, verifies the container image ID, and leaves the library unchanged; a
+  failed start automatically restores the snapshot and prior image.
+- `downgrade`/`uninstall` stops all non-DB services and verifies `pg_stat_activity == 0` before taking a stop-first
+  snapshot (auto-restarting and aborting cleanly on quiesce failure), strips all fork database objects (zero `rufh`
+  residue), leaves physical `rufh-partial` files in place while reporting their path/count/size and exact
+  `purge-partials` command, moves the override aside, and starts standard Immich with no migration error and the same
+  library; `purge-partials` removes only unowned partial files.
 
 **FAIL:** Any of these is not met.
 
@@ -454,9 +306,10 @@ from the official Immich application and from RUFH for Immich on an Android devi
 connection is cut and resumed.
 
 **PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
-changed; every original file matches its stored checksum and downloads intact for every user; only the unfinished
-uploads and their files are removed on the way back; after each switch, both applications upload new files and
-RUFH for Immich finishes its backups.
+changed; every original file matches its stored checksum and downloads intact for every user; on historical
+`rufh-v31`/`rufh-v32` runs only the unfinished uploads and their partial files were removed during `uninstall`, whereas
+on `rufh-v34` `downgrade` strips fork DB objects while leaving physical `rufh-partial` files intact until explicit
+`purge-partials`; after each switch, both applications upload new files and RUFH for Immich finishes its backups.
 
 **FAIL:** Any of these is not met.
 
@@ -464,11 +317,13 @@ RUFH for Immich finishes its backups.
 
 ## 5. Physical Android device testing
 
-The automated application suite cannot reproduce every behaviour encountered on an actual Android phone.
+Real-device testing validates the complete mobile client/server interaction beyond what automated unit tests can cover.
+Historical smoke tests and live offset-by-offset upload traces passed on physical Android hardware (34 assets up to
+372 MB across endpoint switches and app restarts), and the Android app has been in daily use on the maintainer's server
+since November 2026.
 
-Real-device testing is therefore used to validate the complete client/server interaction.
-
-These checks are currently manual rather than a fixed automated checklist.
+<details>
+<summary>Recorded physical Android observations and future checklist</summary>
 
 ### 5.1 Application smoke test — 19 November 2026
 
@@ -519,13 +374,18 @@ Future records should include:
 These checks supplement the automated release gate and should not be described as an automated test performed on every
 release.
 
+</details>
+
 ---
 
 ## 6. Production soak testing
 
-Production soak testing examines the implementation under actual deployment conditions.
+Production soak observations track upload consistency over sustained day-to-day usage. In the first recorded four-day
+window (20–24 November 2026, on the same upload code), all **170/170** started uploads completed with corresponding
+assets and zero checksum mismatches, cancels, timeouts, or leftover unfinished rows.
 
-The objective is to verify that uploads remain consistent over time rather than only during short controlled tests.
+<details>
+<summary>Recorded production soak metrics and ongoing monitoring checklist</summary>
 
 ### 6.1 First recorded production observation
 
@@ -568,17 +428,25 @@ Production monitoring should continue to examine:
 
 Production observations provide additional confidence but do not replace the controlled automated test suite.
 
+</details>
+
 ---
 
 ## 7. iOS development and simulator testing
 
-iOS support is currently under development.
+iOS support is experimental and not yet supported for general deployment. Recorded Simulator runs (October–November
+2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer kill recovery, and Live Photos, and an
+experimental Simulator check also verified installation, photo/video backup through a Cloudflare Tunnel, and resume
+after closing the app; `rufh-v34` build `3040322` has not been run on iOS and no version has been tested on a physical
+iPhone.
 
-The resumable upload implementation has been exercised using an iPhone Simulator on a cloud Mac.
-
-These tests are useful for validating application logic, but they do not establish full iOS platform compatibility.
+<details>
+<summary>Recorded iOS Simulator runs and Simulator limitations</summary>
 
 ### Recorded tests
+
+The dated runs below used an iPhone Simulator on a cloud Mac against builds from before the application moved onto
+Immich `v3.4.2` on 20 November 2026:
 
 **31 October 2026**
 
@@ -594,20 +462,22 @@ These tests are useful for validating application logic, but they do not establi
 
 - Live Photo video re-export after deletion of the temporary video file.
 
+An additional experimental Simulator check verified installing the app, backing up photos and a video through a
+Cloudflare Tunnel, and resuming a video cut off by closing the app.
+
 ### Important limitations
 
 The simulator cannot adequately test:
 
-- Background upload behaviour.
-- Actual iCloud Photos download behaviour.
+- Background upload behaviour (where iOS still uses standard upload).
+- Actual iCloud Photos original download behaviour.
 - All physical-device networking and operating-system restrictions.
 
-Additionally, the recorded tests used application builds from before the application moved onto Immich v3.4.2 on 20
-November 2026.
-
-The current application version has not yet been tested on iOS, and no version has been tested on a physical iPhone.
+`rufh-v34` (app build `3040322`) has not been run on iOS, and no version has been tested on a physical iPhone.
 
 **Status:** Experimental development and simulator verification. Not yet supported for general iOS deployment.
+
+</details>
 
 ---
 
@@ -658,18 +528,19 @@ The release process combines controlled automated tests with additional manual a
 
 The following distinctions are important:
 
-| Verification                    | Required before publication? | Automated? |
-| ------------------------------- | ---------------------------- | ---------- |
-| Server test suite               | Yes                          | Yes        |
-| Android test suite              | Yes                          | Yes        |
-| Migration and way-back tests    | Yes                          | Yes        |
-| Migration documentation         | Yes                          | Yes        |
-| Historical private-layout tests | Pre-release verification     | Partly     |
-| Artifact leak scans             | Pre-release verification     | Partly     |
-| Manual code review              | Pre-release verification     | No         |
-| Physical Android tests          | Additional verification      | No         |
-| Production soak                 | Post-deployment              | No         |
-| iOS simulator tests             | Development activity         | No         |
+| Verification                                         | Required before publication? | Automated? |
+| ---------------------------------------------------- | ---------------------------- | ---------- |
+| Server test suite                                    | Yes                          | Yes        |
+| Android test suite                                   | Yes                          | Yes        |
+| Migration and way-back tests                         | Yes                          | Yes        |
+| Migration & release documentation checks             | Yes                          | Yes        |
+| Deployment script CI (`shellcheck`, `bash -n`, 40 tests) | Yes                      | Yes        |
+| Historical private-layout tests                      | Pre-release verification     | Partly     |
+| Artifact leak scans                                  | Pre-release verification     | Partly     |
+| Manual code review                                   | Pre-release verification     | No         |
+| Physical Android tests                               | Additional verification      | No         |
+| Production soak                                      | Post-deployment              | No         |
+| iOS simulator tests                                  | Development activity         | No         |
 
 The first three layers are the formal automated release gate.
 

@@ -1,19 +1,23 @@
 # RUFH — Technical Architecture and Upstream Implementation Notes
 
-## Purpose
+This document explains the technical architecture and design decisions behind the RUFH (Resumable Uploads for HTTP)
+implementation in this Immich fork. It is written for Immich developers evaluating native resumable uploads,
+contributors and independent reviewers auditing the implementation, and technically minded operators who want to see
+how the protocol, database schema, and management commands fit together without reverse-engineering the diff.
 
-This document describes the architecture and design considerations behind the RUFH (Resumable Uploads for HTTP)
-implementation in this Immich fork.
+The fork is maintained as a working reference implementation and practical deployment — not a permanent competitor to
+Immich. For operator commands and snapshots, see [DEPLOYMENT.md](DEPLOYMENT.md); for upgrade and rollback procedures,
+see [MIGRATION.md](MIGRATION.md); for the file-by-file diff against upstream Immich, see [SEPARATION.md](SEPARATION.md).
 
-It is intended for:
-
-- Immich developers evaluating resumable uploads.
-- Contributors interested in the implementation.
-- Users wanting to understand how the additional upload functionality works.
-- Developers considering incorporating similar functionality into Immich itself.
-
-The objective is to make the implementation understandable and independently testable, rather than requiring developers
-to reverse-engineer the fork.
+**Jump to:**
+[Origin & credit](#origin-and-credit) ·
+[Upload pipelines & RUFH draft](#2-two-independent-upload-pipelines) ·
+[Capability discovery](#3-capability-discovery-and-client-selection) ·
+[Database isolation](#4-database-isolation) ·
+[Operational management](#7-operational-management) ·
+[Testing safeguards](#8-testing-as-an-architectural-safeguard) ·
+[Upstream integration](#9-upstream-development-considerations) ·
+[Rebasing & evaluation](#10-ongoing-rebasing-and-maintenance)
 
 ## Origin and credit
 
@@ -24,28 +28,22 @@ mertalev.
 
 This fork builds on that work and adds:
 
-- The Android application's resumable upload client.
+- The Android application's resumable upload client, plus experimental iOS client support sharing the same Dart upload
+  code (Simulator-tested only).
 - The separate `rufh` database schema and the way back to standard Immich.
-- The `rufh-doctor` and `rufh-purge` administrative commands.
+- The `rufh-doctor` and `rufh-purge` administrative commands, along with `rufh-setup.sh` and `revert-to-immich.sh`.
 - Fixes found in testing, and the test suites described in [TESTING.md](TESTING.md).
 
 ## 1. The design objective
 
-The primary objective is to add reliable, resumable media uploads without replacing or disrupting Immich's existing
-upload mechanism.
+Single-request HTTP uploads are vulnerable to reverse-proxy request-size caps, timeouts, and mobile connection drops.
+RUFH adds a chunked, server-tracked resumable protocol under three core constraints:
 
-The implementation addresses a limitation of conventional HTTP uploads: a large file transferred in a single request is
-vulnerable to request-size restrictions, timeouts and connection interruptions.
+1. Preserve Immich's existing `/api/assets` upload pathway untouched.
+2. Provide a separate `/api/upload` resumable upload implementation.
+3. Hand completed resumable uploads into Immich's existing asset-processing pipeline.
 
-RUFH provides an additional protocol for transferring files in smaller parts while maintaining server-side progress.
-
-The design has three principal requirements:
-
-1. Preserve the existing Immich upload implementation.
-2. Provide a separate resumable upload implementation.
-3. Integrate completed resumable uploads into Immich's existing asset-processing pathway.
-
-This allows the new capability to be introduced without requiring every Immich client to adopt it.
+This lets clients adopt resumable uploads incrementally without breaking existing Immich apps, the web UI, or the CLI.
 
 ## 2. Two independent upload pipelines
 
@@ -196,7 +194,7 @@ original, so Immich's integrity check never meets an unfinished file.
 
 ## 5. Compatibility strategy
 
-The implementation is designed to support mixed client and server environments.
+Mixed client and server deployments work without lockstep upgrades:
 
 | Client           | Server          | Behaviour                           |
 | ---------------- | --------------- | ----------------------------------- |
@@ -204,11 +202,6 @@ The implementation is designed to support mixed client and server environments.
 | Official Immich  | RUFH            | Standard upload                     |
 | RUFH application | Official Immich | Capability check, standard fallback |
 | RUFH application | RUFH            | Capability check, resumable upload  |
-
-This avoids making resumable upload support a mandatory server or client requirement.
-
-It also allows the feature to be independently evaluated by users without requiring them to migrate their entire Immich
-deployment.
 
 ## 6. Handling interruptions and recovery
 
@@ -262,20 +255,31 @@ original in `rufh-partial`; the next start of this layout moves it into Immich's
 
 These operations are designed to leave completed Immich media untouched.
 
-Take a database backup first. Purge must be performed while the RUFH server image is running and no application is
-uploading, before switching back to standard Immich. Standard Immich should be started immediately afterwards.
+Ask all users to finish/finalise in-flight uploads and pause app backups, and take a stop-first database backup first
+(stopping all non-DB services before dumping, then starting the RUFH server again). Purge must be performed while the
+RUFH server image is running and no application is uploading, before switching back to standard Immich. Standard Immich
+should be started immediately afterwards.
 
 ### Install and uninstall scripts
 
-`rufh/rufh-setup.sh` installs or removes the fork on a Docker Compose setup. Install checks the running Immich version
-against the fork's base, backs up the database and sets the server image through a `docker-compose.override.yml`.
-Uninstall backs up the database, stops the server, runs `rufh/revert-to-immich.sh` and starts standard Immich.
+`rufh/rufh-setup.sh` manages Docker Compose deployments (`install`, `downgrade`/`uninstall`, `backup`, `restore`,
+`status`, and `purge-partials`) without editing `docker-compose.yml` or `.env`. `backup`, `install`, `downgrade`, and
+`restore` stop all non-DB services and verify zero active PostgreSQL client connections (`pg_stat_activity == 0`;
+auto-restarting services and aborting cleanly if quiesce fails) before dumping or restoring; `backup`, `install`, and
+`downgrade` then write a `0700`/`0600` atomic `pg_dump -Fc` snapshot. `install` checks Compose dependencies and version
+limits, pins the server image by `@sha256` digest via a Compose override, and automatically restores the snapshot if
+startup fails. `downgrade` (alias `uninstall`) verifies stock image version compatibility, runs
+`revert-to-immich.sh --yes --keep-files` to strip every RUFH database object cleanly, verifies zero database residue,
+disables the override, starts standard Immich, and leaves physical `rufh-partial` files on disk for opt-in cleanup via
+`./rufh-setup.sh purge-partials` (which deletes only unowned partial files on disk without stopping services). See
+[DEPLOYMENT.md](DEPLOYMENT.md) for the full operational specification.
 
-`rufh/revert-to-immich.sh` works directly on the database with the server stopped, so it does not need the fork's image.
-It removes unfinished uploads, their partial files and the folders of `rufh-partial` left empty, the `rufh` schema and,
-on databases from early pre-release builds, the fork's table and migration records in Immich's own schema. Like
-`rufh-purge`, it also removes the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads` and the
-release-check record) from Immich's stored system config, so standard Immich does not report them as unknown keys.
+`rufh/revert-to-immich.sh` works directly on the database with non-DB services stopped, so it does not need the fork's
+image. When run directly without `--keep-files`, it removes unfinished uploads, their partial files and the folders of
+`rufh-partial` left empty, the `rufh` schema and, on databases from early pre-release builds, the fork's table and
+migration records in Immich's own schema. Like `rufh-purge`, it also removes the fork's settings (`backup.upload`,
+`nightlyTasks.removeStaleUploads` and the release-check record) from Immich's stored system config, so standard Immich
+does not report them as unknown keys.
 
 ## 8. Testing as an architectural safeguard
 
@@ -314,88 +318,44 @@ The complete test descriptions and pass/fail criteria are documented in [TESTING
 
 ## 9. Upstream development considerations
 
-This fork is being maintained as a practical implementation and reference for resumable uploads.
+Although we are not currently pursuing a pull request, the source code is publicly available under AGPL-3.0 for
+inspection, independent testing, and reuse. Areas that may inform native upstream work include:
 
-It is not intended to establish a permanently separate Immich ecosystem.
-
-Although we are not currently pursuing a pull request, the source code is publicly available for inspection,
-independent testing and evaluation.
-
-The implementation may provide a useful starting point for upstream development in several areas:
-
-- Server-side resumable upload protocol handling.
-- Client capability discovery.
-- Client-side upload selection and fallback.
-- Upload progress and offset management.
-- Interrupted transfer recovery.
-- Database isolation.
-- Cleanup and administrative operations.
-- Integration with existing asset-processing functionality.
-- Automated compatibility and migration verification.
-
-The implementation also provides an opportunity for users to independently test resumable uploads against real
-deployments and report issues before native adoption.
+- Server-side resumable upload protocol handling, progress/offset tracking, and interrupted transfer recovery.
+- Client capability discovery, upload selection, and standard-upload fallback.
+- Database isolation, cleanup, administrative commands, and integration with Immich's asset-processing pipeline.
+- Automated compatibility, migration, and way-back verification.
 
 ### Potential upstream integration
 
-If resumable uploads are implemented natively in Immich, some parts of this implementation may need to change to align
-with upstream architecture and development conventions.
-
-In particular, upstream developers would need to evaluate:
-
-- Whether the existing protocol and endpoint design is appropriate.
-- How capability discovery should fit into Immich's existing API.
-- How unfinished upload state should be represented.
-- How upload storage should interact with Immich's storage abstractions.
-- How authentication, permissions and shared links should be handled.
-- How resumable uploads should interact with existing asset creation and processing.
-- How database migrations should be integrated into Immich's migration framework.
-- How native clients should negotiate and select the upload method.
-
-This document is intended to explain the current implementation, not prescribe the final architecture for Immich.
+If resumable uploads are implemented natively in Immich, upstream developers would naturally evaluate how to align
+endpoints, capability discovery, unfinished-upload state, storage abstractions, authentication/shared-link rules, asset
+creation, migrations, and native client negotiation with Immich's own architecture. This document describes what the
+fork does today rather than prescribing upstream's design.
 
 ## 10. Ongoing rebasing and maintenance
 
-The fork is maintained against upstream Immich releases.
+The fork is maintained against official upstream Immich releases. Releases are tagged `rufh-v` followed by a release
+number, for example `rufh-v34`, and each release's notes identify its corresponding Immich base version.
 
-Releases are tagged `rufh-v` followed by a release number, for example `rufh-v30`. Each release's notes identify its
-corresponding Immich base version.
-
-As Immich changes, the implementation is rebased and updated to remain compatible with the upstream codebase.
-
-This requires reviewing upstream changes, resolving conflicts, checking affected functionality and running the release
-verification process.
-
-The intention is to avoid unnecessary divergence and keep the implementation useful as a reference for future upstream
-work.
+As Immich changes, the implementation is rebased onto release tags, conflicts are reviewed and resolved, and the full
+verification gate is re-run before publishing.
 
 ## 11. How to evaluate the implementation
 
 Developers and technically interested users can:
 
-1. Examine the public source code.
-2. Compare the fork against its stated Immich base version.
-3. Review the server and Android changes.
-4. Inspect the separate upload endpoints and database schema.
-5. Run the documented automated tests.
-6. Install the server and application independently.
-7. Exercise both standard and resumable uploads.
-8. Test interruption, recovery and switching between standard Immich and RUFH.
-
-The repository is intended to be independently testable.
+1. Examine the public source code and compare it against its stated Immich base version ([SEPARATION.md](SEPARATION.md)).
+2. Review the server and mobile changes, separate `/api/upload` endpoints, and isolated `rufh` database schema.
+3. Run the documented automated tests ([TESTING.md](TESTING.md#37-running-the-checks-yourself)).
+4. Install the server and application independently and exercise standard uploads, resumable uploads, interruption
+   recovery, and returning to standard Immich.
 
 Feedback, technical criticism and suggestions for improving the implementation are welcome through the project's issue
 tracker.
 
 ## 12. Project intention
 
-The long-term goal is to make reliable resumable uploads available to Immich users without requiring them to abandon
-existing functionality or compromise their libraries.
-
-The fork provides a working implementation, a maintained deployment, public source code and a documented testing
-process.
-
-We hope this work helps the Immich community evaluate resumable uploads and gives upstream developers a practical
-starting point for implementing the feature natively.
-
-The preferred long-term outcome is resumable uploads becoming a supported part of Immich itself.
+When Immich adopts native resumable uploads, this fork will retire and publish migration steps back to standard Immich.
+Until then, it provides a working implementation, public source code, and reproducible test records for anyone needing
+resumable uploads on restrictive networks.

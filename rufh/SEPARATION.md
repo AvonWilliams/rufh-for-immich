@@ -1,12 +1,25 @@
 # How the fork is kept apart from Immich
 
-This report measures how much of this fork's code sits in files of its own and how much of it changes Immich's own
-files. It is the technical detail behind the [code separation](../README.md#code-separation) section of the README.
+This report is written for security auditors, independent code reviewers, and upstream Immich developers who want to
+see exactly how much of RUFH for Immich lives in new files versus edits inside Immich's own files. It provides the
+measured evidence behind the [Code separation](../README.md#code-separation) summary in `README.md`, and CI recounts
+the summary tables automatically on every change so the numbers cannot silently drift.
 
-The aim is practical. Every Immich release this fork follows has to be merged by hand, and every change inside Immich's
-files makes that slower and riskier. Code in files of the fork's own is never touched by an upstream rebase; code
-inside Immich's files is read again at every release. Keeping the second kind small is also what lets a user return to
-standard Immich without unpicking the fork from Immich's code.
+Keeping fork code separate from Immich's files is practical, not cosmetic. Every Immich release this fork follows has
+to be rebased and reviewed by hand: code in new files never conflicts with upstream, while every edited line in Immich's
+files must be re-read on every rebase. Keeping that overlap small also keeps returning a running server to standard
+Immich straightforward (see [DEPLOYMENT.md](DEPLOYMENT.md) and [MIGRATION.md](MIGRATION.md)).
+
+**Jump to:**
+[What "kept apart" means](#what-kept-apart-means) ·
+[The numbers](#the-numbers) ·
+[Server](#server) ·
+[Database](#database) ·
+[Android](#android-application) ·
+[Web, API & CI](#web-application) ·
+[Removing the fork's code](#removing-the-forks-code) ·
+[Where fork code still sits](#where-fork-code-still-sits-inside-immichs-files) ·
+[Reproducing the numbers](#reproducing-the-numbers)
 
 ## What "kept apart" means
 
@@ -88,7 +101,11 @@ The same totals by area, to show that they add up:
 
 ### New files
 
-Twenty-five hand-written source files, about 4,200 lines:
+Twenty-five hand-written source files (~4,200 lines), one generated SQL query file (~280 lines), and twenty-seven test
+files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.2, about **99%** are in these new files.
+
+<details>
+<summary>Server new source files (25 files, ~4,200 lines) and test/generated file breakdown</summary>
 
 | File                                                                                                                     | Lines | Purpose                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------------- |
@@ -136,9 +153,18 @@ stock. Two helpers, [`test/asset-upload.utils.ts`](../server/test/asset-upload.u
 [`test/asset-upload.medium.ts`](../server/test/asset-upload.medium.ts), give the fork's tests what they need from
 Immich's test factories without changing them.
 
-Of the server lines added since Immich v3.4.2, about **99%** are in these files.
+</details>
 
-### Immich files changed: source (16)
+### Immich files changed (16 source, 5 tests, 2 generated/config)
+
+Most edits are small registration lines, config/job entries, quota queries, and the migration/version-check hooks.
+Immich's `server/Dockerfile` is unchanged; the release builds Immich's image first and adds [`rufh/Dockerfile`](Dockerfile)
+on top.
+
+<details>
+<summary>Server changed Immich files (23 files)</summary>
+
+#### Source (16)
 
 | File                                                                                             | +/−    | Why it changes                                                                                     |
 | ------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------- |
@@ -159,7 +185,7 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`src/repositories/websocket.repository.ts`](../server/src/repositories/websocket.repository.ts) | +4     | Sends an aborted-upload event and a newer fork release to connected clients.                       |
 | [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +7/−1  | Its version check looks up the fork's release instead of Immich's, on Immich's release channel.    |
 
-### Immich files changed: tests (5)
+#### Tests (5)
 
 | File                                                                                                 | +/−    | Why it changes                                                              |
 | ---------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------- |
@@ -169,15 +195,14 @@ Of the server lines added since Immich v3.4.2, about **99%** are in these files.
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                 | +2     | The nightly cleanup in the expected job list.                               |
 | [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +24/−7 | Its version-check cases expect the fork's release check, on either channel. |
 
-### Immich files changed: generated and config (2)
+#### Generated and config (2)
 
 | File                                                                           | +/− | Kind      | Why it changes                             |
 | ------------------------------------------------------------------------------ | --- | --------- | ------------------------------------------ |
 | [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql) | +7  | generated | Regenerated after the quota query changed. |
 | [`package.json`](../server/package.json)                                       | +1  | config    | One dependency, `structured-headers`.      |
 
-Immich's `server/Dockerfile` is unchanged. The release builds Immich's image from it first, then the fork's layer,
-[`rufh/Dockerfile`](Dockerfile), on top: the links to the fork's repository.
+</details>
 
 ## Database
 
@@ -205,7 +230,12 @@ Immich assets and are not touched.
 
 ### New files
 
-Thirteen application source files, about 3,100 lines:
+Thirteen application source files (~3,100 lines), eleven test files (~8,200 lines), and two identity files. The fork's
+reservations live in `immich_rufh.sqlite` next to Immich's database (leaving Immich's database at stock schema version
+35), and about **97%** of added mobile lines live in new files.
+
+<details>
+<summary>Mobile new source files (13 files, ~3,100 lines), tests, and identity files</summary>
 
 | File                                                                                                                                 | Lines | Purpose                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------ | ----- | ----------------------------------------------------------------------------------------- |
@@ -248,12 +278,21 @@ The fork's reservations live in a database file of their own, `immich_rufh.sqlit
 `database.dart` and its schema snapshots are stock: Immich's database stays at Immich's schema version 35, so the fork
 takes no schema number Immich may use. A database written by the fork's earlier app (which numbered its own steps 36 and 37) is repaired once, before Drift opens it, and an earlier app installed over this one recreates its table.
 
-Of the application lines added since Immich v3.4.2, about **97%** are in these files. The two largest new files import
-no Immich service, provider or generated API client. Besides the fork's own files, they use Immich's settings store (for
-the server address) and four Immich files: the local asset repository, the authenticated network client and the asset
-metadata model (all unchanged), and the upload result type (changed, below).
+The two largest new files import no Immich service, provider or generated API client. Besides the fork's own files, they
+use Immich's settings store (for the server address) and four Immich files: the local asset repository, the authenticated
+network client and the asset metadata model (all unchanged), and the upload result type (changed, below).
 
-### Immich files changed: source (10)
+</details>
+
+### Immich files changed (10 source, 11 tests/config/generated)
+
+The fork touches no route table, settings page, or entry point; four providers change alongside the foreground upload
+router hook and identity/icon files.
+
+<details>
+<summary>Mobile changed Immich files (21 files)</summary>
+
+#### Source (10)
 
 | File                                                                                                                                 | +/−      | Why it changes                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -268,7 +307,7 @@ metadata model (all unchanged), and the upload result type (changed, below).
 | [`lib/providers/websocket.provider.dart`](../mobile/lib/providers/websocket.provider.dart)                                           | +5       | Hands the server's notice of a newer fork release to the fork's provider.                                                                   |
 | [`lib/widgets/common/app_bar_dialog/app_bar_server_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_server_info.dart) | +2       | Shows the fork's release notice.                                                                                                            |
 
-### Immich files changed: tests, config and generated (11)
+#### Tests, config and generated (11)
 
 | File                                                                                                             | +/−     | Kind      | Why it changes                                     |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | --------- | -------------------------------------------------- |
@@ -284,7 +323,7 @@ metadata model (all unchanged), and the upload result type (changed, below).
 | [`ios/fastlane/Appfile`](../mobile/ios/fastlane/Appfile)                                                         | +1/−1   | config    | The bundle id.                                     |
 | [`mise.lock`](../mobile/mise.lock)                                                                               | +27/−29 | generated | Toolchain pins changed by the fork's build.        |
 
-The fork touches no route table, settings page or entry point. Four providers change, as listed above.
+</details>
 
 ## Web application
 
@@ -386,7 +425,9 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 | Documentation           | Restore Immich's README and templates; delete `rufh/` (including the two scripts) and the migration harness folder.                                                                                                                                                                                                                                          |
 
 Returning a running server to standard Immich is a separate, documented operation and does not require any of this:
-the fork's data is in its own schema, and standard Immich starts against the same database without it.
+the fork's data is in its own schema, and standard Immich starts against the same database without it. See
+[DEPLOYMENT.md](DEPLOYMENT.md#planned-downgrade-uninstall-and-partial-files) and [MIGRATION.md](MIGRATION.md#rollback)
+for the downgrade and cleanup steps.
 
 ## Where fork code still sits inside Immich's files
 

@@ -1,59 +1,28 @@
 # RUFH for Immich — Project Overview & Architecture
 
-RUFH stands for **Resumable Uploads for HTTP**, the IETF draft protocol implemented by this fork. This document carries
-the project's background, upload architecture, component overview, release verification history, known limitations, and
-community guidelines. For installation and operational commands, see [DEPLOYMENT.md](DEPLOYMENT.md); for upgrade,
-rollback, and recovery procedures, see [MIGRATION.md](MIGRATION.md).
+RUFH stands for **Resumable Uploads for HTTP**, the IETF draft protocol this fork adds alongside Immich's standard
+upload pathway. This overview expands the summary in [README.md](../README.md) for readers evaluating the project: why
+resumable uploads exist, how the two upload pathways stay independent, what the server and mobile apps add (including
+release-notice privacy and experimental iOS status), how releases are verified, and what the known limitations are.
+
+If you are ready to install, back up, or remove RUFH on a Docker Compose host, go straight to
+[DEPLOYMENT.md](DEPLOYMENT.md). For authoritative upgrade, rollback, compatibility matrix, and failure-recovery
+procedures, see [MIGRATION.md](MIGRATION.md); for technical protocol details and upstream rebasing notes, see
+[UPSTREAM.md](UPSTREAM.md).
+
+**In this overview:**
+[Why RUFH exists](#why-this-project-exists) ·
+[Two upload pathways](#two-independent-upload-pathways) ·
+[Project timeline](#how-we-got-here) ·
+[Compatibility](#compatibility) ·
+[Server, Android & iOS](#what-this-project-adds) ·
+[Testing & history](#testing-and-release-verification) ·
+[Known limitations](#known-limitations)
 
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
 release ▸ `rufh-v32` ▸ **`rufh-v34`** ▸ _next: iOS_ ▸ _next: upstream_
-
-## How we got here
-
-Big videos did not upload reliably. One dropped connection restarted the whole file from zero. Behind a Cloudflare
-Tunnel it was worse: anything over 100 MB in one request was refused outright, so a long video could never arrive.
-Rather than build a custom protocol or rely on complicated VPN setups, we took the resumable-upload work already
-proposed to Immich, brought it up to date, tested it hard, and fixed what we found one small, testable step at a time:
-
-1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
-   [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385).
-2. **Up to date (October 2026).** Rebased onto current Immich with conflicts resolved and checks passing. Since November
-   2026 we rebase only onto official Immich releases, never unreleased code; `rufh-v34` is based on Immich `v3.4.2`.
-3. **Kept apart (October 2026).** Everything had to keep working for standard apps, the web UI, and the CLI without
-   knowing RUFH exists. Early testing showed half-finished uploads could look like finished photos and let the CLI
-   delete local copies. Unfinished uploads now live in their own table (`rufh.asset_upload`) and become normal photos
-   only on completion.
-4. **Error correction (October 2026).** First a plain resumable upload verified byte for byte after interruption on a
-   real server, then measured through a real Cloudflare Tunnel (150 MB single request refused; 1 GB file in 20 MB parts
-   arrived intact; ~2-minute request cut recovered). Followed by fixes for locks, disk writes, sizes, duplicates, Live
-   Photos, shared links, storage quota, and server clocks.
-5. **Hardening (November 2026).** Power loss mid-upload, colliding requests, cross-user access attempts, declared vs
-   actual size mismatches, checksum-mismatch recovery, caps on unfinished uploads per user and per shared link, and
-   upload metrics — each with its own test.
-6. **Android app (October–November 2026).** The Immich Android app with a resumable upload path: capability probing,
-   automatic fallback to standard uploads, smaller chunks after cuts, and resume after app kill. Tested on a real phone
-   and in daily use on our own server since November 2026.
-7. **iOS app (October–November 2026, in progress).** Shares the Android upload code. Tested in an iPhone Simulator on a
-   rented Mac against a real server through a real Cloudflare Tunnel:
-   - resumable uploads and mid-transfer kill recovery from the server's confirmed offset;
-   - Live Photos uploaded as linked photo and video, including two overlapping pairs;
-   - re-exporting a Live Photo video whose temporary copy was lost when the app was killed.
-
-   Still outstanding: a physical iPhone; background uploads (where iOS still uses standard upload and which the
-   Simulator cannot test); iCloud Photos original downloads; testing the current `v3.4.2` app version on iOS; and a
-   signed release build.
-8. **Way back (November–December 2026).** Fork data moved into its own `rufh` database schema so standard Immich starts
-   on a fork database; added `rufh-doctor`, `rufh-purge`, automated way-back checks, and setup/revert scripts.
-9. **Release gates (December 2026).** An image is published only after server tests, app tests, and migration/way-back
-   checks pass on that exact commit and image digest.
-10. **First public release & hardened deployment (December 2026).** Public repository, documentation, `rufh-v30`–`rufh-v32`,
-    and `rufh-v34` with stop-first atomic snapshots, digest-pinned installation, dependency preflight, and automatic
-    failure recovery.
-
-Next: a physical-iPhone-tested iOS build, final per-user and shared-link upload limits, and eventually native resumable
-uploads in Immich itself. See [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Why this project exists
 
@@ -97,6 +66,60 @@ ordinary Immich library assets.
 
 This additive separation keeps official clients working unchanged and lets the RUFH app talk to both RUFH and stock
 servers. See [UPSTREAM.md](UPSTREAM.md) for technical architecture details.
+
+## How we got here
+
+Big videos did not upload reliably. One dropped connection restarted the whole file from zero, and behind a Cloudflare
+Tunnel anything over 100 MB in one request was refused outright. Rather than invent a custom protocol or rely on
+complicated VPN setups, we took the resumable-upload work already proposed to Immich
+([immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385)), brought it up to date onto official
+Immich releases, isolated its database schema, hardened it with real-world and automated tests, built the Android
+client, and added stop-first deployment tooling — one small, testable step at a time.
+
+<details>
+<summary>Full project timeline (September–December 2026)</summary>
+
+1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
+   [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385).
+2. **Up to date (October 2026).** Rebased onto current Immich with conflicts resolved and checks passing. Since November
+   2026 we rebase only onto official Immich releases, never unreleased code; `rufh-v34` is based on Immich `v3.4.2`.
+3. **Kept apart (October 2026).** Everything had to keep working for standard apps, the web UI, and the CLI without
+   knowing RUFH exists. Early testing showed half-finished uploads could look like finished photos and let the CLI
+   delete local copies. Unfinished uploads now live in their own table (`rufh.asset_upload`) and become normal photos
+   only on completion.
+4. **Error correction (October 2026).** First a plain resumable upload verified byte for byte after interruption on a
+   real server, then measured through a real Cloudflare Tunnel (150 MB single request refused; 1 GB file in 20 MB parts
+   arrived intact; ~2-minute request cut recovered). Followed by fixes for locks, disk writes, sizes, duplicates, Live
+   Photos, shared links, storage quota, and server clocks.
+5. **Hardening (November 2026).** Power loss mid-upload, colliding requests, cross-user access attempts, declared vs
+   actual size mismatches, checksum-mismatch recovery, caps on unfinished uploads per user and per shared link, and
+   upload metrics — each with its own test.
+6. **Android app (October–November 2026).** The Immich Android app with a resumable upload path: capability probing,
+   automatic fallback to standard uploads, smaller chunks after cuts, and resume after app kill. Tested on a real phone
+   and in daily use on our own server since November 2026.
+7. **iOS app (October–November 2026, in progress).** Shares the Android upload code. Recorded runs on earlier
+   pre-`v3.4.2` builds in an iPhone Simulator on a rented Mac against a real server through a real Cloudflare Tunnel
+   verified:
+   - resumable uploads and mid-transfer kill recovery from the server's confirmed offset;
+   - Live Photos uploaded as linked photo and video, including two overlapping pairs;
+   - re-exporting a Live Photo video whose temporary copy was lost when the app was killed.
+
+   An experimental Simulator check also verified installing, backing up photos and a video through a Cloudflare Tunnel,
+   and resuming a video cut off by closing the app. Still outstanding: a physical iPhone; background uploads (where iOS
+   still uses standard upload and which the Simulator cannot test); iCloud Photos original downloads; testing the
+   current `rufh-v34` build (`3040322`) on iOS; and a signed release build.
+8. **Way back (November–December 2026).** Fork data moved into its own `rufh` database schema so standard Immich starts
+   on a fork database; added `rufh-doctor`, `rufh-purge`, automated way-back checks, and setup/revert scripts.
+9. **Release gates (December 2026).** An image is published only after server tests, app tests, and migration/way-back
+   checks pass on that exact commit and image digest.
+10. **First public release & hardened deployment (December 2026).** Public repository, documentation, `rufh-v30`–`rufh-v32`,
+    and `rufh-v34` with stop-first atomic snapshots, digest-pinned installation, dependency preflight, and automatic
+    failure recovery.
+
+</details>
+
+Next: a physical-iPhone-tested iOS build, final per-user and shared-link upload limits, and eventually native resumable
+uploads in Immich itself. See [ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Compatibility
 
@@ -155,12 +178,18 @@ Published as **RUFH for Immich** (package ID `app.alextran.immich.rufh`, RUFH ic
 
 ### iOS development
 
-iOS support is experimental and not yet supported for general deployment. Pre-release unsigned device builds (to sign
-with your own Apple account) and Xcode Simulator builds are published on releases; see
-[IOS-RC-NOTES.md](IOS-RC-NOTES.md) for instructions and gaps, and [TESTING.md](TESTING.md) for recorded Simulator runs.
-Earlier `v3.4.2` Simulator runs installed, backed up photos and a video through a Cloudflare Tunnel, and resumed a video
-cut off by closing the app; `rufh-v34` build `3040322` has not been re-run on iOS. Background uploads and iCloud Photos
-downloads cannot be verified in the Simulator, and no version has been tested on a physical iPhone.
+iOS support is experimental and not yet supported for general deployment. Pre-release iOS builds on
+[GitHub Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) include an unsigned device `.ipa` (built by
+CI, not yet tested on a physical iPhone, to sign with your own Apple account) and an Xcode Simulator build;
+[IOS-RC-NOTES.md](IOS-RC-NOTES.md) is the release-notes template populated for each iOS pre-release, and
+[TESTING.md](TESTING.md#7-ios-development-and-simulator-testing) records the Simulator runs.
+
+Recorded Simulator runs (October–November 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer
+kill recovery from the server's confirmed offset, Live Photos (including overlapping pairs), and Live Photo video
+re-export after deleting the temporary video copy; an experimental Simulator check also verified installing, backing up
+photos and a video through a Cloudflare Tunnel, and resuming a video cut off by closing the app. `rufh-v34` build
+`3040322` has not been run on iOS, background uploads and iCloud Photos downloads cannot be verified in the Simulator,
+and no version has been tested on a physical iPhone.
 
 ## Ongoing maintenance
 

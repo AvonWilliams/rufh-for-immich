@@ -1,18 +1,30 @@
 # Migration, upgrade, rollback and recovery
 
-This is the authoritative procedure for moving between standard Immich, `rufh-v30`, `rufh-v32`, and `rufh-v34`, and for
-recovering when one of those moves goes wrong. The README, [DEPLOYMENT.md](DEPLOYMENT.md), and the release notes
-summarise these steps and link here; they do not repeat them.
+This is the authoritative guide for moving an Immich server and its mobile apps between standard Immich, `rufh-v30`,
+`rufh-v32`, and `rufh-v34`, and for recovering safely when a move goes wrong. Read this guide before changing server
+images, upgrading across releases, or returning to stock Immich. [DEPLOYMENT.md](DEPLOYMENT.md) covers `rufh-setup.sh`
+command mechanics, flags, snapshots, and reverse-proxy rules, while this document is the single source of truth for
+version rules, compatibility matrices, data-preservation guarantees, and recovery steps.
 
-This guide describes `rufh-v34`, the stable release built on Immich v3.4.2 (app build `3040322`). Its server upload
-code, database schema, and upload protocol are unchanged from `rufh-v32` (and `rufh-v31`); `rufh-v34` hardens
-deployment in `rufh/rufh-setup.sh` (stop-first atomic snapshots, digest-pinned installation, Compose dependency
-preflight, automatic failure recovery, clean DB downgrade with `purge-partials`) and splits the project documentation.
-The compatibility matrix below retains the `rufh-rc31-8` / `rufh-v32` evidence alongside `rufh-v34` deployment
-verification; the upload protocol and database behaviour are unchanged.
+This release (`rufh-v34`) is based on **Immich v3.4.2** (Android app build `3040322`). Its server upload code, `rufh`
+database schema, and upload protocol are unchanged from `rufh-v32` (and `rufh-v31`); `rufh-v34` focuses on hardened
+deployment in `rufh/rufh-setup.sh` (stop-first quiesce-verified snapshots, digest-pinned installation, Compose
+dependency preflight, automatic failure recovery, and clean database downgrade with `purge-partials`). The compatibility
+matrix below carries the `rufh-rc31-8` / `rufh-v32` gate evidence alongside `rufh-v34` deployment verification.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
 is known.
+
+### Choose your path
+
+| What you want to do | Go to |
+| --- | --- |
+| Upgrade from standard Immich (v3.4.2 or older) to `rufh-v34` | [Standard Immich to `rufh-v34`](#standard-immich-to-rufh-v34) |
+| Upgrade from `rufh-v30` or `rufh-v32` to `rufh-v34` | [`rufh-v30` or `rufh-v32` to `rufh-v34`](#rufh-v30-or-rufh-v32-to-rufh-v34) |
+| Downgrade / leave RUFH and return to standard Immich | [`rufh-v34` to standard Immich](#rufh-v34-to-standard-immich) |
+| Swap server image back to `rufh-v30` or `rufh-v32` | [`rufh-v34` to `rufh-v30` or `rufh-v32`](#rufh-v34-to-rufh-v30-or-rufh-v32-server-image-swap) |
+| Restore a database snapshot or manual SQL backup | [A database backup must be restored](#a-database-backup-must-be-restored) |
+| Troubleshoot an error or recover from a failed change | [Failure recovery](#failure-recovery) and [Troubleshooting](#troubleshooting) |
 
 ## Scope and version promise
 
@@ -29,25 +41,14 @@ is known.
 
 ## Terms used here
 
-- **Server-side unfinished upload.** A row in the `rufh.asset_upload` table, plus its partial file. It is not a photo
-  yet. It holds disk space and a storage-quota reservation until it completes, is cancelled, is purged, or is cleaned
-  up after `backup.upload.maxAgeHours` without activity (72 hours by default).
-- **Android local upload queue.** The phone's own state: Immich's local asset records and backup state in
-  `immich.sqlite`, plus RUFH's reservations (server upload URL, confirmed offset, checksum) in `immich_rufh.sqlite`.
-  It lives on the phone. Purging the server does not delete it, and deleting it does not delete photos already on the
-  server or in the phone's gallery.
-- **The fork's app.** It uses the package id `app.alextran.immich.rufh`, the RUFH for Immich icon and the stock Immich
-  launcher name. It installs beside the official app; use the icon to tell them apart.
-- **`rufh` schema.** The PostgreSQL schema that holds the fork's table and migration records
-  (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). Immich's own tables and
-  `kysely_migrations` are untouched, which is why standard Immich can start on a fork database.
-- **`rufh-partial`.** The folder under Immich's media location where `rufh-v31` and later (including `rufh-v34`) keep
-  unfinished upload files, outside the folders Immich's integrity check walks. A finished upload is moved to the path
-  Immich gives an original.
-- **Legacy layout.** Database layouts of never-published pre-release builds that added four migrations to Immich's own
-  migration list and kept `public.asset_upload`. `rufh-v30` and later do not use it. The server moves it automatically
-  on first start; if the database has only some of the four records, it refuses and asks for the last pre-release build
-  to be started once.
+| Term | Meaning |
+| --- | --- |
+| **Server-side unfinished upload** | A row in `rufh.asset_upload` plus its partial file. Not a photo yet; holds disk space and a storage-quota reservation until it completes, is cancelled, is purged, or expires after `backup.upload.maxAgeHours` without activity (72 hours by default). |
+| **Android local upload queue** | The phone's own state: Immich's local asset records and backup state in `immich.sqlite`, plus RUFH's reservations (server upload URL, confirmed offset, checksum) in `immich_rufh.sqlite`. Purging the server does not delete it, and clearing it does not delete photos already on the server or in the phone's gallery. |
+| **The fork's app** | Uses package id `app.alextran.immich.rufh`, the RUFH for Immich icon, and the stock Immich launcher name. Installs beside the official app; use the icon to tell them apart. |
+| **`rufh` schema** | The PostgreSQL schema holding the fork's table and migration records (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). Immich's own tables and `kysely_migrations` are untouched, which is why standard Immich can start on a fork database. |
+| **`rufh-partial`** | The folder under Immich's media location where `rufh-v31` and later (including `rufh-v34`) keep unfinished upload files, outside the folders Immich's integrity check walks. A finished upload is moved to the path Immich gives an original. |
+| **Legacy layout** | Database layouts of never-published pre-release builds that added four migrations to Immich's own migration list and kept `public.asset_upload`. `rufh-v30` and later do not use it. The server moves it automatically on first start; if only some of the four records exist, it refuses and asks for the last pre-release build to be started once. |
 
 ## Compatibility matrix
 
@@ -99,7 +100,8 @@ clients, and reverse proxies that block the required methods or headers.
    `pg_dump`:
 
    ```sh
-   docker compose stop immich-server
+   # Stop all non-DB services defined in your Compose stack first
+   docker compose stop immich-server immich-machine-learning redis
    docker exec -t immich_postgres pg_dump --clean --if-exists \
      --dbname=<DB_DATABASE_NAME> --username=<DB_USERNAME> \
      | gzip > immich-before-rufh.sql.gz
@@ -186,10 +188,10 @@ Your own `docker-compose.yml` and `.env` are not changed. See [DEPLOYMENT.md](DE
 
    Do not use the moving `release` tag: it follows new releases and may upgrade the database the next time you pull.
 
-4. Stop the old server, then pull and start the new one:
+4. With the old non-DB services stopped, pull and start the stack:
 
    ```sh
-   docker compose stop immich-server && docker compose pull && docker compose up -d immich-server
+   docker compose pull && docker compose up -d
    ```
 
 5. Never point two server builds at the same database at the same time. Stop one before starting the other.
@@ -244,8 +246,10 @@ This is the tested rollback, scenario R2. It is allowed because `rufh-v30`, `ruf
 Immich v3.4.2 and share the same `rufh` migration (`rufh.asset_upload`, migration `0001`); no database migration
 separates them.
 
-1. Back up the database (`./rufh-setup.sh backup`).
-2. Stop backups in the RUFH for Immich app.
+1. Ask all users to **finish/finalise any in-flight uploads and pause app backups** (official and RUFH apps, web UI, and
+   CLI).
+2. Back up the database with non-DB services stopped (`./rufh-setup.sh backup`, or stop all non-DB services before a
+   manual `pg_dump`).
 3. Change the server image back to `rufh-v32` or `rufh-v30` and start it.
 4. Verify with `docker compose logs` and `immich-admin rufh-doctor`.
 
@@ -280,7 +284,7 @@ any, fork settings, and release-check record), verifies zero DB residue, moves t
 standard Immich (automatically restoring the pre-downgrade snapshot if startup fails).
 
 Physical files in `rufh-partial` are left on disk (no manifest file is written); the script prints their path, count,
-and total size, notes that legacy Immich cannot resume them, and prints the exact cleanup command:
+and total size, notes that standard Immich cannot resume them, and prints the exact cleanup command:
 
 ```sh
 ./rufh-setup.sh purge-partials
@@ -292,7 +296,9 @@ starts on the database.
 
 #### By hand: purge, then switch
 
-While the `rufh-v34` server is running and no app is uploading:
+Ask all users to finish/finalise in-flight uploads and pause app backups, and take a stop-first database backup
+(stopping all non-DB services before dumping, then starting `rufh-v34` again). Then, while the `rufh-v34` server is
+running and no app is uploading:
 
 ```sh
 docker exec immich_server immich-admin rufh-purge          # dry run: lists what would go
@@ -352,8 +358,10 @@ back to an earlier one without the backup.
 
 ### Install or return to stock Immich
 
-1. Back up the database.
-2. Stop app backups.
+1. Ask all users to **finish/finalise any in-flight uploads and pause app backups** (official and RUFH apps, web UI, and
+   CLI).
+2. Back up the database with non-DB services stopped (`./rufh-setup.sh backup`, or stop all non-DB services before a
+   manual `pg_dump`).
 3. Purge the fork (recommended) or leave the `rufh` schema in place.
 4. Set the server image, and the database/Redis/machine-learning images, to the standard Immich release's values. Use
    v3.4.2 or newer, never older than the database's recorded Immich version. The server image is, for example:
@@ -488,9 +496,10 @@ cannot start, capture the log and report it. Photos already on the server and in
 
 ### A rollback is required
 
-1. Stop app backups.
+1. Ask all users to finish/finalise in-flight uploads and pause app backups.
 2. Decide the target: `rufh-v30` / `rufh-v32` (image swap, tested) or standard Immich (purge/downgrade, tested).
-3. Take a fresh database backup before the rollback.
+3. Take a fresh stop-first database backup before the rollback (`./rufh-setup.sh backup`, or stop all non-DB services
+   before a manual `pg_dump`).
 4. Follow the matching section above.
 5. Verify: server health, `rufh-doctor`, the log, and an upload from each app.
 6. If the rollback crosses a database change, restore the pre-change backup instead of swapping images.
@@ -510,8 +519,9 @@ drops `rufh` if the snapshot predates RUFH (`HAD_RUFH=0`), runs `pg_restore --cl
 
 For a manual SQL dump taken with Immich's documented procedure:
 
-1. Stop the server and stop app backups.
-2. Restore with the server stopped:
+1. Ask all users to finish/finalise in-flight uploads and pause app backups, then stop all non-DB services (for example
+   `docker compose stop immich-server immich-machine-learning redis`).
+2. Restore with all non-DB services stopped:
 
    ```sh
    gunzip -c immich-before-rufh.sql.gz \
@@ -569,6 +579,15 @@ For a manual SQL dump taken with Immich's documented procedure:
 
 ## What the release gate covers
 
+Every release is gated by automated server, Android, deployment-script, and migration/way-back checks on the exact
+commit and image digest being published, comparing nine core database tables and finished-file checksums across every
+transition. Because `rufh-v34` substantially updated `rufh/rufh-setup.sh`, the deployment wrapper was also re-verified
+directly through 40 CI unit tests and the multi-stage deployment, failure-recovery, and quiesce-abort pressure suites
+recorded in [TESTING.md](TESTING.md#deployment-script-verification-rufh-v34).
+
+<details>
+<summary>Detailed historical release-gate coverage</summary>
+
 The `rufh-rc31-8` release run ([48175771537](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537)),
 whose server code `rufh-v32` and `rufh-v34` carry unchanged, passed:
 
@@ -590,9 +609,7 @@ and `rufh-v32` (whose server upload and migration code `rufh-v34` carries unchan
 server, a stocked library switched in both directions with both apps uploading after each switch, and a database user
 named `rufh`.
 
-Because `rufh-v34` substantially updated `rufh/rufh-setup.sh`, the deployment wrapper was re-verified directly through
-automated `rufh-setup.sh` unit tests (40 cases) in CI and the full multi-stage deployment, failure-recovery, and
-quiesce-abort pressure suites recorded in [TESTING.md](TESTING.md#deployment-script-verification-rufh-v34).
+</details>
 
 To run the checks yourself, see [TESTING.md](TESTING.md#37-running-the-checks-yourself). They use disposable
 `rufh-migtest*` containers and never touch an existing installation.

@@ -41,7 +41,7 @@ The server upload code, database schema (`rufh`), and resumable upload protocol 
     their path/count/size, and prints the exact `purge-partials` cleanup command (`purge-partials` protects completed
     `public.asset` and active `rufh.asset_upload` paths).
 - **Published server digest file:** each release now attaches `rufh-server-{{TAG}}.digest` alongside the Android APK and
-  its plain `.sha256` checksum. Matching legacy Immich, no cosign signatures or provenance attestations are added.
+  its plain `.sha256` checksum. Matching standard Immich, no cosign signatures or provenance attestations are added.
 - **CI guardrails:** added automated `shellcheck`, `bash -n`, and 40 unit tests for `rufh-setup.sh` in CI.
 - **Digestible README & split docs:** trimmed `README.md` to a concise front page and moved full operational and
   background detail into
@@ -51,7 +51,8 @@ The server upload code, database schema (`rufh`), and resumable upload protocol 
 
 ## Installing or upgrading
 
-In the folder holding your `docker-compose.yml` (or `compose.yaml`) and `.env`:
+Ask all users to **finish/finalise any in-flight uploads and pause app backups** first. Then, in the folder holding your
+`docker-compose.yml` (or `compose.yaml`) and `.env`:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/{{TAG}}/rufh/rufh-setup.sh
@@ -117,9 +118,9 @@ that exclude media files (back up media separately). Restart the RUFH app once a
 
 ## Leaving the fork
 
-Stop backups in RUFH for Immich, then run `./rufh-setup.sh downgrade` (or `./rufh-setup.sh uninstall`), followed by
-`./rufh-setup.sh purge-partials` if you want to remove unowned partial files left in `rufh-partial`, or follow the
-manual steps in
+Ask all users to finish/finalise in-flight uploads and pause app backups, then run `./rufh-setup.sh downgrade` (or
+`./rufh-setup.sh uninstall`), followed by `./rufh-setup.sh purge-partials` if you want to remove unowned partial files
+left in `rufh-partial`, or follow the manual steps in
 [MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v34-to-standard-immich).
 You return to standard Immich v3.4.2 or newer, never older. Completed photos, videos, and albums remain normal Immich
 data. Switching the image alone is not uninstalling the fork: the `rufh` schema, `rufh-partial` files, and fork

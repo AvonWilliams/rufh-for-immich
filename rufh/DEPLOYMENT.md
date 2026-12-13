@@ -1,13 +1,31 @@
 # Deploying RUFH for Immich (`rufh-v34`)
 
-This is the operational reference for installing, backing up, upgrading, restoring, and uninstalling RUFH for Immich on
-Docker Compose. For version rules, compatibility matrices, and detailed migration failure trees, see
-[MIGRATION.md](MIGRATION.md).
+This is the day-to-day operational guide for server administrators running Immich on Docker Compose who want to
+install, back up, upgrade, restore, or remove RUFH for Immich. It expands the quick start in [README.md](../README.md)
+with every subcommand, flag, pre-flight check, reverse-proxy rule, and recovery limit in one place.
+
+RUFH is designed to wrap an existing Docker Compose stack conservatively. `rufh/rufh-setup.sh` never edits your
+`docker-compose.yml` (or `compose.yaml`) or `.env`; it manages a sibling Compose override file, pins the server image
+by `@sha256` digest, stops all non-database services and confirms zero active PostgreSQL clients before writing any
+snapshot, and automatically restores that snapshot if startup fails.
+
+For version compatibility rules, upgrade and rollback matrices, and detailed failure-recovery trees across `rufh-v30`,
+`rufh-v32`, `rufh-v34`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
 
 > [!WARNING]
 > **Back up your database and host first.** Installing upgrades the Immich database to the fork's base (`v3.4.2`) if it
 > is older. Always practise the full install and downgrade cycle on a spare test copy before touching a production
 > library.
+
+### In this guide
+
+| Section | What it covers |
+| --- | --- |
+| [Setup script and flags](#setup-script-rufhrufh-setupsh) | Subcommands, flags, pre-flight checks, and Compose dependency guard |
+| [Quiesce and snapshots](#quiesce-and-stop-first-atomic-snapshots) | Stop-first `0700`/`0600` atomic backups, digest pinning, and automatic/manual restore |
+| [Downgrade and partial files](#planned-downgrade-uninstall-and-partial-files) | Returning cleanly to standard Immich and safe `purge-partials` cleanup |
+| [Manual install and Android APK](#manual-server-installation) | Deploying without `rufh-setup.sh` and installing the companion Android app |
+| [Proxy rules and recovery limits](#reverse-proxy-requirements) | Required HTTP methods/headers and what database snapshots do and do not cover |
 
 ## Setup script (`rufh/rufh-setup.sh`)
 
@@ -30,16 +48,16 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 
 ### Key flags
 
-- `--tag TAG` — release tag (`rufh-v<N>`); fetches `rufh-server-<TAG>.digest` from GitHub Releases unless `--digest` or
-  `--digest-file` is set.
-- `--digest sha256:<64hex>` — pins `ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64hex>` directly.
-- `--digest-file FILE` — reads `<repo>@sha256:<64hex>` or `sha256:<64hex>` from a local file.
-- `--image REF` — digest-pinned image reference (`<repo>@sha256:<64hex>`); unpinned tags are refused. Cannot be combined
-  with `--tag`, `--digest`, or `--digest-file`.
-- `--backup PATH` — snapshot directory (or `database.dump` inside it) for `restore`.
-- `--yes` — non-interactive; skips confirmation prompts.
-- `--compose-dir DIR` — Compose directory (default: `$PWD`).
-- `--server-service NAME` / `--db-service NAME` — override default service names (`immich-server`, `database`).
+| Flag | Purpose |
+| --- | --- |
+| `--tag TAG` | Release tag (`rufh-v<N>`); fetches `rufh-server-<TAG>.digest` from GitHub Releases unless `--digest` or `--digest-file` is set |
+| `--digest sha256:<64hex>` | Pins `ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64hex>` directly |
+| `--digest-file FILE` | Reads `<repo>@sha256:<64hex>` or `sha256:<64hex>` from a local file |
+| `--image REF` | Digest-pinned image reference (`<repo>@sha256:<64hex>`); unpinned tags are refused; cannot be combined with `--tag`, `--digest`, or `--digest-file` |
+| `--backup PATH` | Snapshot directory (or `database.dump` inside it) for `restore` |
+| `--yes` | Non-interactive; skips confirmation prompts |
+| `--compose-dir DIR` | Compose directory (default: `$PWD`) |
+| `--server-service NAME` / `--db-service NAME` | Override default service names (`immich-server`, `database`) |
 
 ## Pre-flight checks and dependency guard
 
@@ -89,8 +107,8 @@ directory and moving it atomically into place on completion:
 release, pulls `<repo>@sha256:...`, verifies the digest appears in local `RepoDigests`, records the local image ID,
 confirms the image is a RUFH build, and after startup confirms the running container's `.Image` ID matches.
 
-The Android release publishes a plain `<apk>.sha256` checksum next to the APK. **Matching legacy Immich, `rufh-v34` does
-not ship cosign signatures, signed release metadata, or build provenance attestations.**
+The Android release publishes a plain `<apk>.sha256` checksum next to the APK. **Matching standard Immich, `rufh-v34`
+does not ship cosign signatures, signed release metadata, or build provenance attestations.**
 
 ## Automatic failure recovery and manual restore
 
@@ -112,7 +130,7 @@ To restore any saved snapshot manually:
 Before stopping services, `restore` validates the `.sha256` checksum, `pg_restore --list`, `DB_NAME`, and (when
 restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`.
 
-## Planned downgrade / uninstall and partial files
+## Planned downgrade, uninstall, and partial files
 
 Ask all users to finish/finalise in-flight uploads and pause app backups first, then run:
 
@@ -127,7 +145,7 @@ non-DB services and verifies zero active database client connections before taki
 residue, moves the override file aside (`*.rufh-disabled-<timestamp>`), and starts standard Immich.
 
 Physical files in `<UPLOAD_LOCATION>/rufh-partial` are **left in place** without writing a manifest file. At completion,
-`rufh-setup.sh` prints their path, count, and total size, states that legacy Immich cannot resume them, and prints the
+`rufh-setup.sh` prints their path, count, and total size, states that standard Immich cannot resume them, and prints the
 exact cleanup command:
 
 ```sh
@@ -145,17 +163,20 @@ for full manual procedures.
 
 ## Manual server installation
 
-1. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
+1. Ask all users to **finish/finalise any in-flight uploads and pause app backups**, stop all non-DB services (for
+   example `docker compose stop immich-server immich-machine-learning redis`), and take a stop-first database backup
+   before changing images.
+2. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
    images match that base release.
-2. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag `rufh-v34`.
+3. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag `rufh-v34`.
    Never use `:release`, which moves across upstream Immich versions:
 
    ```yaml
    image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34
    ```
 
-3. Stop the old server first, then pull and start: `docker compose pull && docker compose up -d immich-server`. Never
-   point two server builds at the same database simultaneously.
+4. With the old server stopped, pull and restart the stack: `docker compose pull && docker compose up -d`. Never point
+   two server builds at the same database simultaneously.
 
 ## Android APK installation
 

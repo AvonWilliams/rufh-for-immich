@@ -1,5 +1,21 @@
 # Changelog
 
+This changelog tracks every public release of RUFH for Immich, listing what changed on the server, mobile apps,
+deployment scripts, and release gates. Each stable release is tagged `rufh-v<N>` and names the exact upstream Immich
+release tag it is rebased onto (currently Immich `v3.4.2`) alongside its Android app build number.
+
+Before upgrading or switching releases, review [MIGRATION.md](MIGRATION.md) for compatibility rules and rollback paths,
+and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snapshots, and digest pinning.
+
+### At a glance
+
+| Release | Immich base | Android build | Summary |
+| --- | --- | --- | --- |
+| [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
+| [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
+| [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
+| [`rufh-v30` (first release)](#first-release-rufh-v30-on-immich-v342) | `v3.4.2` | `3040299` | Initial public RUFH server, Android resumable upload app, `rufh` DB schema, way-back tools, and release gates |
+
 ## `rufh-v34`, on Immich v3.4.2
 
 The current stable release; it follows `rufh-v32`. The server upload code, database schema, and upload protocol are
@@ -31,11 +47,17 @@ in `rufh-partial`, the app's own `immich_rufh.sqlite`, the RUFH release notices)
 migration, upgrade, rollback and recovery guide, and the new RUFH logos in Immich's own web and app icon files. There is
 no Immich database migration and no upload-protocol change; the Immich base is the same as `rufh-v30`.
 
-## First release, on Immich v3.4.2
+## First release (`rufh-v30`), on Immich v3.4.2
 
-Each change is listed under the stage that introduced it. The stages are the steps of the README's progress line, and
-each names the commit in this repository's history that carries it. Up to date, kept apart, error correction, hardening
-and the server half of the way back arrived together in one server commit.
+The initial public release introduced mertalev's resumable upload server rebased onto Immich `v3.4.2`, isolated
+unfinished uploads in the `rufh` schema, added error recovery and hardening, shipped the Android RUFH app (build
+`3040299`), and put automated way-back and release-gate checks in place. Each stage below maps to the progress line in
+[OVERVIEW.md](OVERVIEW.md#where-this-release-stands) and names the commit in this repository's history that carries it.
+Up to date, kept apart, error correction, hardening and the server half of the way back arrived together in one server
+commit.
+
+<details>
+<summary>Commit-by-commit stage breakdown (MVP through first public release)</summary>
 
 ### MVP: `feat: chunked uploads` (mertalev)
 
@@ -94,3 +116,5 @@ and the server half of the way back arrived together in one server commit.
 
 - the README, this changelog, the roadmap, the test descriptions, the upstream notes, the code separation report and
   the issue forms.
+
+</details>
