@@ -43,16 +43,26 @@ TARGET_IMAGE='' TARGET_IMAGE_ID='' SNAPSHOT_DIR='' VALIDATED_SNAPSHOT_DIR=''
 POLL_SLEEP=${RUFH_POLL_SLEEP:-5}
 QUIESCE_TIMEOUT=${RUFH_QUIESCE_TIMEOUT:-30}
 TMP_PATHS=()
+# 1 while services are stopped and nothing has been changed yet: however the script ends then, it starts them again
+UNCHANGED=0
 
 die() { echo "STOP: $*" >&2; exit 1; }
 warn() { echo "WARN: $*" >&2; }
 say() { printf '\n== %s\n' "$*"; }
 register_tmp() { TMP_PATHS+=("$1"); }
-cleanup() { local rc=$? p; for p in "${TMP_PATHS[@]:-}"; do if [ -n "$p" ]; then rm -rf "$p"; fi; done; return "$rc"; }
+cleanup() {
+  local rc=$? p
+  for p in "${TMP_PATHS[@]:-}"; do if [ -n "$p" ]; then rm -rf "$p"; fi; done
+  if [ "$UNCHANGED" = 1 ]; then
+    warn "nothing was changed; restarting the stopped services..."
+    if dc up -d; then clear_in_progress; else warn "Could not restart services automatically; run 'docker compose up -d' manually."; fi
+  fi
+  return "$rc"
+}
 trap cleanup EXIT
 interrupted() {
   trap '' INT TERM
-  [ ! -f "$IN_PROGRESS_FILE" ] || echo "Interrupted: Immich may be stopped. Run the same command again, or start the services with: docker compose up -d" >&2
+  [ "$UNCHANGED" = 1 ] || [ ! -f "$IN_PROGRESS_FILE" ] || echo "Interrupted: Immich may be stopped. Run the same command again, or start the services with: docker compose up -d" >&2
   exit 130
 }
 trap interrupted INT TERM
@@ -124,7 +134,7 @@ ours() { [ -f "$OVERRIDE" ] && [ ! -L "$OVERRIDE" ] && head -1 "$OVERRIDE" | gre
 
 init_compose() {
   local name main_name u n
-  for name in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+  for name in compose.yaml compose.yml docker-compose.yml docker-compose.yaml; do # in the order Compose looks for them
     [ -f "$DIR/$name" ] && { MAIN=$DIR/$name; break; }
   done
   [ -n "$MAIN" ] || die "no compose file found in $DIR (use --compose-dir)"
@@ -395,9 +405,8 @@ confirm_and_stop_services() {
     "$DB_SVC" "${svcs[*]:-(none)}" "$detail"
   confirm "Stop services and continue with $act?"
   write_in_progress "$act" ""
+  UNCHANGED=1
   if ! stop_non_db_services; then
-    warn "Services or database connections did not quiesce; restarting stopped services with no changes made..."
-    if dc up -d; then clear_in_progress; else warn "Could not restart services automatically; run 'docker compose up -d' manually."; fi
     die "$act aborted before taking a snapshot because services did not stop or external database clients remained connected. Close any external database clients (for example psql, pgAdmin, or backup tools) and retry."
   fi
 }
@@ -438,6 +447,7 @@ take_snapshot() {
   mv "$tmp" "$final"
   SNAPSHOT_DIR=$final
   write_in_progress "$ACTION" "$SNAPSHOT_DIR"
+  UNCHANGED=0
   echo "Snapshot saved: $SNAPSHOT_DIR ($(fmt_bytes "$(wc -c < "$SNAPSHOT_DIR/database.dump")"))"
 }
 
@@ -503,7 +513,7 @@ wait_healthy() {
 }
 
 validate_snapshot() {
-  local raw=${1%/} snap_dir f meta_db meta_had_ovr meta_img cur_main
+  local raw=${1%/} snap_dir f meta_db meta_had_ovr meta_img meta_ver cur_main
   [ -n "$raw" ] || die "snapshot path is empty"
   [ ! -L "$raw" ] || die "refusing symlink backup path: $raw"
   if [ "$(basename "$raw")" = database.dump ] && [ -f "$raw" ]; then snap_dir=$(dirname "$raw")
@@ -532,7 +542,13 @@ validate_snapshot() {
   meta_img=$(meta_value "$snap_dir/snapshot.meta" IMAGE)
   if [ "$meta_had_ovr" != 1 ] && [ -n "$meta_img" ]; then
     cur_main=$(main_image || true)
-    [ "$cur_main" = "$meta_img" ] || die "main compose image ($cur_main) does not match snapshot image ($meta_img); set IMMICH_VERSION in .env to match before restoring"
+    meta_ver=$(meta_value "$snap_dir/snapshot.meta" IMMICH_VERSION); meta_ver=${meta_ver#v}
+    if [ "$cur_main" = "$meta_img" ]; then
+      # A tag such as :v3 moves on to newer releases, which would upgrade the restored database
+      [ "$(docker image inspect -f '{{.Id}}' "$cur_main" 2>/dev/null || true)" = "$(meta_value "$snap_dir/snapshot.meta" IMAGE_ID)" ] \
+        || warn "$cur_main is no longer the image this snapshot was taken with, and may be a newer Immich that upgrades the database. To go back to the same version, set IMMICH_VERSION=v${meta_ver:-<version>} in .env first."
+    elif [ -n "$meta_ver" ] && [ "$cur_main" = "${meta_img%:*}:v$meta_ver" ]; then :
+    else die "main compose image ($cur_main) does not match snapshot image ($meta_img); set IMMICH_VERSION in .env to match before restoring"; fi
   fi
   VALIDATED_SNAPSHOT_DIR=$snap_dir
 }
@@ -715,9 +731,21 @@ cmd_backup() {
   finish_snapshots
 }
 
+check_override_is_read() {
+  local name files
+  for name in compose.override.yml compose.override.yaml docker-compose.override.yml docker-compose.override.yaml; do
+    [ "$DIR/$name" = "$OVERRIDE" ] || [ ! -e "$DIR/$name" ] \
+      || die "$name exists, and Compose reads only one override file: move its settings into $(basename "$MAIN") first"
+  done
+  files=${COMPOSE_FILE:-$(env_value COMPOSE_FILE)}
+  [ -z "$files" ] || [[ "$files" == *"$(basename "$OVERRIDE")"* ]] \
+    || die "COMPOSE_FILE is set to $files, so Compose would not read $(basename "$OVERRIDE"): add it to COMPOSE_FILE, or unset COMPOSE_FILE"
+}
+
 cmd_install() {
   acquire_lock
   [ ! -f "$OVERRIDE" ] || ours || die "$(basename "$OVERRIDE") already exists and was not written by this script"
+  check_override_is_read
   resolve_and_verify_target_image
   check_db_ready
   check_disk_space
@@ -731,6 +759,10 @@ cmd_install() {
   RUNNING_VERSION=$current
   echo "Running Immich: $current. Target fork base: $base."
   version_gt "$current" "$base" && die "running Immich $current is newer than fork base $base; refusing to downgrade database"
+  if version_gt "$base" "$current" && ! ours; then
+    warn "Immich $current is older than $base, the only version RUFH supports installing on. Upgrade standard Immich to $base first. Going on upgrades the database, which only a snapshot undoes."
+    confirm "Install over the unsupported Immich $current anyway?"
+  fi
 
   check_dependencies "$base"
   confirm_and_stop_services install "Will snapshot DB, switch $SERVER_SVC to $TARGET_IMAGE, and restart services."
@@ -748,6 +780,7 @@ cmd_install() {
 
 cmd_downgrade() {
   acquire_lock
+  [ -x "$HERE/revert-to-immich.sh" ] || die "revert-to-immich.sh must be next to this script, and executable"
   local image stock base fork_ver stock_ver mount upload_loc media_loc pcount pbytes
   image=$(configured_image || true)
   if ours; then stock=$(main_image || true)
@@ -775,11 +808,15 @@ cmd_downgrade() {
     die "stock image $stock is Immich $stock_ver, older than database/fork base $base; update IMMICH_VERSION in .env first"
   fi
 
+  if [ -n "$base" ] && version_gt "$stock_ver" "$base"; then
+    warn "$stock is Immich $stock_ver, newer than your $base: this also upgrades the database, which only a snapshot undoes. To stay on $base, set IMMICH_VERSION=v${base#v} in .env first."
+  fi
+
   mount=$(media_mount || true)
   [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
   upload_loc=${mount%%|*}; media_loc=${mount#*|}
 
-  confirm_and_stop_services downgrade "Will snapshot DB, strip RUFH objects, and start standard Immich ($stock)."
+  confirm_and_stop_services downgrade "Will snapshot DB, strip RUFH objects, and start standard Immich $stock_ver ($stock)."
   take_snapshot downgrade
 
   if ! apply_downgrade_and_verify "$upload_loc" "$media_loc"; then
@@ -799,13 +836,14 @@ cmd_downgrade() {
 cmd_restore() {
   acquire_lock
   [ -n "$BACKUP_PATH" ] || die "restore requires --backup PATH"
-  check_db_ready
+  check_db_ready; check_disk_space
   validate_snapshot "$BACKUP_PATH"
   local snap_dir=$VALIDATED_SNAPSHOT_DIR meta_img meta_dir
   meta_img=$(meta_value "$snap_dir/snapshot.meta" IMAGE)
   meta_dir=$(meta_value "$snap_dir/snapshot.meta" DIRECTION)
-  confirm_and_stop_services restore "Will restore snapshot $snap_dir (direction=$meta_dir, image=$meta_img)."
-  write_in_progress restore "$snap_dir"
+  confirm_and_stop_services restore "Will restore snapshot $snap_dir (direction=$meta_dir, image=$meta_img).
+  The database goes back to $(meta_value "$snap_dir/snapshot.meta" TIMESTAMP): everything added since then is lost. A snapshot of the current one is taken first."
+  take_snapshot pre-restore
   restore_from_snapshot "$snap_dir" 0
   say "Restore complete from $snap_dir."
 }
@@ -817,8 +855,9 @@ cmd_purge_partials() {
   [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
   upload_loc=${mount%%|*}; upload_loc=${upload_loc%/}; media_loc=${mount#*|}
 
-  owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'") \
-    || die "could not query public.asset to protect completed uploads"
+  owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'
+    UNION ALL SELECT path FROM public.asset_file WHERE path LIKE '%/rufh-partial/%'") \
+    || die "could not query public.asset and public.asset_file to protect completed uploads"
   if [ "$(psql_exec "$DB_CONTAINER" "SELECT to_regclass('rufh.asset_upload') IS NOT NULL" 2>/dev/null || echo f)" = t ]; then
     active_rufh=$(psql_exec "$DB_CONTAINER" "SELECT path FROM rufh.asset_upload WHERE path LIKE '%/rufh-partial/%'") \
       || die "could not query rufh.asset_upload to protect active resumable uploads"
