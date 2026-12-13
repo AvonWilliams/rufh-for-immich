@@ -21,8 +21,9 @@ resumable uploads.
 
 ## Next
 
-- A physical-iPhone-tested iOS build (covering background upload behaviour, iCloud Photos downloads, and the current
-  `v3.4.2` codebase).
+- A physical-iPhone-tested iOS build (complete after a physical-device run covers background uploads, iCloud Photos
+  original downloads, and resume behaviour on the current `v3.4.2` codebase, with results recorded in
+  [TESTING.md](TESTING.md)).
 - Resume for files shared into the app when their temporary shared copy disappears.
 - Final per-user and shared-link upload limits (replacing the current provisional caps).
 

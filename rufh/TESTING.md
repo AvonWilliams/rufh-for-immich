@@ -327,6 +327,8 @@ since November 2026.
 
 ### 5.1 Application smoke test — 19 November 2026
 
+- **Device / OS / app build:** not recorded.
+
 A real-device test transferred 34 assets, including videos as large as 372 MB.
 
 During the test, the server endpoint was switched several times while uploads were in progress.

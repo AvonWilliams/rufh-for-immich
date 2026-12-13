@@ -24,7 +24,12 @@ physical iPhone** (Simulator testing only).
   with Xcode. Unzip it, then install the application it contains with `xcrun simctl install booted <path to the .app>`.
   It is a debug build, because Flutter builds Simulator applications in debug mode only.
 
-Both files were built from commit `{{COMMIT}}` ([the run]({{RUN_URL}})).
+Both files were built from commit `{{COMMIT}}` ([the run]({{RUN_URL}})). Verify a downloaded file against its sidecar
+checksum on macOS before installing:
+
+```sh
+shasum -a 256 -c <downloaded-file>.sha256
+```
 
 ## What it does
 
