@@ -195,6 +195,9 @@ assert_ok "2c: --digest accepted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/l
 assert_ok "2d: --tag downloads digest via curl" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
 assert_fail "2e: RepoDigest mismatch refused" "RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_BAD_DIGEST=1 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
 assert_ok "2f: tag+digest ref normalized in RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_REPO_DIGEST="$PINNED" "$SETUP" install --yes --compose-dir "$d" --image "ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34@$DIGEST"
+d2r=$(mkcase t2repo)
+assert_fail "2i: --tag refuses a digest file that names another repository" "another image" env STUB_STATE="$d2r/state" STUB_MEDIA_DIR="$d2r/library" STUB_CURL_BODY="ghcr.io/someone/rufh-for-immich-server@$DIGEST" "$SETUP" install --yes --compose-dir "$d2r" --tag rufh-v34
+assert_ok "2j: that image was neither pulled nor started" bash -c '! grep -Eq "^(pull|run|compose)" "'"$d2r/state/calls.log"'" 2>/dev/null'
 d2o=$(mkcase t2ovr); echo "services: {}" > "$d2o/docker-compose.override.yml"
 assert_fail "2g: non-rufh override refused" "not written by this script" env STUB_STATE="$d2o/state" STUB_MEDIA_DIR="$d2o/library" "$SETUP" install --yes --compose-dir "$d2o" --digest "$DIGEST"
 for f in docker-compose.override.yaml compose.override.yml; do
@@ -312,13 +315,13 @@ d10s=$(mkcase t10sym); rmdir "$d10s/library/rufh-partial"; ln -s /tmp "$d10s/lib
 assert_fail "10d: purge-partials refuses symlink rufh-partial" "refusing symlink" env STUB_STATE="$d10s/state" STUB_MEDIA_DIR="$d10s/library" "$SETUP" purge-partials --yes --compose-dir "$d10s"
 mkdir -p "$d/rufh-backups/snapshot-install-20261213T060000Z" "$d/rufh-backups/snapshot-downgrade-20261213T070000Z" "$d/rufh-backups/snapshot-pre-restore-20261213T063000Z" "$d/rufh-backups/snapshot-backup-20261213T080000Z"
 assert_ok "10e: status picks newest snapshot by timestamp" bash -c 'STUB_STATE="'"$d/state"'" STUB_MEDIA_DIR="'"$d/library"'" "'"$SETUP"'" status --compose-dir "'"$d"'" | grep -q "Latest snapshot:  '"$d"'/rufh-backups/snapshot-backup-20261213T080000Z$"'
-
-# 11. --keep prunes old snapshots, but never the newest pre-RUFH one; without it nothing is deleted
-d=$(mkcase t11); mkdir -m 0700 "$d/rufh-backups"
 d=$(mkcase t10new)
 printf 'active' > "$d/library/rufh-partial/active.part"
 assert_ok "10f: purge-partials while an upload starts" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_ACTIVE_RUFH="/data/rufh-partial/active.part" STUB_NEW_UPLOAD="$d/library/rufh-partial/new.part" "$SETUP" purge-partials --yes --compose-dir "$d"
 assert_ok "10g: the file of the new upload is kept" test -f "$d/library/rufh-partial/new.part"
+
+# 11. --keep prunes old snapshots, but never the newest pre-RUFH one; without it nothing is deleted
+d=$(mkcase t11); mkdir -m 0700 "$d/rufh-backups"
 seed_snapshots() {
   local ts had
   for ts in 1 2 3 4; do

@@ -360,6 +360,7 @@ resolve_and_verify_target_image() {
     say "Fetching digest from $url"
     raw=$(curl -fsSL "$url") || die "failed to download digest file from $url"
     TARGET_IMAGE=$(parse_digest_spec "$raw")
+    [ "${TARGET_IMAGE%@*}" = "$REPOSITORY" ] || die "the digest file of $TAG names another image: $TARGET_IMAGE (expected $REPOSITORY)"
   fi
 
   if ! has_repo_digest "$TARGET_IMAGE"; then
