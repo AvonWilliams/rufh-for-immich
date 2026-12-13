@@ -15,7 +15,7 @@ suites (including the `rufh-v34` verification suite below).
 
 | Section | What it covers |
 | --- | --- |
-| [Deployment script verification (`rufh-v34`)](#deployment-script-verification-rufh-v34) | 40 CI unit tests, 48-asset multi-stage Compose pressure suite (39/39), and quiesce-abort re-verification (10/10) |
+| [Deployment script verification (`rufh-v34`)](#deployment-script-verification-rufh-v34) | 41 CI unit tests, 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
 | [Automated release gates (Layers 1–3)](#1-server-ci-and-documentation-tests) | Server tests, CI/doc/script guardrails, Android suite, and migration/way-back scenarios |
 | [Running the checks yourself](#37-running-the-checks-yourself) | Reproducing migration and way-back scenarios locally in disposable `rufh-migtest*` containers |
 | [Pre-release, Android, soak, and iOS checks](#4-private-pre-release-checks) | Historical-layout checks, leak scans, stocked-library runs, physical phone logs, soak metrics, and iOS Simulator runs |
@@ -62,7 +62,7 @@ These automated checks run against the exact source commit intended for release:
 | **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
 | **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
 | **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040322`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
-| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **40 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection). | **PASS:** zero shellcheck/syntax/YAML errors and 40/40 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
+| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **41 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering). | **PASS:** zero shellcheck/syntax/YAML errors and 41/41 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
 
 ---
 
@@ -489,9 +489,10 @@ Because `rufh-v34` focuses on hardened Docker Compose deployment, `rufh/rufh-set
 were verified across automated CI checks and multi-stage end-to-end Docker Compose test suites on disposable stacks
 using stock Immich `v3.4.2`, the digest-pinned RUFH server image, Valkey 9, and PostgreSQL 14/16 vectorchord images:
 
-- **CI static & unit suite:** `shellcheck -S warning`, `bash -n`, and **40/40** unit tests in
+- **CI static & unit suite:** `shellcheck -S warning`, `bash -n`, and **41/41** unit tests in
   `.github/scripts/test-rufh-setup.sh` covering argument parsing, digest parsing/pinning, dependency guard rules,
-  symlink/permission checks, quiesce-abort handling, and `purge-partials` ownership protection.
+  symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, and `status` snapshot
+  timestamp ordering.
 - **Multi-stage 48-asset pressure suite — 13 December 2026 (39/39 PASS, 0 FAIL):** exercised 48 distinct, structurally
   valid PNG originals uploaded via HTTP plus multi-chunk RUFH uploads (draft interop v6, 2+ `PATCH` chunks, valid
   `Repr-Digest`) and genuine unfinished uploads across six stages with full database truth manifests and byte-identical
@@ -521,6 +522,15 @@ Truth manifest progression across the pressure suite:
   active external `psql` connection (non-zero exit, clear guidance message, zero snapshot/override written, automatic
   `docker compose up -d` restart, `.in-progress` cleared, API healthy, originals byte-identical) and regressed all four
   service-stopping subcommands (`backup`, `install`, `downgrade`, `restore`) plus `purge-partials`.
+- **Blind multi-user & Android emulator UAT — 13 December 2026:** an independent reviewer following only the repository
+  docs populated stock Immich `v3.4.2` with 3 users, 17 photos/videos, 4 private and shared albums, and partner sharing;
+  upgraded to RUFH; uploaded 14 additional photos and MP4s (including a 126.9 MB video split into 2 RUFH `/api/upload`
+  chunks) through the RUFH Android app on an Android emulator plus a mixed-contributor shared album (32 assets across 5
+  albums); and downgraded back to stock `v3.4.2`. All 32/32 originals matched byte-for-byte SHA-256 checksums, all
+  users/albums/shared-album roles/partner sharing survived, and a post-rollback stock upload succeeded. The run caught a
+  lexicographical snapshot-sorting bug in `rufh-setup.sh status` (sorting `snapshot-install-*` after newer
+  `snapshot-downgrade-*`/`snapshot-backup-*`), which was fixed to sort by trailing timestamp and locked in with unit
+  test `10e`.
 
 ---
 
@@ -536,7 +546,7 @@ The following distinctions are important:
 | Android test suite                                   | Yes                          | Yes        |
 | Migration and way-back tests                         | Yes                          | Yes        |
 | Migration & release documentation checks             | Yes                          | Yes        |
-| Deployment script CI (`shellcheck`, `bash -n`, 40 tests) | Yes                      | Yes        |
+| Deployment script CI (`shellcheck`, `bash -n`, 41 tests) | Yes                      | Yes        |
 | Historical private-layout tests                      | Pre-release verification     | Partly     |
 | Artifact leak scans                                  | Pre-release verification     | Partly     |
 | Manual code review                                   | Pre-release verification     | No         |

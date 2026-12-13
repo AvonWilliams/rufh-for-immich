@@ -42,7 +42,7 @@ The server upload code, database schema (`rufh`), and resumable upload protocol 
     `public.asset` and active `rufh.asset_upload` paths).
 - **Published server digest file:** each release now attaches `rufh-server-{{TAG}}.digest` alongside the Android APK and
   its plain `.sha256` checksum. Matching standard Immich, no cosign signatures or provenance attestations are added.
-- **CI guardrails:** added automated `shellcheck`, `bash -n`, and 40 unit tests for `rufh-setup.sh` in CI.
+- **CI guardrails:** added automated `shellcheck`, `bash -n`, and 41 unit tests for `rufh-setup.sh` in CI.
 - **Digestible README & split docs:** trimmed `README.md` to a concise front page and moved full operational and
   background detail into
   [DEPLOYMENT.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/DEPLOYMENT.md) and
@@ -94,7 +94,7 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | --- | --- |
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
-| Deployment script CI: `shellcheck`, `bash -n`, and 40 `rufh-setup.sh` unit tests | Passed |
+| Deployment script CI: `shellcheck`, `bash -n`, and 41 `rufh-setup.sh` unit tests | Passed |
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, and P7 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 

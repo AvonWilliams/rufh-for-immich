@@ -582,7 +582,7 @@ For a manual SQL dump taken with Immich's documented procedure:
 Every release is gated by automated server, Android, deployment-script, and migration/way-back checks on the exact
 commit and image digest being published, comparing nine core database tables and finished-file checksums across every
 transition. Because `rufh-v34` substantially updated `rufh/rufh-setup.sh`, the deployment wrapper was also re-verified
-directly through 40 CI unit tests and the multi-stage deployment, failure-recovery, and quiesce-abort pressure suites
+directly through 41 CI unit tests and the multi-stage deployment, failure-recovery, and quiesce-abort pressure suites
 recorded in [TESTING.md](TESTING.md#deployment-script-verification-rufh-v34).
 
 <details>

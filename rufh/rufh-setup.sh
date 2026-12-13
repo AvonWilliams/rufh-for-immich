@@ -626,7 +626,7 @@ cmd_status() {
 
   if [ -L "$BACKUPS_DIR" ]; then warn "backup directory is a symlink: $BACKUPS_DIR"
   elif [ -d "$BACKUPS_DIR" ]; then
-    latest=$(find "$BACKUPS_DIR" -maxdepth 1 -mindepth 1 -type d -name 'snapshot-*' 2>/dev/null | sort | tail -1)
+    latest=$(find "$BACKUPS_DIR" -maxdepth 1 -mindepth 1 -type d -name 'snapshot-*' 2>/dev/null | awk -F- '{print $NF "\t" $0}' | LC_ALL=C sort | tail -1 | cut -f2-)
     echo "Latest snapshot:  ${latest:-none}"
   else echo "Latest snapshot:  none"; fi
   check_in_progress

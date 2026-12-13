@@ -30,7 +30,7 @@ documentation:
   restore on failed `install` or `downgrade`; clean DB downgrade leaving `rufh-partial` files in place with safe
   `purge-partials` cleanup.
 - **Release artifacts and CI guardrails:** publishes `rufh-server-<TAG>.digest` alongside the Android APK (build
-  `3040322`) and its `.sha256`, and runs `shellcheck`, `bash -n`, and 40 unit tests for `rufh-setup.sh` in CI.
+  `3040322`) and its `.sha256`, and runs `shellcheck`, `bash -n`, and 41 unit tests for `rufh-setup.sh` in CI.
 - **Documentation split:** trims `README.md` to a concise front page and moves full operational and background guides
   into `rufh/DEPLOYMENT.md` and `rufh/OVERVIEW.md`.
 

@@ -241,6 +241,8 @@ assert_ok "10b: owned & active kept, unowned & empty dir deleted" bash -c '[ -f 
 assert_ok "10c: status read-only smoke check" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" status --compose-dir "$d"
 d10s=$(mkcase t10sym); rmdir "$d10s/library/rufh-partial"; ln -s /tmp "$d10s/library/rufh-partial"
 assert_fail "10d: purge-partials refuses symlink rufh-partial" "refusing symlink" env STUB_STATE="$d10s/state" STUB_MEDIA_DIR="$d10s/library" "$SETUP" purge-partials --yes --compose-dir "$d10s"
+mkdir -p "$d/rufh-backups/snapshot-install-20261213T060000Z" "$d/rufh-backups/snapshot-downgrade-20261213T070000Z" "$d/rufh-backups/snapshot-pre-restore-20261213T063000Z" "$d/rufh-backups/snapshot-backup-20261213T080000Z"
+assert_ok "10e: status picks newest snapshot by timestamp" bash -c 'STUB_STATE="'"$d/state"'" STUB_MEDIA_DIR="'"$d/library"'" "'"$SETUP"'" status --compose-dir "'"$d"'" | grep -q "Latest snapshot:  '"$d"'/rufh-backups/snapshot-backup-20261213T080000Z$"'
 
 echo "Summary: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
