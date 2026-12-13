@@ -244,5 +244,33 @@ assert_fail "10d: purge-partials refuses symlink rufh-partial" "refusing symlink
 mkdir -p "$d/rufh-backups/snapshot-install-20261213T060000Z" "$d/rufh-backups/snapshot-downgrade-20261213T070000Z" "$d/rufh-backups/snapshot-pre-restore-20261213T063000Z" "$d/rufh-backups/snapshot-backup-20261213T080000Z"
 assert_ok "10e: status picks newest snapshot by timestamp" bash -c 'STUB_STATE="'"$d/state"'" STUB_MEDIA_DIR="'"$d/library"'" "'"$SETUP"'" status --compose-dir "'"$d"'" | grep -q "Latest snapshot:  '"$d"'/rufh-backups/snapshot-backup-20261213T080000Z$"'
 
+# 11. --keep prunes old snapshots, but never the newest pre-RUFH one; without it nothing is deleted
+d=$(mkcase t11); mkdir -m 0700 "$d/rufh-backups"
+seed_snapshots() {
+  local ts had
+  for ts in 1 2 3 4; do
+    had=1; [ "$ts" = 2 ] && had=0
+    mkdir -p "$d/rufh-backups/snapshot-backup-2026010${ts}T000000Z"
+    printf 'TIMESTAMP=2026010%sT000000Z\nHAD_RUFH=%s\n' "$ts" "$had" > "$d/rufh-backups/snapshot-backup-2026010${ts}T000000Z/snapshot.meta"
+  done
+}
+seed_snapshots; mkdir "$d/rufh-backups/snapshot-mine"
+left() { (cd "$d/rufh-backups" && printf '%s ' snapshot-*-2026010*) | grep -o '2026010.' | tr -d '\n'; }
+assert_ok "11a: backup without --keep reports the snapshots" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" backup --yes --compose-dir "$d"
+assert_ok "11b: nothing deleted without --keep" test "$(grep -c 'Snapshots: 5 ' "$TMP/out") $(left)" = "1 20260101202601022026010320260104"
+assert_fail "11c: --keep 0 refused" "positive number" env STUB_STATE="$d/state" "$SETUP" backup --yes --compose-dir "$d" --keep 0
+assert_fail "11d: --keep refused for restore" "only for" env STUB_STATE="$d/state" "$SETUP" restore --yes --compose-dir "$d" --keep 2
+assert_fail "11e: failed install" "automatic recovery" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CONTAINER_IMG_ID=sha256:other "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST" --keep 1
+assert_ok "11f: a failed install deletes no snapshot" test -d "$d/rufh-backups/snapshot-backup-20260101T000000Z"
+find "$d/rufh-backups" -maxdepth 1 -name 'snapshot-*' ! -name 'snapshot-*-2026010*' ! -name snapshot-mine -exec rm -r {} +
+assert_ok "11g: backup --keep 2" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" backup --yes --compose-dir "$d" --keep 2
+assert_ok "11h: newest two and the pre-RUFH snapshot kept, unknown folder untouched" bash -c 'cd "'"$d/rufh-backups"'" && [ ! -e snapshot-backup-20260101T000000Z ] && [ -d snapshot-backup-20260102T000000Z ] && [ ! -e snapshot-backup-20260103T000000Z ] && [ -d snapshot-backup-20260104T000000Z ] && [ -d snapshot-mine ] && [ "$(ls -d snapshot-* | wc -l)" = 4 ]'
+
+# 12. Nothing is pulled before the user agrees
+d=$(mkcase t12)
+assert_fail "12a: install declined at the download prompt" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_BAD_DIGEST=1 script -qec "'$SETUP' install --compose-dir '$d' --digest $DIGEST" /dev/null <<< n
+assert_fail "12b: downgrade declined at the download prompt" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' downgrade --compose-dir '$d'" /dev/null <<< n
+assert_ok "12c: nothing pulled or stopped" bash -c '! grep -Eq "^(pull|compose stop)" "'"$d/state/calls.log"'" 2>/dev/null'
+
 echo "Summary: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

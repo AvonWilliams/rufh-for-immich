@@ -18,6 +18,8 @@
 #   --digest-file FILE     read <repo>@sha256:<64hex> or sha256:<64hex> from local file
 #   --image REF            digest-pinned image ref (<repo>@sha256:<64hex>; unpinned tags refused)
 #   --backup PATH          snapshot directory or database.dump inside it (for restore)
+#   --keep N               after a successful backup, install or downgrade, delete all but the newest N snapshots; the
+#                          newest snapshot from before RUFH is always kept (default: delete nothing)
 #   --yes                  non-interactive; skip confirmation prompts
 #   --compose-dir DIR      directory with compose file and .env (default: $PWD)
 #   --server-service NAME  server Compose service name (default: immich-server)
@@ -33,7 +35,7 @@ MARKER='# rufh-setup:'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 PINNED_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
 
-ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' YES=0
+ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' KEEP='' YES=0
 DIR=$PWD SERVER_SVC=immich-server DB_SVC=database
 MAIN='' OVERRIDE='' ENV_FILE='' BACKUPS_DIR='' LOCK_FILE='' IN_PROGRESS_FILE=''
 DB_USER=postgres DB_NAME=immich DB_CONTAINER='' RUNNING_VERSION=''
@@ -58,6 +60,7 @@ while [ $# -gt 0 ]; do
     --digest-file) [ $# -ge 2 ] || die "--digest-file requires a value"; DIGEST_FILE=$2; shift ;;
     --image) [ $# -ge 2 ] || die "--image requires a value"; IMAGE=$2; shift ;;
     --backup) [ $# -ge 2 ] || die "--backup requires a value"; BACKUP_PATH=$2; shift ;;
+    --keep) [ $# -ge 2 ] || die "--keep requires a value"; KEEP=$2; shift ;;
     --yes) YES=1 ;;
     --compose-dir) [ $# -ge 2 ] || die "--compose-dir requires a value"; DIR=$2; shift ;;
     --server-service) [ $# -ge 2 ] || die "--server-service requires a value"; SERVER_SVC=$2; shift ;;
@@ -67,6 +70,11 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ -n "$KEEP" ]; then
+  [[ "$KEEP" =~ ^[1-9][0-9]{0,5}$ ]] || die "--keep needs a positive number: $KEEP"
+  case "$ACTION" in backup|install|downgrade|uninstall) ;; *) die "--keep is only for backup, install and downgrade" ;; esac
+fi
 
 [ -d "$DIR" ] || die "compose directory does not exist: $DIR"
 DIR=$(cd "$DIR" && pwd)
@@ -337,6 +345,7 @@ resolve_and_verify_target_image() {
   fi
 
   if ! has_repo_digest "$TARGET_IMAGE"; then
+    confirm "Download $TARGET_IMAGE? No service is stopped yet."
     say "Pulling $TARGET_IMAGE"
     docker pull "$TARGET_IMAGE" || die "failed to pull $TARGET_IMAGE"
   fi
@@ -424,6 +433,29 @@ take_snapshot() {
   SNAPSHOT_DIR=$final
   write_in_progress "$ACTION" "$SNAPSHOT_DIR"
   echo "Snapshot saved: $SNAPSHOT_DIR ($(fmt_bytes "$(wc -c < "$SNAPSHOT_DIR/database.dump")"))"
+}
+
+# Runs only after the operation succeeded, so a failed one never costs a snapshot.
+finish_snapshots() {
+  local dir ts count=0 kept=0 kib=0 pre_rufh='' list
+  list=$(for dir in "$BACKUPS_DIR"/snapshot-*/; do
+    dir=${dir%/}
+    [ ! -L "$dir" ] && [ -f "$dir/snapshot.meta" ] || continue
+    ts=$(meta_value "$dir/snapshot.meta" TIMESTAMP)
+    [ -z "$ts" ] || printf '%s\t%s\n' "$ts" "$dir"
+  done | LC_ALL=C sort -r)
+  while IFS=$'\t' read -r ts dir; do
+    [ -n "$dir" ] || continue
+    count=$((count + 1))
+    if [ -z "$pre_rufh" ] && [ "$(meta_value "$dir/snapshot.meta" HAD_RUFH)" = 0 ]; then pre_rufh=$dir
+    elif [ -n "$KEEP" ] && [ "$count" -gt "$KEEP" ] && [ "$dir" != "$SNAPSHOT_DIR" ]; then
+      if rm -rf -- "$dir"; then echo "Deleted old snapshot: $dir"; continue; fi
+      warn "could not delete $dir"
+    fi
+    kept=$((kept + 1)); kib=$((kib + $(du -sk "$dir" | cut -f1)))
+  done <<< "$list"
+  echo "Snapshots: $kept ($(fmt_bytes $((kib * 1024)))) in $BACKUPS_DIR"
+  [ -n "$KEEP" ] || echo "Old snapshots are never deleted unless you pass --keep N."
 }
 
 wait_healthy() {
@@ -643,6 +675,7 @@ cmd_backup() {
   wait_healthy || die "server did not become healthy after snapshot ($SNAPSHOT_DIR)"
   clear_in_progress
   say "Backup complete: $SNAPSHOT_DIR"
+  finish_snapshots
 }
 
 cmd_install() {
@@ -673,6 +706,7 @@ cmd_install() {
   fi
   clear_in_progress
   say "Installed $TARGET_IMAGE. Snapshot saved at $SNAPSHOT_DIR."
+  finish_snapshots
 }
 
 cmd_downgrade() {
@@ -695,6 +729,7 @@ cmd_downgrade() {
   fi
   RUNNING_VERSION=$base
 
+  confirm "Download the standard Immich image $stock to check its version? No service is stopped yet."
   say "Checking stock image $stock"
   docker pull "$stock" >/dev/null 2>&1 || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
   stock_ver=$(image_version "$stock")
@@ -721,6 +756,7 @@ cmd_downgrade() {
   say "Downgrade complete. Standard Immich ($stock) is running."
   printf 'Partial upload files were left in place (standard/legacy Immich cannot resume them):\n  Path:  %s/rufh-partial\n  Files: %s (%s)\nTo remove unowned partial files, run:\n  %s purge-partials --compose-dir "%s"\n' \
     "$upload_loc" "$pcount" "$(fmt_bytes "$pbytes")" "$0" "$DIR"
+  finish_snapshots
 }
 
 cmd_restore() {
