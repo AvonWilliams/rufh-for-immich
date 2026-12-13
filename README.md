@@ -80,16 +80,21 @@ take an independent database and host/media backup. Then, in the Docker Compose 
 ```sh
 curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-setup.sh
 curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/revert-to-immich.sh
-chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v35
 ```
 
-**Optional, before you run them:** check that the scripts are the ones published with this release. This needs the
+**Optional:** before you run them, check that the scripts are the ones published with this release. This needs the
 [GitHub CLI](https://cli.github.com) 2.81 or newer (some Linux distributions package an older one):
 
 ```sh
 gh release verify rufh-v35 -R AvonWilliams/rufh-for-immich
 for f in rufh-setup.sh revert-to-immich.sh; do gh release verify-asset rufh-v35 "$f" -R AvonWilliams/rufh-for-immich; done
+```
+
+Then install:
+
+```sh
+chmod +x rufh-setup.sh revert-to-immich.sh
+./rufh-setup.sh install --tag rufh-v35
 ```
 
 `rufh-setup.sh` pins the server image by `@sha256` digest via a Compose override (leaving `docker-compose.yml` and

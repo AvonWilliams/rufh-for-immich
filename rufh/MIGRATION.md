@@ -214,12 +214,12 @@ objects listed as "not the fork's".
 1. Ask all users to finish/finalise in-flight uploads and pause app backups.
 2. Back up the database (or let `rufh-setup.sh install` take a stop-first quiesce-verified snapshot).
 3. Run `./rufh-setup.sh install --tag rufh-v35` (which pins by digest and updates `docker-compose.override.yml`), or
-   manually update the server image to `rufh-v34`'s digest and start it. If an earlier release was installed with
+   manually update the server image to `rufh-v35`'s digest and start it. If an earlier release was installed with
    `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`.
 4. If upgrading from `rufh-v30`, the first start moves unfinished upload files from Immich's upload folder into
    `rufh-partial`, and each upload continues from the byte it had reached. From `rufh-v32`, the schema and upload path
    are unchanged.
-5. Install the new Android app (build `3040322`) over the old one. It keeps the login, album choice and upload queue.
+5. Install the new Android app (build `3040323`) over the old one. It keeps the login, album choice and upload queue.
    Upgrading from `rufh-v30` also repairs the app database on first start (see below).
 6. Restart the app once after the server is upgraded, so its capability probe sees the fork.
 
