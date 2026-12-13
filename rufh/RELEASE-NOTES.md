@@ -19,8 +19,10 @@ work from `immich-app/immich#22385`; this fork brings it onto Immich releases, h
 
 ## What changed in `{{TAG}}` (since `rufh-v32`)
 
-The server upload code, database schema (`rufh`), and resumable upload protocol are **unchanged** from `rufh-v32` (and
-`rufh-v31`). This release focuses on hardened, safe deployment and clearer documentation:
+**There are no changes to the server, web UI, or mobile app code** since `rufh-v32` (the `rufh` database schema and
+resumable upload protocol are unchanged from `rufh-v32` and `rufh-v31`, and only the Android build number in
+`mobile/pubspec.yaml` bumps to `3040322`). All changes in this release are in the Docker Compose deployment tooling
+(`rufh/rufh-setup.sh`), release/CI workflows, and documentation:
 
 - **Hardened `rufh/rufh-setup.sh` deployment wrapper:**
   - Subcommands: `install` (also upgrade), `downgrade` (alias `uninstall`), `backup`, `restore`, `status`,

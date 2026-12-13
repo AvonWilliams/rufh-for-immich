@@ -18,9 +18,10 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 ## `rufh-v34`, on Immich v3.4.2
 
-The current stable release; it follows `rufh-v32`. The server upload code, database schema, and upload protocol are
-unchanged from `rufh-v32` (and `rufh-v31`). This release hardens Docker Compose deployment and simplifies the project's
-documentation:
+The current stable release; it follows `rufh-v32`. **There are no changes to the server, web UI, or mobile app code**
+(the database schema and upload protocol are unchanged from `rufh-v32` and `rufh-v31`, and only the Android build number
+in `mobile/pubspec.yaml` bumps to `3040322`). All changes in this release are in the Docker Compose deployment tooling
+(`rufh/rufh-setup.sh`), release/CI workflows, and documentation:
 
 - **Deployment hardening (`rufh/rufh-setup.sh`):** adds `install`, `downgrade`/`uninstall`, `backup`, `restore`,
   `status`, and `purge-partials` subcommands; stop-first `0700`/`0600` atomic `pg_dump -Fc` snapshots with
