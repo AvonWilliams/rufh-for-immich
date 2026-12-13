@@ -28,6 +28,7 @@ jobs:
       contents: read
       packages: write
     outputs:
+      image: ${{ steps.image.outputs.name }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       # The steps below treat every rufh-v* tag as a release: one such as rufh-v35-test would move :release.
@@ -107,7 +108,7 @@ jobs:
           tags: ${{ steps.image.outputs.name }}:${{ env.CANDIDATE }}
 
   server-ci:
-    name: Server tests
+    name: Server and web tests
     permissions:
       contents: read
     uses: ./.github/workflows/rufh-ci.yml
@@ -151,14 +152,32 @@ jobs:
         run: python3 .github/scripts/rufh_release_docs.py --tag "$GITHUB_REF_NAME"
 
   # Runs only when every check above has passed and the app is built and signed. It copies the tested image; nothing is
-  # built again.
+  # built again. The provenance is signed here and not in the jobs that build, so that no build step can sign anything.
   publish:
     name: Publish the tested image
     needs: [build, server-ci, app-ci, migration, apk, docs]
     runs-on: ubuntu-latest
     permissions:
       packages: write
+      id-token: write
+      attestations: write
     steps:
+      # Before anything is published, so that a release never lacks them. GitHub offers attestations to public
+      # repositories only. Immich does not use this action; it is pinned to its release commit.
+      - name: Attest how the image was built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.build.outputs.image }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+
+      - name: Attest how the APK was built
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.apk.outputs.name }}
+          subject-digest: sha256:${{ needs.apk.outputs.sha256 }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -195,6 +214,7 @@ jobs:
       contents: read
     outputs:
       name: ${{ steps.apk.outputs.name }}
+      sha256: ${{ steps.apk.outputs.sha256 }}
     steps:
       # The release build of the app needs more disk than the standard runner has free: a run stopped with "No space left
       # on device". Remove preinstalled toolchains, tools and images this job does not use (the Android SDK and Java
@@ -276,6 +296,7 @@ jobs:
           cp "$apk" "dist/$name"
           (cd dist && sha256sum "$name" > "$name.sha256")
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "dist/$name.sha256")" >> "$GITHUB_OUTPUT"
 
       # Inspect the built artifact itself (package, versionCode, certificate, ABIs, native libraries, size and checksum)
       # before it can reach a release.
