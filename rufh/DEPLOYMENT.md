@@ -17,6 +17,9 @@ For version compatibility rules, upgrade and rollback matrices, and detailed fai
 > standard Immich to it first. Always practise the full install and downgrade cycle on a spare test copy before touching
 > a production library.
 
+The server image is built for 64-bit Intel and AMD processors only (`linux/amd64`). There is no ARM image, so a Raspberry
+Pi or other ARM server cannot run it.
+
 ### In this guide
 
 | Section | What it covers |

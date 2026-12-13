@@ -317,8 +317,9 @@ from `rufh-v34` on, `downgrade` strips fork DB objects while leaving physical `r
 
 ### 4.5 Full test suites before tagging
 
-The test suites are also run by hand on the code to be released before it is tagged. The release gate then runs them
-again on the tagged commit.
+The test suites are also run by hand on the code to be released before it is tagged. The release gate then runs the
+server and Android suites again on the tagged commit. It does not run the web tests, formatting, lint or type checks, so
+for the web app the run by hand is the only one.
 
 **`rufh-v35`, 13 December 2026 (PASS):**
 

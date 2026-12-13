@@ -69,8 +69,9 @@ RUFH Android app ───────────▶ POST/PATCH /api/upload (ch
 
 ## Quick start
 
-**Prerequisites:** A Docker host running Docker Compose v2, PostgreSQL 14+ (15–17 warn and continue), Redis 6+ or
-Valkey, and Immich `v3.4.2`. Android is supported for resumable uploads (iOS builds are experimental and
+**Prerequisites:** A Docker host with a 64-bit Intel or AMD processor (`linux/amd64`; there is no ARM image, so a
+Raspberry Pi or other ARM server cannot run it), Docker Compose v2, PostgreSQL 14+ (15–17 warn and continue), Redis 6+
+or Valkey, and Immich `v3.4.2`. Android is supported for resumable uploads (iOS builds are experimental and
 Simulator-tested only).
 
 Before installing or upgrading, **ask your users to finish/finalise any in-flight uploads and pause app backups**, and
