@@ -192,7 +192,9 @@ assert_ok "5b: permissions 0700/0600" bash -c '[ "$(stat -c %a "'"$d/rufh-backup
 d5s=$(mkcase t5sym); ln -s /tmp "$d5s/rufh-backups"
 assert_fail "5c: symlink rufh-backups refused" "refusing symlink" env STUB_STATE="$d5s/state" STUB_MEDIA_DIR="$d5s/library" "$SETUP" backup --yes --compose-dir "$d5s"
 assert_ok "5d: compose stop precedes pg_dump" awk '/^compose stop/{s=NR} /^pg_dump/{d=NR} END{exit !(s>0 && d>s)}' "$d/state/calls.log"
-assert_fail "5e: active DB connections refuse snapshot" "did not quiesce" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_DB_CONNS=2 "$SETUP" backup --yes --compose-dir "$d"
+d5q=$(mkcase t5quiesce)
+assert_fail "5e: active DB connections refuse snapshot with clear message" "aborted before taking a snapshot.*external database clients" env STUB_STATE="$d5q/state" STUB_MEDIA_DIR="$d5q/library" STUB_DB_CONNS=2 "$SETUP" backup --yes --compose-dir "$d5q"
+assert_ok "5f: quiesce abort restarted services and cleared .in-progress" bash -c 'grep -q "^compose up" "'"$d5q/state/calls.log"'" && [ ! -e "'"$d5q/rufh-backups/.in-progress"'" ] && [ -z "$(find "'"$d5q/rufh-backups"'" -maxdepth 1 -name "snapshot-*")" ]'
 
 # 6. flock lock contention refused
 d=$(mkcase t6); mkdir -m 0700 "$d/rufh-backups"; : > "$d/rufh-backups/.rufh-setup.lock"

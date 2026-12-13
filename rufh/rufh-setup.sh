@@ -380,7 +380,11 @@ confirm_and_stop_services() {
     "$DB_SVC" "${svcs[*]:-(none)}" "$detail"
   confirm "Stop services and continue with $act?"
   write_in_progress "$act" ""
-  stop_non_db_services || die "could not confirm all non-DB services stopped; aborting cleanly"
+  if ! stop_non_db_services; then
+    warn "Services or database connections did not quiesce; restarting stopped services with no changes made..."
+    if dc up -d; then clear_in_progress; else warn "Could not restart services automatically; run 'docker compose up -d' manually."; fi
+    die "$act aborted before taking a snapshot because services did not stop or external database clients remained connected. Close any external database clients (for example psql, pgAdmin, or backup tools) and retry."
+  fi
 }
 
 take_snapshot() {
