@@ -44,7 +44,7 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 | `install` | Preflights, resolves digest-pinned image, stops non-DB services and verifies zero active DB clients before snapshotting DB, writes override, starts and verifies container image ID; auto-restores on failure |
 | `downgrade` / `uninstall` | Preflights stock image version, stops non-DB services and verifies zero active DB clients before snapshotting DB, strips RUFH DB objects via `revert-to-immich.sh --yes --keep-files`, disables override, starts stock Immich; leaves `rufh-partial` files in place |
 | `restore` | Validates snapshot checksum/structure/metadata, stops non-DB services and verifies zero active DB clients before restoring DB and override/image, starts services |
-| `purge-partials` | Deletes unowned files in `rufh-partial`, protecting completed `public.asset` and active `rufh.asset_upload` paths |
+| `purge-partials` | Deletes unowned files in `rufh-partial`, protecting the files of photos (sidecars too) and of unfinished uploads |
 
 ### Key flags
 
@@ -154,8 +154,8 @@ A restore takes the database back to the moment of the snapshot, and everything 
 so, and first takes a `snapshot-pre-restore-<timestamp>` of the current database, so that you can return to it.
 
 Before stopping services, `restore` validates the `.sha256` checksum, `pg_restore --list`, `DB_NAME`, and (when
-restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`, or is its
-exact version. It warns when a moving tag such as `v3` now points to another image, which could upgrade the restored
+restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`, or is
+its exact version. It warns when a moving tag such as `v3` now points to another image, which could upgrade the restored
 database, and names the `IMMICH_VERSION` to set.
 
 **Use the `rufh-v35` script or later to restore a snapshot of an Immich older than v3.4.0.** The `rufh-v34` script cannot
@@ -185,8 +185,8 @@ exact cleanup command:
 ./rufh-setup.sh purge-partials --compose-dir "/path/to/immich"
 ```
 
-`purge-partials` queries `public.asset` (`originalPath`) and, if present, `rufh.asset_upload` (`path`), deleting only
-unowned files in `rufh-partial` plus empty subdirectories. Completed assets and active resumable uploads are protected
+`purge-partials` queries `public.asset` (`originalPath`), `public.asset_file` (`path`, such as a sidecar) and, if present,
+`rufh.asset_upload` (`path`), deleting only unowned files in `rufh-partial` plus empty subdirectories. Completed assets and active resumable uploads are protected
 and never deleted.
 
 For manual removal without `rufh-setup.sh`, run `docker exec immich_server immich-admin rufh-purge` (`--yes` to apply)
@@ -237,6 +237,6 @@ uploads fail or fall back to standard uploads, which still hit proxy request-siz
   encrypt them separately if required.
 - **No automatic post-restore media reconstruction.** After a disaster restore to an earlier snapshot, media uploaded
   after that snapshot remains on disk without database rows. Use Immich's native integrity checks (Administration →
-  Repair / untracked files), external-library rescans, or device re-uploads to reconcile them; see
-  [Immich's backup and restore documentation](https://immich.app/docs/administration/backup-and-restore) and
+  Maintenance → Integrity Report → Untracked Files), external-library rescans, or device re-uploads to reconcile them; see
+  [Immich's backup and restore documentation](https://docs.immich.app/administration/backup-and-restore/) and
   [MIGRATION.md](MIGRATION.md#what-a-restore-does-and-does-not-bring-back).

@@ -9,13 +9,13 @@ whether a chunked upload succeeds.
 Every release must pass automated server, Android, deployment-script, documentation, and migration/way-back gates on
 the exact commit and container image digest being published. Those automated gates are backed by private pre-release
 checks, real-device Android tests, production soak observations, and disposable Docker Compose deployment pressure
-suites (including the `rufh-v34` verification suite below).
+suites (see [Deployment script verification](#deployment-script-verification)).
 
 ### In this guide
 
 | Section | What it covers |
 | --- | --- |
-| [Deployment script verification (`rufh-v34`)](#deployment-script-verification-rufh-v34) | 41 CI unit tests, 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
+| [Deployment script verification](#deployment-script-verification) | 78 CI unit tests, the `rufh-v35` checks, and the `rufh-v34` suites: 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
 | [Automated release gates (Layers 1–3)](#1-server-ci-and-documentation-tests) | Server tests, CI/doc/script guardrails, Android suite, and migration/way-back scenarios |
 | [Running the checks yourself](#37-running-the-checks-yourself) | Reproducing migration and way-back scenarios locally in disposable `rufh-migtest*` containers |
 | [Pre-release, Android, soak, and iOS checks](#4-private-pre-release-checks) | Historical-layout checks, leak scans, stocked-library runs, physical phone logs, soak metrics, and iOS Simulator runs |
@@ -55,14 +55,14 @@ These automated checks run against the exact source commit intended for release:
 | --- | --- | --- |
 | **1.1 GitHub Actions pinned** | Every action referenced by the fork's `rufh-*` workflows must be pinned to a full commit SHA rather than a floating version or branch. | **PASS:** all actions pinned to exact commits. **FAIL:** lists any unpinned reference. |
 | **1.2 Immich migrations unchanged** | Compares `server/src/schema/migrations` against the upstream Immich base release (`v3.4.2`; future rebases compare against their base) so standard Immich can always start on a fork database. | **PASS:** zero differences. **FAIL:** any change detected. |
-| **1.3 Formatting, lint, types, and unit tests** | Runs Immich server formatting, lint, type checking, Immich's server unit tests, and RUFH upload unit tests across **11 specification files**. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
-| **1.4 Tests against a real database** | Runs Immich's database suite plus **5 RUFH specification files**: upload table behaviour, `rufh` schema isolation, upload service behaviour, completed-upload equivalence with standard Immich, and upload locking. | **PASS:** every database test passes. **FAIL:** any failure. |
+| **1.3 Formatting, lint, types, and unit tests** | Runs Immich server formatting, lint, type checking, Immich's server unit tests, and RUFH upload unit tests across **19 specification files**. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
+| **1.4 Tests against a real database** | Runs Immich's database suite plus **7 RUFH specification files**: upload table behaviour, `rufh` schema isolation, upload service behaviour, the partial-files folder, completed-upload equivalence with standard Immich, and upload locking. | **PASS:** every database test passes. **FAIL:** any failure. |
 | **1.5 API files up to date** | Regenerates the OpenAPI specification and SDK and compares them with committed files so generated definitions cannot drift. | **PASS:** generated files match committed versions. **FAIL:** any diff. |
 | **1.6 End-to-end upload tests** | Starts a real server and runs **59 HTTP upload tests**: creation, initial transfer, resuming interrupted transfers, checksum-mismatch recovery, truncation, cancellation, status, adversarial callers, shared-link uploads, and standard Immich routes. | **PASS:** all 59 tests pass. **FAIL:** any failure (prints server log for diagnosis). |
 | **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
 | **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
 | **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040323`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
-| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **78 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations). | **PASS:** zero shellcheck/syntax/YAML errors and 78/78 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
+| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **78 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations, override-file and version warnings, restart after a failed dump). | **PASS:** zero shellcheck/syntax/YAML errors and 78/78 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
 
 ---
 
@@ -73,7 +73,7 @@ These automated checks run against the exact source commit intended for release:
 | **2.1 Doc-comment placement** | Ensures no `///` Dart doc comment became attached to the wrong declaration (compares changed Dart files vs previous branch tip on branch push, or all fork-modified Immich Dart files vs upstream base on release tags; skipped on manual branch runs with no previous tip). | **PASS:** all doc comments stay on their original declaration. **FAIL:** any comment moved. |
 | **2.2 Formatting** | Runs `dart format` across the mobile application. | **PASS:** no file requires formatting changes. **FAIL:** any diff. |
 | **2.3 Static analysis** | Runs `flutter analyze`. | **PASS:** zero issues reported. **FAIL:** any issue. |
-| **2.4 Full unit test suite** | Executes the complete Flutter unit test suite (last recorded historical result: **1,929 passed, 1 skipped, 0 failed** — a historical result, not a fixed count for future releases). | **PASS:** all tests succeed with 0 failures. **FAIL:** any failure. |
+| **2.4 Full unit test suite** | Executes the complete Flutter unit test suite (`rufh-v34` release run: **1,869 passed, 1 skipped, 0 failed** — the result of that run, not a fixed count for future releases). | **PASS:** all tests succeed with 0 failures. **FAIL:** any failure. |
 
 ---
 
@@ -181,6 +181,7 @@ This is intended to prevent accidental database incompatibility from being intro
 | P5  | Doctor and purge                                          | `rufh-doctor` identifies unfinished uploads; `rufh-purge` removes only unfinished uploads, their files, the empty `rufh-partial` folders, the RUFH schema and the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`, the release-check record), leaving unrelated settings alone. Standard Immich then starts without unknown-setting warnings, and RUFH can recreate its schema. |
 | P6  | Web interface restore                                     | The steps of Immich's web restore work for a RUFH backup and a standard Immich backup.                                                                                                                                                                                                                                                                                                              |
 | P7  | Revert script                                             | `rufh/revert-to-immich.sh`, with the fork's image stopped, removes unfinished uploads, their files and every fork database object (on the old layout too, in the private pre-release checks). It refuses while the server is connected, its dry run changes nothing, standard Immich then starts cleanly with no data lost, and the fork can be installed again.                                    |
+| P8  | Setup script on Docker Compose                            | `rufh/rufh-setup.sh` on a real Compose stack of standard Immich: `install` by digest, a smoke test, `restore` of the pre-install snapshot over a database that has gained a table the snapshot does not know, undoing that restore through its own `pre-restore` snapshot, and `downgrade`. Each step must leave the expected image and schema, and lose no data. |
 
 These tests cover more than normal forward upgrades. They deliberately test switching between implementations,
 recovering unfinished uploads and returning to standard Immich.
@@ -201,9 +202,8 @@ The release workflow:
    certificate.
 6. Publishes the image only after all of the above pass.
 7. Verifies that the published image digest matches the tested image.
-8. Prepares a draft release with the image, `rufh-server-<TAG>.digest`, the APK, its SHA-256, the two setup scripts
-   and the release notes. The
-   release is published by hand.
+8. Prepares a draft release with `rufh-server-<TAG>.digest`, the APK, its SHA-256, the two setup scripts and the release
+   notes, which name the image. The release is published by hand.
 
 A failed check prevents publication.
 
@@ -216,13 +216,13 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v34
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v35
 export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
 
-Replace `P1` with `A`, `P4`, `P5`, `P6` or `P7`. `B` and `R2` take the previous release tag as an argument, for example
-`run.sh B rufh-v30`. `P2` and `P3` need the private pre-release image; without it they print `SKIPPED` and exit
+Replace `P1` with `A`, `P4`, `P5`, `P6`, `P7` or `P8`. `B` and `R2` take the previous release tag as an argument, for
+example `run.sh B rufh-v34`. `P2` and `P3` need the private pre-release image; without it they print `SKIPPED` and exit
 successfully.
 
 Every long-lived container, volume and network the checks create is named `rufh-migtest*`; short-lived helper containers
@@ -230,9 +230,10 @@ remove themselves. `.github/migration-check/run.sh down` removes the rest.
 
 ### 3.8 Install and uninstall script
 
-`rufh/rufh-setup.sh` is tested end to end before each release on a throwaway copy of Immich's own Docker Compose setup:
-standard Immich with a seeded library, `install`, an unfinished upload, then `downgrade`/`uninstall` and
-`purge-partials`.
+From `rufh-v35`, scenario P8 runs `rufh/rufh-setup.sh` end to end in the release gate, on a throwaway Docker Compose stack
+with a seeded library. What P8 does not cover, such as `purge-partials`, a failed start and a refused quiesce, is covered
+by the unit tests and by the checks on real stacks under
+[Deployment script verification](#deployment-script-verification).
 
 **PASS if:**
 
@@ -309,7 +310,7 @@ connection is cut and resumed.
 **PASS:** Across every switch, no database row of a finished upload, album, face, tag or other library data is lost or
 changed; every original file matches its stored checksum and downloads intact for every user; on historical
 `rufh-v31`/`rufh-v32` runs only the unfinished uploads and their partial files were removed during `uninstall`, whereas
-on `rufh-v34` `downgrade` strips fork DB objects while leaving physical `rufh-partial` files intact until explicit
+from `rufh-v34` on, `downgrade` strips fork DB objects while leaving physical `rufh-partial` files intact until explicit
 `purge-partials`; after each switch, both applications upload new files and RUFH for Immich finishes its backups.
 
 **FAIL:** Any of these is not met.
@@ -440,7 +441,7 @@ Production observations provide additional confidence but do not replace the con
 iOS support is experimental and not yet supported for general deployment. Recorded Simulator runs (October–November
 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer kill recovery, and Live Photos, and an
 experimental Simulator check also verified installation, photo/video backup through a Cloudflare Tunnel, and resume
-after closing the app; `rufh-v34` build `3040322` has not been run on iOS and no version has been tested on a physical
+after closing the app; `rufh-v35` build `3040323` has not been run on iOS and no version has been tested on a physical
 iPhone.
 
 <details>
@@ -476,7 +477,7 @@ The simulator cannot adequately test:
 - Actual iCloud Photos original download behaviour.
 - All physical-device networking and operating-system restrictions.
 
-`rufh-v34` (app build `3040322`) has not been run on iOS, and no version has been tested on a physical iPhone.
+`rufh-v35` (app build `3040323`) has not been run on iOS, and no version has been tested on a physical iPhone.
 
 **Status:** Experimental development and simulator verification. Not yet supported for general iOS deployment.
 
@@ -484,9 +485,28 @@ The simulator cannot adequately test:
 
 ---
 
-## Deployment script verification (rufh-v34)
+## Deployment script verification
 
-Because `rufh-v34` focuses on hardened Docker Compose deployment, `rufh/rufh-setup.sh` and `rufh/revert-to-immich.sh`
+### `rufh-v35`
+
+- **CI static & unit suite:** `shellcheck -S warning`, `bash -n`, and **78/78** unit tests in
+  `.github/scripts/test-rufh-setup.sh`.
+- **Scenario P8, 13 December 2026 (PASS):** install, restore, undone restore and downgrade, run by hand on PostgreSQL 14
+  with the `rufh-v34` server image, whose upload code `rufh-v35` keeps. Its first run in the release gate is the one for
+  `rufh-v35`; the release notes link to it.
+- **Upgrade and restore from Immich v3.2.0, 13 December 2026 (PASS):** the `rufh-v35` scripts with the
+  `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
+  went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database
+  unchanged. A restored PostgreSQL 14 database was compared with its snapshot line by line, rows included, and matched.
+  This was a stress test of the recovery code: only Immich v3.4.2 is a supported starting point.
+  On PostgreSQL 14 a migration slowed to four minutes completed, and a server killed during a migration was recovered.
+- **Safety fixes, 13 December 2026 (PASS):** on a real PostgreSQL 14 stack, a second override file was refused
+  with Immich untouched, a failed dump started Immich again, a restore was undone through its own pre-restore snapshot,
+  `purge-partials` kept a sidecar in use, and `downgrade` returned to standard Immich.
+
+### `rufh-v34`
+
+Because `rufh-v34` focused on hardened Docker Compose deployment, `rufh/rufh-setup.sh` and `rufh/revert-to-immich.sh`
 were verified across automated CI checks and multi-stage end-to-end Docker Compose test suites on disposable stacks
 using stock Immich `v3.4.2`, the digest-pinned RUFH server image, Valkey 9, and PostgreSQL 14/16 vectorchord images:
 
@@ -516,17 +536,6 @@ Truth manifest progression across the pressure suite:
 | C | `2 / 4 / 18 / 3 / 23 / 1 / 38 / 1` | 38 | 3 |
 | D | `2 / 4 / 20 / 3 / 23 / 1 / 43 / 1` | 43 | 0 |
 | E | `2 / 4 / 20 / 3 / 23 / 1 / 48 / 1` | 48 | 1 |
-
-- **`rufh-v35` upgrade and restore from Immich v3.2.0, 13 December 2026 (PASS):** the `rufh-v35` scripts with the
-  `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
-  went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database
-  unchanged. A restored PostgreSQL 14 database was compared with its snapshot line by line, rows included, and matched.
-  This was a stress test of the recovery code: only Immich v3.4.2 is a supported starting point.
-  On PostgreSQL 14 a migration slowed to four minutes completed, and a server killed during a migration was recovered.
-
-- **`rufh-v35` safety fixes, 13 December 2026 (PASS):** on a real PostgreSQL 14 stack, a second override file was refused
-  with Immich untouched, a failed dump started Immich again, a restore was undone through its own pre-restore snapshot,
-  `purge-partials` kept a sidecar in use, and `downgrade` returned to standard Immich.
 
 - **Post-fix quiesce-abort re-verification — 13 December 2026 (10/10 PASS, 0 FAIL):** Stage F initially noted that a
   refused snapshot left non-DB services stopped and `.in-progress` set. After fixing `rufh-setup.sh` to restart services

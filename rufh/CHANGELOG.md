@@ -11,7 +11,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested setup scripts, Immich release notices with a RUFH warning, snapshot retention, quota release on revert |
+| [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
 | [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
@@ -53,6 +53,8 @@ Follows `rufh-v34`. The upload code, `rufh` database schema and upload protocol 
 - **A failed or interrupted snapshot no longer leaves Immich stopped:** the services are started again.
 - **Override files:** `install` refuses when Compose would ignore one, instead of silently dropping its settings.
 - **`purge-partials` keeps sidecar files** that a photo uses.
+- **Tested on every release:** the release gate now runs `rufh-setup.sh` itself on a real Docker Compose stack: install,
+  restore, undoing the restore, and downgrade.
 
 ## `rufh-v34`, on Immich v3.4.2
 
@@ -81,7 +83,8 @@ native splash screens, the notification icons and the text wordmarks.
 
 ## `rufh-v31`, on Immich v3.4.2
 
-The first stable release after `rufh-v30`. It carries the release-candidate line's separation work (unfinished uploads
+The first stable release after `rufh-v30`. Its tag and release page were removed when `rufh-v32` replaced it; the server
+image is still published. It carries the release-candidate line's separation work (unfinished uploads
 in `rufh-partial`, the app's own `immich_rufh.sqlite`, the RUFH release notices), the `rufh-purge` settings cleanup, the
 migration, upgrade, rollback and recovery guide, and the new RUFH logos in Immich's own web and app icon files. There is
 no Immich database migration and no upload-protocol change; the Immich base is the same as `rufh-v30`.

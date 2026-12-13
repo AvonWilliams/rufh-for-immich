@@ -53,6 +53,8 @@ The upload code, `rufh` database schema and upload protocol are unchanged.
 - **A failed or interrupted snapshot no longer leaves Immich stopped:** the services are started again.
 - **Override files:** `install` refuses when Compose would ignore one, instead of silently dropping its settings.
 - **`purge-partials` keeps sidecar files** that a photo uses.
+- **Tested on every release:** the release gate now runs `rufh-setup.sh` itself on a real Docker Compose stack: install,
+  restore, undoing the restore, and downgrade.
 
 ## Installing or upgrading
 
@@ -67,10 +69,10 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 ```
 
 From `rufh-v30` or later this is a server image swap with a snapshot taken first. See
-[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v30-or-rufh-v32-to-rufh-v34)
+[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#an-earlier-rufh-release-to-this-one)
 for full upgrade details and
-[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v34-to-rufh-v30-or-rufh-v32-server-image-swap)
-for same-base image swaps.
+[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#back-to-an-earlier-rufh-release)
+for the way back to an earlier release.
 
 ## What is in this release
 
@@ -81,7 +83,7 @@ for same-base image swaps.
   the official Immich app (different package ID, RUFH icon, stock **Immich** launcher label). Disable backup in the
   official app so both do not back up the same photos simultaneously.
 - **Deployment scripts:** `rufh/rufh-setup.sh` (install/upgrade, backup, restore, downgrade/uninstall, status,
-  `purge-partials`) and `rufh/revert-to-immich.sh` (DB cleanup without the fork image).
+  `purge-partials`) and `rufh/revert-to-immich.sh` (DB cleanup without the fork image), both attached to the release.
 
 ## Where this release stands
 
@@ -98,11 +100,11 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
 | Deployment script CI: `shellcheck`, `bash -n`, and 78 `rufh-setup.sh` unit tests | Passed |
-| Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, and P7 on the built image | Passed |
+| Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, P7, and P8 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 
 Real-world Docker Compose deployment verification of `rufh-v34`'s scripts on disposable test stacks (full evidence in
-[TESTING.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/TESTING.md#deployment-script-verification-rufh-v34)):
+[TESTING.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/TESTING.md#deployment-script-verification)):
 
 | Check | Result |
 | --- | --- |
@@ -124,7 +126,7 @@ that exclude media files (back up media separately). Restart the RUFH app once a
 Ask all users to finish/finalise in-flight uploads and pause app backups, then run `./rufh-setup.sh downgrade` (or
 `./rufh-setup.sh uninstall`), followed by `./rufh-setup.sh purge-partials` if you want to remove unowned partial files
 left in `rufh-partial`, or follow the manual steps in
-[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-v34-to-standard-immich).
+[MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md#rufh-to-standard-immich).
 You return to standard Immich v3.4.2 or newer, never older. Completed photos, videos, and albums remain normal Immich
 data. Switching the image alone is not uninstalling the fork: the `rufh` schema, `rufh-partial` files, and fork
 settings remain until cleaned up.

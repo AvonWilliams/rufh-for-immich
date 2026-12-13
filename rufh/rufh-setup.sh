@@ -6,7 +6,7 @@
 #   rufh/rufh-setup.sh                               interactive menu
 #   rufh/rufh-setup.sh status                        show server, database, partial files, and backups
 #   rufh/rufh-setup.sh backup                        stop services, take atomic DB snapshot, restart
-#   rufh/rufh-setup.sh install --tag rufh-v34        pin by digest, snapshot, install/upgrade RUFH
+#   rufh/rufh-setup.sh install --tag rufh-v35        pin by digest, snapshot, install/upgrade RUFH
 #   rufh/rufh-setup.sh downgrade                     snapshot, strip RUFH DB objects, start standard Immich
 #   rufh/rufh-setup.sh uninstall                     alias for downgrade
 #   rufh/rufh-setup.sh restore --backup PATH         validate snapshot, restore DB and compose override
@@ -338,7 +338,7 @@ resolve_and_verify_target_image() {
     die "cannot combine --image with --tag, --digest, or --digest-file"
   fi
   [ -z "$DIGEST" ] || [ -z "$DIGEST_FILE" ] || die "cannot combine --digest and --digest-file"
-  [ -z "$TAG" ] || [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "invalid --tag '$TAG' (expected ^rufh-v[0-9]+$, e.g. rufh-v34)"
+  [ -z "$TAG" ] || [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "invalid --tag '$TAG' (expected ^rufh-v[0-9]+$, e.g. rufh-v35)"
 
   if [ -n "$IMAGE" ]; then
     [[ "$IMAGE" =~ $PINNED_RE ]] || die "--image must be digest-pinned (<repo>@sha256:<64hex>); unpinned tags are refused: $IMAGE"
@@ -351,7 +351,7 @@ resolve_and_verify_target_image() {
     TARGET_IMAGE=$(parse_digest_spec "$(cat "$DIGEST_FILE")")
   else
     if [ -z "$TAG" ] && [ "$YES" = 0 ] && [ -r /dev/tty ]; then
-      read -r -p "Fork release tag to install (for example rufh-v34): " TAG < /dev/tty
+      read -r -p "Fork release tag to install (for example rufh-v35): " TAG < /dev/tty
     fi
     [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give --tag rufh-v<N>, --digest, --digest-file, or --image"
     local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw
