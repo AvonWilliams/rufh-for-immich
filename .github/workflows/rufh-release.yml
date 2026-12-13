@@ -1,8 +1,8 @@
 name: RUFH release
 
-# A tag rufh-v* is a release; any other rufh-* tag is a test build. The image is built once under a candidate tag, every
-# check runs on that commit and that image, and only then is the same image published under its release tag. The
-# Android app is built and signed from the same commit, and both go into a draft release that is published by hand.
+# A tag rufh-v<number> is a release; any other rufh-* tag is a test build. The image is built once under a candidate
+# tag, every check runs on that commit and that image, and only then is the same image published under its release tag.
+# The Android app is built and signed from the same commit, and both go into a draft release that is published by hand.
 on:
   push:
     tags: ['rufh-*']
@@ -30,6 +30,14 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
     steps:
+      # The steps below treat every rufh-v* tag as a release: one such as rufh-v35-test would move :release.
+      - name: Check the tag name
+        run: |
+          if [[ "$GITHUB_REF_NAME" == rufh-v* && ! "$GITHUB_REF_NAME" =~ ^rufh-v[0-9]+$ ]]; then
+            echo "$GITHUB_REF_NAME is not a release tag (rufh-v<number>); name a test build rufh-<name>, without the v"
+            exit 1
+          fi
+
       # Every action is pinned to the commit upstream Immich pins
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
