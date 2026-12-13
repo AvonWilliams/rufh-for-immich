@@ -12,6 +12,7 @@
 #   ./run.sh P5           immich-admin rufh-doctor and rufh-purge
 #   ./run.sh P6           Immich's restore from the web UI, of a fork backup and of a standard backup
 #   ./run.sh P7           rufh/revert-to-immich.sh: back to standard Immich without the fork's image, on both layouts
+#   ./run.sh P8           rufh/rufh-setup.sh on a Compose stack: install, restore, undo the restore, downgrade
 #   ./run.sh static       checks of the migration files only
 #   ./run.sh smoke <url>  upload smoke test against a stack that this script has seeded
 #   ./run.sh down         remove every rufh-migtest object
@@ -795,12 +796,110 @@ scenario_p7() {
   log "P7 done: results under $OUT"
 }
 
+# rufh/rufh-setup.sh itself, on a real Compose project. The containers and volumes keep this harness's names, so the
+# same seeding and comparison apply.
+scenario_p8() {
+  log "P8: rufh/rufh-setup.sh, $STOCK -> $TARGET -> restore -> undo -> downgrade"
+  local pinned first undo
+  P8_DIR=$OUT/compose
+  check_disk 5
+  fresh_stack
+  pull "$STOCK"
+  pull "$TARGET_IMAGE"
+  pinned=$(docker image inspect --format '{{index .RepoDigests 0}}' "$TARGET_IMAGE")
+  rm -rf "$P8_DIR"; mkdir -p "$P8_DIR"
+  printf 'DB_USERNAME=postgres\nDB_PASSWORD=migtest\nDB_DATABASE_NAME=immich\n' > "$P8_DIR/.env"
+  cat > "$P8_DIR/docker-compose.yml" <<EOF
+name: rufh-migtest
+services:
+  immich-server:
+    container_name: $SERVER
+    image: $STOCK
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: postgres
+      DB_PASSWORD: migtest
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: redis
+      IMMICH_MACHINE_LEARNING_URL: http://127.0.0.1:1
+    volumes: ["upload:/data"]
+    ports: ["127.0.0.1:$PORT:2283"]
+    depends_on: [database, redis]
+  redis:
+    container_name: $REDIS
+    image: $REDIS_IMAGE
+  database:
+    container_name: $DB
+    image: $DB_IMAGE
+    environment: {POSTGRES_USER: postgres, POSTGRES_PASSWORD: migtest, POSTGRES_DB: immich}
+    volumes: ["db:/var/lib/postgresql/data"]
+volumes:
+  upload: {name: $VOL_UPLOAD, external: true}
+  db: {name: $VOL_DB, external: true}
+networks:
+  default: {name: $NET, external: true}
+EOF
+  docker compose --project-directory "$P8_DIR" up -d
+  wait_server "$STOCK"
+  seed
+  fp p8-stock
+  setup install --image "$pinned"
+  runs "$pinned"
+  expect_layout new
+  first=$(snapshot install)
+  $PY extras --url "$BASE"
+  $PY smoke --url "$BASE"
+  fp p8-fork
+  $PY compare --before p8-stock --after p8-fork --verdict no-loss
+
+  # Stands in for a table that a newer Immich added: the snapshot does not know it, and it depends on one of its tables.
+  docker exec "$DB" psql -U postgres -d immich -q -v ON_ERROR_STOP=1 \
+    -c 'CREATE TABLE public.migtest_newer (id uuid REFERENCES public."user" (id))'
+  setup restore --backup "$first"
+  runs "$STOCK"
+  stock_clean
+  [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL
+    AND to_regclass('public.migtest_newer') IS NULL")" = t ] \
+    || { echo "P8 FAIL: the restore left a newer table or the rufh schema behind" >&2; exit 3; }
+  fp p8-restored
+  $PY compare --before p8-stock --after p8-restored --verdict no-loss
+
+  undo=$(snapshot pre-restore)
+  setup restore --backup "$undo"
+  runs "$pinned"
+  expect_layout new
+  fp p8-undone
+  $PY compare --before p8-fork --after p8-undone --verdict no-loss
+  $PY resume --url "$BASE"
+  fp p8-resumed
+
+  setup downgrade
+  runs "$STOCK"
+  stock_clean
+  [ "$(layout)" = "0 false false" ] || { echo "P8 FAIL: fork objects left: $(layout)" >&2; exit 3; }
+  fp p8-downgraded
+  $PY compare --before p8-resumed --after p8-downgraded --verdict no-loss
+  log "P8 done: results under $OUT"
+}
+
+setup() {
+  log "rufh-setup.sh $*"
+  "$HERE/../../rufh/rufh-setup.sh" "$@" --yes --compose-dir "$P8_DIR" || { echo "P8 FAIL: rufh-setup.sh $1" >&2; exit 3; }
+  wait_server "after $1"
+}
+
+snapshot() { find "$P8_DIR/rufh-backups" -maxdepth 1 -name "snapshot-$1-*" | sort | tail -1; }
+
+runs() {
+  [ "$(docker inspect -f '{{.Config.Image}}' "$SERVER")" = "$1" ] || { echo "P8 FAIL: the server does not run $1" >&2; exit 3; }
+}
+
 need_images() {
   [ -n "$FORK" ] && [ -n "$TARGET" ] || { echo "set MIGTEST_FORK and MIGTEST_TARGET" >&2; exit 2; }
 }
 
 case "${1:-}" in
-  A|B|R2|P1|P2|P3|P4|P5|P6|P7) need_images ;;
+  A|B|R2|P1|P2|P3|P4|P5|P6|P7|P8) need_images ;;
 esac
 case "${1:-}" in
   B|R2) [ -n "${2:-}" ] || { echo "usage: $0 $1 <tag>" >&2; exit 2; } ;;
@@ -818,8 +917,9 @@ case "${1:-}" in
   P5) scenario_p5 ;;
   P6) scenario_p6 ;;
   P7) scenario_p7 ;;
+  P8) scenario_p8 ;;
   static) shift; python3 "$HERE/static_checks.py" "${1:-$HERE/../..}" "${@:2}" ;;
   smoke) $PY smoke --url "${2:-$BASE}" ;;
   down) teardown; echo "rufh-migtest objects removed" ;;
-  *) echo "usage: $0 {A|B <tag>|R2 <tag>|P1|P2|P3|P4|P5|P6|P7|static|smoke [url]|down}" >&2; exit 2 ;;
+  *) echo "usage: $0 {A|B <tag>|R2 <tag>|P1|P2|P3|P4|P5|P6|P7|P8|static|smoke [url]|down}" >&2; exit 2 ;;
 esac
