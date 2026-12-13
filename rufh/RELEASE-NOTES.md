@@ -3,8 +3,8 @@
 **RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v34`.**
 
 > **This is a stable release. Back up your database before you install it**, and practise on a spare test installation
-> first if you can. Installing upgrades the Immich database to v3.4.2 if it is older; never install over an Immich newer
-> than v3.4.2. Going back to an Immich older than v3.4.2 afterwards is only possible by restoring a pre-upgrade backup.
+> first if you can. Only Immich v3.4.2 is a supported starting point: upgrade an older standard Immich to v3.4.2 first,
+> and never install over a newer one.
 
 **Documentation:** see
 [MIGRATION.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/MIGRATION.md) for authoritative
@@ -33,8 +33,10 @@ The upload code, `rufh` database schema and upload protocol are unchanged.
   unfinished uploads had reserved. Before, it stayed charged until Immich's nightly quota sync.
 - **Android app:** build `3040323` (Immich `v3.4.2` base; upload code unchanged).
 
-### Upgrading from, and returning to, an older Immich
+### Version compatibility and recovery
 
+- **Supported versions:** RUFH currently supports upgrades from Immich v3.4.2 only. On an older version, upgrade standard
+  Immich to v3.4.2 first. The plan is to support every future Immich version, each with its own RUFH release.
 - **Restoring an older Immich works after the upgrade:** `rufh-setup.sh restore`, and the automatic recovery of a failed
   `install`, could not load a snapshot of an Immich older than v3.4.0 once the database had been upgraded (`cannot drop
   constraint user_pkey`). The database was left as it was, but the old server could not start. Snapshots taken with
@@ -42,7 +44,6 @@ The upload code, `rufh` database schema and upload protocol are unchanged.
 - **A slow upgrade is no longer cut off:** `install` stopped the server, and rolled back, when an Immich migration took
   longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
   database. Recovery also no longer stalls on the database session that a killed server leaves behind.
-- **Immich v3.2.0 is the oldest supported start.** Upgrades and restores are tested from there.
 
 ## Installing or upgrading
 

@@ -20,7 +20,7 @@ is known.
 
 | What you want to do | Go to |
 | --- | --- |
-| Upgrade from standard Immich (v3.4.2 or older) to `rufh-v34` | [Standard Immich to `rufh-v34`](#standard-immich-to-rufh-v34) |
+| Upgrade from standard Immich v3.4.2 to `rufh-v34` | [Standard Immich to `rufh-v34`](#standard-immich-to-rufh-v34) |
 | Upgrade from `rufh-v30` or `rufh-v32` to `rufh-v34` | [`rufh-v30` or `rufh-v32` to `rufh-v34`](#rufh-v30-or-rufh-v32-to-rufh-v34) |
 | Downgrade / leave RUFH and return to standard Immich | [`rufh-v34` to standard Immich](#rufh-v34-to-standard-immich) |
 | Swap server image back to `rufh-v30` or `rufh-v32` | [`rufh-v34` to `rufh-v30` or `rufh-v32`](#rufh-v34-to-rufh-v30-or-rufh-v32-server-image-swap) |
@@ -31,8 +31,8 @@ is known.
 
 - `rufh-v34` is built on **Immich v3.4.2**. It is tested against that release, `rufh-v32`, and `rufh-v30`, all built on
   Immich v3.4.2.
-- It may be installed on a standard Immich **v3.2.0 to v3.4.2**. Installing it upgrades the database to v3.4.2, as
-  Immich's own migrations would.
+- The only supported standard Immich to install it on is **v3.4.2**. On an older version, upgrade standard Immich to
+  v3.4.2 first.
 - It must **never** be installed on an Immich newer than v3.4.2. Immich refuses to start on a database a newer version
   migrated, and RUFH does not bypass that check.
 - Do not infer compatibility with other Immich versions, other RUFH releases, other applications or arbitrary reverse
@@ -73,7 +73,7 @@ not permanently downgrade the app.
 
 | From                                      | To                      | Status                   | Evidence                                                                                                  |
 | ----------------------------------------- | ----------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Standard Immich v3.4.2 or older           | `rufh-v34`              | Automated gate & deployment suite | Scenario A on run [48175771537](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537) + `rufh-v34` deployment pressure suite |
+| Standard Immich v3.4.2                    | `rufh-v34`              | Automated gate & deployment suite | Scenario A on run [48175771537](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537) + `rufh-v34` deployment pressure suite |
 | `rufh-v30` / `rufh-v32`                   | `rufh-v34`              | Automated gate passed             | Scenario B on the same run (unchanged server protocol and schema)                                                                                |
 | `rufh-v34`                                | `rufh-v30` / `rufh-v32` | Automated gate passed             | Scenario R2 (image swap) on the same run                                                                                                         |
 | `rufh-v34`                                | Standard Immich v3.4.2+ | Automated gate & deployment suite | Scenarios P1 and P7 on the same run + `rufh-v34` `downgrade`/`purge-partials` suite                                                              |
@@ -145,9 +145,10 @@ clients, and reverse proxies that block the required methods or headers.
 ### Standard Immich to `rufh-v34`
 
 The database service must be running when the setup script starts (the server can be running or stopped; if running, its
-version is read directly, otherwise `version_history` is checked). The database is upgraded to Immich v3.4.2 by the
-fork's first start. Going back to an Immich older than v3.4.2 afterwards, including the exact version you came from,
-requires restoring a pre-upgrade backup.
+version is read directly, otherwise `version_history` is checked). Start from standard Immich v3.4.2, the only supported
+version. On an older Immich, first upgrade to standard v3.4.2 by following Immich's own instructions, and check that it
+works. The script does not refuse an older version, but that path is not supported: the fork's first start would upgrade
+the database to v3.4.2, and going back would require restoring a pre-upgrade backup.
 
 #### With the setup script
 
@@ -569,9 +570,10 @@ For a manual SQL dump taken with Immich's documented procedure:
 
 ## Version restrictions and database downgrade limits
 
-- **Base:** Immich v3.4.2. Install on v3.4.2 or older only; never on newer.
-- **Oldest supported start:** Immich v3.2.0. From an older version, upgrade to a standard Immich between v3.2.0 and
-  v3.4.2 first, following Immich's own instructions.
+- **Base:** Immich v3.4.2, the only supported version to install on. From an older version, upgrade to standard v3.4.2
+  first, following Immich's own instructions. Never install on a newer one.
+- **Future Immich versions:** the plan is to support every one, from v3.4.2 onwards. Each becomes supported when a RUFH
+  release based on it is published, so wait for that release before you upgrade.
 - **Database:** Immich migrations are one-way. The database's recorded version may only move forward. Going back to an
   older Immich, including the one you came from, needs a backup taken before the upgrade.
 - **Same-base swaps:** `rufh-v30` ↔ `rufh-v32` ↔ `rufh-v34` and standard Immich v3.4.2 ↔ `rufh-v34` are tested image

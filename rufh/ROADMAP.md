@@ -21,6 +21,7 @@ resumable uploads.
 
 ## Next
 
+- A RUFH release for every future Immich version, so that upgrades stay supported from v3.4.2 onwards.
 - A physical-iPhone-tested iOS build (complete after a physical-device run covers background uploads, iCloud Photos
   original downloads, and resume behaviour on the current `v3.4.2` codebase, with results recorded in
   [TESTING.md](TESTING.md)).

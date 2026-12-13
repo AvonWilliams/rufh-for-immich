@@ -13,8 +13,8 @@ For version compatibility rules, upgrade and rollback matrices, and detailed fai
 `rufh-v32`, `rufh-v34`, `rufh-v35`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
 
 > [!WARNING]
-> **Back up your database and host first.** Installing upgrades the Immich database to the fork's base (`v3.4.2`) if it
-> is older. Always practise the full install and downgrade cycle on a spare test copy before touching a production
+> **Back up your database and host first.** Immich `v3.4.2` is the only supported version to install on; upgrade an older
+> standard Immich to it first. Always practise the full install and downgrade cycle on a spare test copy before touching a production
 > library.
 
 ### In this guide

@@ -70,7 +70,7 @@ RUFH Android app ───────────▶ POST/PATCH /api/upload (ch
 ## Quick start
 
 **Prerequisites:** A Docker host running Docker Compose v2, PostgreSQL 14+ (15–17 warn and continue), Redis 6+ or
-Valkey, and Immich `v3.2.0` to `v3.4.2`. Android is supported for resumable uploads (iOS builds are experimental and
+Valkey, and Immich `v3.4.2`. Android is supported for resumable uploads (iOS builds are experimental and
 Simulator-tested only).
 
 Before installing or upgrading, **ask your users to finish/finalise any in-flight uploads and pause app backups**, and
@@ -146,7 +146,7 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 | --- | --- | --- |
 | **Backups & media** | Take an independent DB + host/media backup and practise on a test copy first. `rufh-backups/` holds unencrypted local PostgreSQL dumps only — media files are backed up separately. | [Recovery limits](rufh/DEPLOYMENT.md#recovery-limits) |
 | **In-flight uploads** | Tell users to finish/finalise uploads and pause app backups before maintenance. The script checks service shutdown and zero DB clients, not individual phone queues. | [Quiesce & snapshots](rufh/DEPLOYMENT.md#quiesce-and-stop-first-atomic-snapshots) |
-| **One-way DB floor** | Installing upgrades the DB to Immich `v3.4.2` if older; never install over an Immich newer than `v3.4.2`. Returning to `< v3.4.2` requires restoring a pre-upgrade backup. | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
+| **Supported Immich version** | Only Immich `v3.4.2` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.2` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release. | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
 | **Clients** | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only. | [iOS notes](rufh/OVERVIEW.md#ios-development) |
 | **Reverse proxy** | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers. | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements) |
 | **Downgrade files** | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. | [Rollback](rufh/MIGRATION.md#rollback) |

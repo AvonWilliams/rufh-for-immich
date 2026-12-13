@@ -521,6 +521,7 @@ Truth manifest progression across the pressure suite:
   `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
   went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database
   unchanged. A restored PostgreSQL 14 database was compared with its snapshot line by line, rows included, and matched.
+  This was a stress test of the recovery code: only Immich v3.4.2 is a supported starting point.
   On PostgreSQL 14 a migration slowed to four minutes completed, and a server killed during a migration was recovered.
 
 - **Post-fix quiesce-abort re-verification — 13 December 2026 (10/10 PASS, 0 FAIL):** Stage F initially noted that a
