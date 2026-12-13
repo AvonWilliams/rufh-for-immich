@@ -70,7 +70,9 @@ case "${1:-}" in
       *oneoff*) echo "false" ;;
       *RestartCount*)
         c=$(cat "$state/up_count" 2>/dev/null || echo 0)
-        if [ "${STUB_HEALTH:-healthy}" = unhealthy_once ]; then [ "$c" -eq 1 ] && echo "unhealthy 0" || echo "healthy 0"
+        # Docker reports the old health until its next check, so the status lags behind the end of the migration
+        if [ "${STUB_MIGRATING:-0}" -gt 0 ] && [ "$(cat "$state/migrating" 2>/dev/null || echo 1)" -gt -10 ]; then echo "unhealthy 0"
+        elif [ "${STUB_HEALTH:-healthy}" = unhealthy_once ]; then [ "$c" -eq 1 ] && echo "unhealthy 0" || echo "healthy 0"
         else echo "${STUB_HEALTH:-healthy} 0"; fi ;;
       *State.Health*) echo "${STUB_HEALTH:-healthy}" ;;
       *Config.Image*) echo "stub-pg" ;;
@@ -102,7 +104,7 @@ case "${1:-}" in
     shift; [ "${1:-}" = -i ] && shift; shift
     tool=${1:-}; shift
     case "$tool" in
-      pg_dump) log "pg_dump $*"; printf 'PGDMP-stub-archive\n' ;;
+      pg_dump) log "pg_dump $*"; [ "${STUB_INTERRUPT:-0}" = 0 ] || kill -TERM 0; printf 'PGDMP-stub-archive\n' ;;
       pg_restore)
         log "pg_restore $*"
         if [[ " $* " == *" --list "* ]]; then grep -q '^PGDMP'
@@ -127,7 +129,15 @@ case "${1:-}" in
           *"|| ' ' ||"*) [ -f "$state/rufh_dropped" ] && echo "0 false false false false" || echo "0 false true true false" ;;
           *"to_regclass('public.kysely_migrations') IS NOT NULL"*) echo t ;;
           *pg_database_size*) echo 1048576 ;;
-          *pg_stat_activity*) echo "${STUB_DB_CONNS:-0}" ;;
+          *pg_locks*)
+            n=$(cat "$state/migrating" 2>/dev/null || echo "${STUB_MIGRATING:-0}")
+            echo $((n - 1)) > "$state/migrating"
+            [ "$n" -gt 0 ] && echo 1 || echo 0 ;;
+          *pg_terminate_backend*) log "terminate_backends"; touch "$state/terminated" ;;
+          *pg_stat_activity*)
+            # a killed server's session stays until its statement ends
+            if [ "${STUB_LEFTOVER_CONN:-0}" = 1 ] && [ -f "$state/up_count" ] && [ ! -f "$state/terminated" ]; then echo 1
+            else echo "${STUB_DB_CONNS:-0}"; fi ;;
           *version_history*) echo "${STUB_DB_VER:-2.5.6}" ;;
           *"to_regclass('rufh.asset_upload') IS NOT NULL"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && echo t || echo f ;;
           *"FROM rufh.asset_upload"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && printf '%s\n' "$STUB_ACTIVE_RUFH" ;;
@@ -234,6 +244,15 @@ d8p=$(mkcase t8partial)
 env STUB_STATE="$d8p/state" STUB_MEDIA_DIR="$d8p/library" "$SETUP" backup --yes --compose-dir "$d8p" >/dev/null 2>&1
 snap=$(find "$d8p/rufh-backups" -maxdepth 1 -type d -name 'snapshot-backup-*' | head -1)
 assert_fail "8e: a dump that cannot be read to its end is not committed" "unchanged" env STUB_STATE="$d8p/state" STUB_MEDIA_DIR="$d8p/library" STUB_PG_RESTORE_FAIL=1 "$SETUP" restore --yes --compose-dir "$d8p" --backup "$snap"
+d8m=$(mkcase t8migrating)
+assert_ok "8f: a server that is still migrating is waited for, past the time limit" env STUB_STATE="$d8m/state" STUB_MEDIA_DIR="$d8m/library" STUB_MIGRATING=100 "$SETUP" install --yes --compose-dir "$d8m" --digest "$DIGEST"
+d8l=$(mkcase t8leftover)
+assert_fail "8g: recovery ends the session a killed server left behind" "completed and previous server is running" env STUB_STATE="$d8l/state" STUB_MEDIA_DIR="$d8l/library" STUB_HEALTH=unhealthy_once STUB_LEFTOVER_CONN=1 "$SETUP" install --yes --compose-dir "$d8l" --digest "$DIGEST"
+d8c=$(mkcase t8client)
+assert_fail "8h: a user's own database client is never disconnected" "Close any external database clients" env STUB_STATE="$d8c/state" STUB_MEDIA_DIR="$d8c/library" STUB_DB_CONNS=1 "$SETUP" install --yes --compose-dir "$d8c" --digest "$DIGEST"
+assert_ok "8i: no session ended before the snapshot" bash -c '! grep -qs terminate_backends "'"$d8c/state/calls.log"'"'
+d8i=$(mkcase t8interrupt)
+assert_fail "8j: an interrupted run says how to carry on" "Interrupted.*docker compose up -d" env STUB_STATE="$d8i/state" STUB_MEDIA_DIR="$d8i/library" STUB_INTERRUPT=1 setsid -w "$SETUP" install --yes --compose-dir "$d8i" --digest "$DIGEST"
 
 # 9. downgrade keeps rufh-partial files, prints count/size and exact purge-partials command
 d=$(mkcase t9)

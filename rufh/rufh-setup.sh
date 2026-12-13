@@ -50,6 +50,12 @@ say() { printf '\n== %s\n' "$*"; }
 register_tmp() { TMP_PATHS+=("$1"); }
 cleanup() { local rc=$? p; for p in "${TMP_PATHS[@]:-}"; do if [ -n "$p" ]; then rm -rf "$p"; fi; done; return "$rc"; }
 trap cleanup EXIT
+interrupted() {
+  trap '' INT TERM
+  [ ! -f "$IN_PROGRESS_FILE" ] || echo "Interrupted: Immich may be stopped. Run the same command again, or start the services with: docker compose up -d" >&2
+  exit 130
+}
+trap interrupted INT TERM
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -458,9 +464,16 @@ finish_snapshots() {
   [ -n "$KEEP" ] || echo "Old snapshots are never deleted unless you pass --keep N."
 }
 
+# Immich holds this lock (DatabaseLock.Migrations) while it updates extensions, reindexes and migrates. That can take far
+# longer than its health check allows on a large library, and stopping it there would only throw the work away.
+migrating() {
+  [ "$(psql_exec "$DB_CONTAINER" "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+    WHERE d.datname = current_database() AND l.locktype = 'advisory' AND l.objid = 200 AND l.granted" 2>/dev/null)" = 1 ]
+}
+
 wait_healthy() {
-  local id info status restarts unhealthy=0 i
-  for i in $(seq 1 90); do
+  local id info status restarts unhealthy=0 i=0 polls=0
+  while [ "$i" -lt 90 ]; do
     id=$(server_container || true)
     if [ -n "$id" ]; then
       info=$(docker inspect -f '{{if ne .State.Status "running"}}{{.State.Status}}{{else if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}} {{.RestartCount}}' "$id" 2>/dev/null || true)
@@ -468,11 +481,20 @@ wait_healthy() {
       case "$status" in
         healthy) echo "Server is healthy."; return 0 ;;
         exited|dead|restarting) break ;;
-        unhealthy) unhealthy=$((unhealthy + 1)); [ "$unhealthy" -ge 3 ] && break ;;
+        *) if [ "${restarts:-0}" -lt 3 ] && migrating; then
+             [ $((polls % 12)) -ne 0 ] || echo "Immich is updating the database; a large library can take a while. Do not interrupt it."
+             polls=$((polls + 1)); unhealthy=0
+             if [ "$POLL_SLEEP" -gt 0 ]; then sleep "$POLL_SLEEP"; fi
+             continue
+           fi ;;
+      esac
+      case "$status" in
+        unhealthy) unhealthy=$((unhealthy + 1)); [ "$unhealthy" -ge 24 ] && break ;; # 2 minutes: the health check runs only every 30 s
         *) unhealthy=0 ;;
       esac
       [ "${restarts:-0}" -ge 3 ] && break
     fi
+    i=$((i + 1))
     [ "$i" -lt 90 ] && [ "$POLL_SLEEP" -gt 0 ] && sleep "$POLL_SLEEP"
   done
   echo "Server did not become healthy. Last 40 log lines:" >&2
@@ -536,7 +558,11 @@ restore_from_snapshot() {
   meta_had_ovr=$(meta_value "$snap_dir/snapshot.meta" HAD_OVERRIDE)
   if [ "$auto_mode" = 1 ]; then
     say "Automatic recovery: restoring snapshot $snap_dir"
-    stop_non_db_services || die "automatic recovery could not stop services; restore manually with: $0 restore --backup $snap_dir --compose-dir $DIR"
+    # The database was free of other clients before the snapshot, so a session that is left belongs to the server just
+    # stopped: PostgreSQL notices that a client is gone only when its statement ends.
+    stop_non_db_services || { psql_exec "$DB_CONTAINER" "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'" >/dev/null \
+      && confirm_all_stopped; } || die "automatic recovery could not stop services; restore manually with: $0 restore --backup $snap_dir --compose-dir $DIR"
   fi
   say "Restoring database from $snap_dir/database.dump"
   restore_dump "$snap_dir/database.dump" \
