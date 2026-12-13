@@ -156,10 +156,11 @@ export class AssetUploadService {
   async startUpload(auth: AuthDto, req: Readable, res: Response, dto: StartUploadDto): Promise<void> {
     // Shared links need `allowUpload`, the same check as the multipart upload in asset-media.service.ts.
     requireUploadAccess(auth);
-    // Logged at info level, so an upload can be followed from app to server by
-    // grepping the device-asset-id from the asset data below.
-    this.logger.log(`Starting upload userId=${auth.user.id} ${JSON.stringify(dto)}`);
     const { uploadComplete, assetData, uploadLength, contentLength, version } = dto;
+    // Logged at info level, so without the asset data: that names the photo, its dates and whether it is locked.
+    this.logger.log(
+      `Starting upload userId=${auth.user.id} size=${uploadLength} contentLength=${contentLength} uploadComplete=${uploadComplete} version=${version}`,
+    );
     const isComplete = uploadComplete !== false;
     const isResumable = version && uploadComplete !== undefined;
     const { backup } = await this.getConfig({ withCache: true });

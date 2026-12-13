@@ -769,6 +769,18 @@ describe(AssetUploadService.name, () => {
       mocks.storage.stat.mockResolvedValue({ size: 0 } as any);
     });
 
+    it('should log who starts an upload and its size, but nothing about the photo', async () => {
+      const dto = { ...startDto, assetData: { ...startDto.assetData, visibility: AssetVisibility.Locked } };
+
+      await sut.startUpload(authStub.user1, newRequest(data), createRes(), dto);
+
+      const logged = JSON.stringify(mocks.logger.log.mock.calls);
+      expect(logged).toContain(`Starting upload userId=${authStub.user1.user.id} size=4`);
+      for (const value of ['test.jpg', 'device-asset-1', 'device-1', '2025-01-01', 'locked', 'checksum']) {
+        expect(logged).not.toContain(value);
+      }
+    });
+
     // the first part travels in the start request, so the same cap applies before the record exists
     it('should reject a start whose body is larger than the max-append-size', async () => {
       const res = createRes();
