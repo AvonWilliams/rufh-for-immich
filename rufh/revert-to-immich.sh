@@ -280,8 +280,9 @@ release_quota() {
     FROM (SELECT u.\"ownerId\", sum(u.size) AS size FROM $1 u WHERE $UNOWNED GROUP BY 1) r WHERE o.id = r.\"ownerId\";"
 }
 quota_sql=
-[ "$fork_table" = true ] && quota_sql=$(release_quota rufh.asset_upload)
-[ "$legacy" = 1 ] && [ "$legacy_table" = true ] && quota_sql+=$(release_quota public.asset_upload)
+# With both layouts present, the old one came with the restored users and is the one their usage counts.
+if [ "$legacy" = 1 ] && [ "$legacy_table" = true ]; then quota_sql=$(release_quota public.asset_upload)
+elif [ "$fork_table" = true ]; then quota_sql=$(release_quota rufh.asset_upload); fi
 legacy_sql=
 if [ "$legacy" = 1 ]; then
   legacy_sql="DROP TABLE IF EXISTS public.asset_upload;
