@@ -142,7 +142,9 @@ case "${1:-}" in
             else echo "${STUB_DB_CONNS:-0}"; fi ;;
           *version_history*) echo "${STUB_DB_VER:-2.5.6}" ;;
           *"to_regclass('rufh.asset_upload') IS NOT NULL"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && echo t || echo f ;;
-          *"FROM rufh.asset_upload"*) [ -n "${STUB_ACTIVE_RUFH:-}" ] && printf '%s\n' "$STUB_ACTIVE_RUFH" ;;
+          *"FROM rufh.asset_upload"*)
+            [ -n "${STUB_ACTIVE_RUFH:-}" ] && printf '%s\n' "$STUB_ACTIVE_RUFH"
+            [ -z "${STUB_NEW_UPLOAD:-}" ] || echo new > "$STUB_NEW_UPLOAD" ;; # an upload starts right after this answer
           *asset_file*) printf '%s\n' "${STUB_OWNED_PATHS:-}" "${STUB_SIDECAR:-}" ;;
           *originalPath*) if [ -n "${STUB_OWNED_PATHS:-}" ]; then printf '%s\n' "$STUB_OWNED_PATHS"; fi ;;
           *kysely_migrations*system_metadata*) [ -f "$state/rufh_dropped" ] && echo 0 || echo 1 ;;
@@ -313,6 +315,10 @@ assert_ok "10e: status picks newest snapshot by timestamp" bash -c 'STUB_STATE="
 
 # 11. --keep prunes old snapshots, but never the newest pre-RUFH one; without it nothing is deleted
 d=$(mkcase t11); mkdir -m 0700 "$d/rufh-backups"
+d=$(mkcase t10new)
+printf 'active' > "$d/library/rufh-partial/active.part"
+assert_ok "10f: purge-partials while an upload starts" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_ACTIVE_RUFH="/data/rufh-partial/active.part" STUB_NEW_UPLOAD="$d/library/rufh-partial/new.part" "$SETUP" purge-partials --yes --compose-dir "$d"
+assert_ok "10g: the file of the new upload is kept" test -f "$d/library/rufh-partial/new.part"
 seed_snapshots() {
   local ts had
   for ts in 1 2 3 4; do

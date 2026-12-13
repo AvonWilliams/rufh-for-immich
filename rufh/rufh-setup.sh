@@ -858,6 +858,8 @@ cmd_purge_partials() {
   upload_loc=${mount%%|*}; upload_loc=${upload_loc%/}; media_loc=${mount#*|}
 
   owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'
+  # Immich is running. An upload's record exists before its file, so list the files before asking the database.
+  partials=$(list_partial_files "$upload_loc") || exit 1
     UNION ALL SELECT path FROM public.asset_file WHERE path LIKE '%/rufh-partial/%'") \
     || die "could not query public.asset and public.asset_file to protect completed uploads"
   if [ "$(psql_exec "$DB_CONTAINER" "SELECT to_regclass('rufh.asset_upload') IS NOT NULL" 2>/dev/null || echo f)" = t ]; then
@@ -866,7 +868,6 @@ cmd_purge_partials() {
     [ -n "$active_rufh" ] && owned="${owned:+$owned$'\n'}$active_rufh"
   fi
 
-  partials=$(list_partial_files "$upload_loc") || exit 1
   while IFS=$'\t' read -r sz rel; do
     [ -n "$rel" ] || continue
     cpath="${media_loc%/}/$rel"
