@@ -73,7 +73,7 @@ These automated checks run against the exact source commit intended for release:
 | **2.1 Doc-comment placement** | Ensures no `///` Dart doc comment became attached to the wrong declaration (compares changed Dart files vs previous branch tip on branch push, or all fork-modified Immich Dart files vs upstream base on release tags; skipped on manual branch runs with no previous tip). | **PASS:** all doc comments stay on their original declaration. **FAIL:** any comment moved. |
 | **2.2 Formatting** | Runs `dart format` across the mobile application. | **PASS:** no file requires formatting changes. **FAIL:** any diff. |
 | **2.3 Static analysis** | Runs `flutter analyze`. | **PASS:** zero issues reported. **FAIL:** any issue. |
-| **2.4 Full unit test suite** | Executes the complete Flutter unit test suite (`rufh-v34` release run: **1,869 passed, 1 skipped, 0 failed** — the result of that run, not a fixed count for future releases). | **PASS:** all tests succeed with 0 failures. **FAIL:** any failure. |
+| **2.4 Full unit test suite** | Executes the complete Flutter unit test suite (`rufh-v35` release run: **1,872 passed, 1 skipped, 0 failed** — the result of that run, not a fixed count for future releases). | **PASS:** all tests succeed with 0 failures. **FAIL:** any failure. |
 
 ---
 
@@ -515,7 +515,7 @@ The simulator cannot adequately test:
 - **Scenario P8, 13 December 2026 (PASS):** install, restore, undone restore and downgrade, run by hand on PostgreSQL 14
   with the `rufh-v34` server image, then with a `rufh-v35` one. In its first release gate run the test itself stopped,
   before it reached RUFH: it started standard Immich while the new database was still being created. The test now waits
-  for the database; the release notes link to the gate run that passed.
+  for the database, and passed in the [`rufh-v35` release run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49150875905).
 - **Upgrade and restore from Immich v3.2.0, 13 December 2026 (PASS):** the `rufh-v35` scripts with the
   `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
   went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database

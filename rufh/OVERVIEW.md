@@ -183,11 +183,10 @@ Published as **RUFH for Immich** (package ID `app.alextran.immich.rufh`, RUFH ic
 
 ### iOS development
 
-iOS support is experimental and not yet supported for general deployment. Pre-release iOS builds on
-[GitHub Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) include an unsigned device `.ipa` (built by
-CI, not yet tested on a physical iPhone, to sign with your own Apple account) and an Xcode Simulator build;
-[IOS-RC-NOTES.md](IOS-RC-NOTES.md) is the release-notes template populated for each iOS pre-release, and
-[TESTING.md](TESTING.md#7-ios-development-and-simulator-testing) records the Simulator runs.
+iOS support is experimental and not yet supported for general deployment. No iOS build is published at the moment. An iOS
+pre-release carries an unsigned device `.ipa` (built by CI, not yet tested on a physical iPhone, to sign with your own
+Apple account) and an Xcode Simulator build; [IOS-RC-NOTES.md](IOS-RC-NOTES.md) is the template for its release notes,
+and [TESTING.md](TESTING.md#7-ios-development-and-simulator-testing) records the Simulator runs.
 
 Recorded Simulator runs (October–November 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer
 kill recovery from the server's confirmed offset, Live Photos (including overlapping pairs), and Live Photo video
@@ -233,7 +232,7 @@ and drafts a GitHub Release for manual publication. See [TESTING.md](TESTING.md)
 | --- | --- | --- | --- | --- | --- |
 | v3.4.2 | `rufh-v32` | Passed | Passed | Passed | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
 | v3.4.2 | `rufh-v34` | Passed ([run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49088495792)) | Passed | Passed, with a deployment & pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) | [rufh-v34](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v34) |
-| v3.4.2 | `rufh-v35` | Automated gate on tag | Automated gate on tag | Automated gate on tag, with the setup script on Docker Compose (scenario P8) | [rufh-v35](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v35) |
+| v3.4.2 | `rufh-v35` | Passed ([run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49150875905)) | Passed | Passed, with the setup script on Docker Compose (scenario P8) | [rufh-v35](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v35) |
 
 ## Known limitations
 

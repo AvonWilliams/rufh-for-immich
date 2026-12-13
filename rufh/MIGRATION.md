@@ -79,9 +79,11 @@ not permanently downgrade the app.
 | Never-published pre-release legacy layout | `rufh-v35` | Private pre-release only | Scenarios P2 and P3 need an unpublished image; they are skipped in the public gate |
 
 The gate runs on each release's own image before it is published; the release notes link to the run. Scenario P8, which
-drives `rufh-setup.sh` itself, is new in `rufh-v35`. Earlier runs, with the same upload code and database schema, tested
-B and R2 with `rufh-v32` (the [`rufh-v34` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49088495792))
-and with `rufh-v30` (the [`rufh-rc31-8` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537)).
+drives `rufh-setup.sh` itself, is new in `rufh-v35`. The
+[`rufh-v35` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49150875905) tested B and R2 with
+`rufh-v34`. Earlier runs, with the same upload code and database schema, tested them with `rufh-v32` (the
+[`rufh-v34` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49088495792)) and with `rufh-v30` (the
+[`rufh-rc31-8` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537)).
 
 **What the gate does not cover.** It drives the server API, not the Android or iOS user interface. It records nine core
 database tables and checksums of every finished file; it is not a proof for every table, every deployment or every
