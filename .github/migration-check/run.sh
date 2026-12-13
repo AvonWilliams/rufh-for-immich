@@ -716,6 +716,13 @@ revert_check() {
   [ "${held:-0}" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
   [ "$refused" = 1 ] || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script did not refuse while another session was connected" >&2; exit 3; }
   docker rm -f "$SERVER" >/dev/null
+  # What the owners should be left with: their usage without the unfinished uploads, the guard row above not counted.
+  local quota_sql='SELECT string_agg(id || '"' '"' || "quotaUsageInBytes", '"','"' ORDER BY id) FROM "user"' quota_want
+  quota_want=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT string_agg(o.id || ' ' ||
+    greatest(o.\"quotaUsageInBytes\" - coalesce((SELECT sum(u.size) FROM $table u WHERE u.\"ownerId\" = o.id
+      AND u.path <> '$guarded'), 0), 0), ',' ORDER BY o.id) FROM \"user\" o")
+  [ "$quota_want" != "$(docker exec "$DB" psql -U postgres -d immich -At -c "$quota_sql")" ] \
+    || { echo "$name FAIL: no quota is reserved before the revert" >&2; exit 3; }
   fp "$name-before"
   log "the dry run changes nothing"
   revert | tee "$OUT/$name-dry.txt" | sed 's/^/    /'
@@ -735,6 +742,8 @@ revert_check() {
   log "revert"
   revert --yes | tee "$OUT/$name-revert.txt" | sed 's/^/    /'
   [ "$(layout)" = "0 false false" ] || { echo "$name FAIL: fork objects left: $(layout)" >&2; exit 3; }
+  [ "$(docker exec "$DB" psql -U postgres -d immich -At -c "$quota_sql")" = "$quota_want" ] \
+    || { echo "$name FAIL: the unfinished uploads' quota was not released" >&2; exit 3; }
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT to_regnamespace('rufh') IS NULL AND NOT EXISTS
     (SELECT 1 FROM migration_overrides WHERE name = 'trigger_asset_upload_updatedAt') AND NOT EXISTS
     (SELECT 1 FROM system_metadata WHERE key = 'rufh-release-check-state')" | grep -qx t \

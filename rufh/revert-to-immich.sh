@@ -10,6 +10,7 @@
 # It removes:
 #   - every unfinished resumable upload, and its partial file: in the fork's `rufh-partial` folder of the media
 #     folder, or in Immich's upload folder for an upload that an older fork build started;
+#   - the storage quota those uploads reserved;
 #   - the folders of `rufh-partial` left empty. A file there that is not an unfinished upload's is never deleted: after
 #     a rollback to rufh-v30 or older mid-upload, a photo that the older server completed keeps its original there
 #     (this fork moves it into the upload folder when it starts again); such files are listed;
@@ -150,14 +151,15 @@ if [ "$others" != 0 ]; then
   die "$others other connection(s) to $DB_NAME. Stop the Immich server first (docker compose stop immich-server)."
 fi
 
+# A path that a finished photo or video already owns is never listed, whatever the upload table says.
+UNOWNED='NOT EXISTS (SELECT 1 FROM public.asset a WHERE a."originalPath" = u.path)'
+
 # The unfinished uploads, one "<id> <path>" per line, from whichever layout is present.
 upload_query() {
   local parts=()
-  # A path that a finished photo or video already owns is never listed, whatever the upload table says.
-  local unowned='NOT EXISTS (SELECT 1 FROM public.asset a WHERE a."originalPath" = u.path)'
-  [ "$fork_table" = true ] && parts+=("SELECT u.id || ' ' || u.path FROM rufh.asset_upload u WHERE $unowned")
+  [ "$fork_table" = true ] && parts+=("SELECT u.id || ' ' || u.path FROM rufh.asset_upload u WHERE $UNOWNED")
   [ "$legacy" = 1 ] && [ "$legacy_table" = true ] \
-    && parts+=("SELECT u.id || ' ' || u.path FROM public.asset_upload u WHERE $unowned")
+    && parts+=("SELECT u.id || ' ' || u.path FROM public.asset_upload u WHERE $UNOWNED")
   if [ "${#parts[@]}" = 0 ]; then echo "SELECT NULL WHERE false"; return; fi
   local IFS=$'\n'
   # UNION, not UNION ALL: an upload present in both layouts is listed once.
@@ -272,6 +274,14 @@ fi
 locks='public."user", public.shared_link'
 [ "$fork_table" = true ] && locks="$locks, rufh.asset_upload"
 [ "$legacy" = 1 ] && [ "$legacy_table" = true ] && locks="$locks, public.asset_upload"
+# The fork charges an upload's full size to its owner when it starts. Give that back, as cancelling the upload does.
+release_quota() {
+  echo "UPDATE public.\"user\" o SET \"quotaUsageInBytes\" = greatest(o.\"quotaUsageInBytes\" - r.size, 0)
+    FROM (SELECT u.\"ownerId\", sum(u.size) AS size FROM $1 u WHERE $UNOWNED GROUP BY 1) r WHERE o.id = r.\"ownerId\";"
+}
+quota_sql=
+[ "$fork_table" = true ] && quota_sql=$(release_quota rufh.asset_upload)
+[ "$legacy" = 1 ] && [ "$legacy_table" = true ] && quota_sql+=$(release_quota public.asset_upload)
 legacy_sql=
 if [ "$legacy" = 1 ]; then
   legacy_sql="DROP TABLE IF EXISTS public.asset_upload;
@@ -298,6 +308,7 @@ for attempt in $(seq 1 20); do
 BEGIN;
 LOCK TABLE $locks IN ACCESS EXCLUSIVE MODE NOWAIT;
 $(upload_query);
+$quota_sql
 DROP SCHEMA IF EXISTS rufh CASCADE;
 $legacy_sql
 $settings_sql
