@@ -404,7 +404,7 @@ stop_non_db_services() {
 confirm_and_stop_services() {
   local act=$1 detail=$2 svcs=()
   mapfile -t svcs < <(non_db_services)
-  printf '\nWARNING: About to stop all Immich services except database (%s):\n  Services to stop: %s\n  This prevents writes during the database snapshot/restore.\n  %s\n' \
+  printf '\nWARNING: About to stop every service in this Compose project except the database (%s):\n  Services to stop: %s\n  This prevents writes during the database snapshot/restore.\n  %s\n' \
     "$DB_SVC" "${svcs[*]:-(none)}" "$detail"
   confirm "Stop services and continue with $act?"
   write_in_progress "$act" ""
@@ -858,9 +858,9 @@ cmd_purge_partials() {
   [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
   upload_loc=${mount%%|*}; upload_loc=${upload_loc%/}; media_loc=${mount#*|}
 
-  owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'
   # Immich is running. An upload's record exists before its file, so list the files before asking the database.
   partials=$(list_partial_files "$upload_loc") || exit 1
+  owned=$(psql_exec "$DB_CONTAINER" "SELECT \"originalPath\" FROM public.asset WHERE \"originalPath\" LIKE '%/rufh-partial/%'
     UNION ALL SELECT path FROM public.asset_file WHERE path LIKE '%/rufh-partial/%'") \
     || die "could not query public.asset and public.asset_file to protect completed uploads"
   if [ "$(psql_exec "$DB_CONTAINER" "SELECT to_regclass('rufh.asset_upload') IS NOT NULL" 2>/dev/null || echo f)" = t ]; then
