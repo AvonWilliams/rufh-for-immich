@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://avonwilliams.github.io/rufh-for-immich/sitemap.xml
