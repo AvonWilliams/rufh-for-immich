@@ -515,21 +515,32 @@ validate_snapshot() {
   VALIDATED_SNAPSHOT_DIR=$snap_dir
 }
 
+# The schemas are emptied first, as Immich's own restore does: pg_restore --clean drops only what the dump holds, and
+# fails on tables that a newer Immich added. One transaction, so a failure leaves the database as it was; a dump that
+# breaks off is followed by a statement that fails, because psql would commit at the end of its input.
+restore_dump() {
+  {
+    echo 'SET client_min_messages = warning;
+      DROP SCHEMA IF EXISTS rufh CASCADE;
+      DROP SCHEMA public CASCADE;
+      CREATE SCHEMA public;
+      GRANT ALL ON SCHEMA public TO public;'
+    docker exec -i "$DB_CONTAINER" pg_restore --clean --if-exists --no-owner -f - < "$1" \
+      || printf '\n\\.\nSELECT incomplete_dump;\n'
+  } | docker exec -i "$DB_CONTAINER" psql -X -q -v ON_ERROR_STOP=1 --single-transaction \
+    -U "$DB_USER" -d "$DB_NAME" >/dev/null
+}
+
 restore_from_snapshot() {
-  local snap_dir=$1 auto_mode=${2:-0} meta_had_ovr meta_had_rufh
+  local snap_dir=$1 auto_mode=${2:-0} meta_had_ovr
   meta_had_ovr=$(meta_value "$snap_dir/snapshot.meta" HAD_OVERRIDE)
-  meta_had_rufh=$(meta_value "$snap_dir/snapshot.meta" HAD_RUFH)
   if [ "$auto_mode" = 1 ]; then
     say "Automatic recovery: restoring snapshot $snap_dir"
     stop_non_db_services || die "automatic recovery could not stop services; restore manually with: $0 restore --backup $snap_dir --compose-dir $DIR"
   fi
-  if [ "$meta_had_rufh" = 0 ]; then
-    psql_exec "$DB_CONTAINER" 'DROP SCHEMA IF EXISTS rufh CASCADE;' >/dev/null || die "failed to drop rufh schema before restore"
-  fi
   say "Restoring database from $snap_dir/database.dump"
-  docker exec -i "$DB_CONTAINER" pg_restore --clean --if-exists --no-owner --single-transaction \
-    --dbname="$DB_NAME" --username="$DB_USER" < "$snap_dir/database.dump" \
-    || die "pg_restore failed for $snap_dir/database.dump"
+  restore_dump "$snap_dir/database.dump" \
+    || die "could not restore $snap_dir/database.dump; the database is unchanged and the services are stopped"
   if [ "$meta_had_ovr" = 1 ]; then
     [ ! -L "$OVERRIDE" ] || die "refusing symlink at $OVERRIDE"
     cp "$snap_dir/override.yml" "$OVERRIDE" || die "failed to restore $OVERRIDE"

@@ -106,11 +106,20 @@ case "${1:-}" in
       pg_restore)
         log "pg_restore $*"
         if [[ " $* " == *" --list "* ]]; then grep -q '^PGDMP'
-        else cat >/dev/null; fi ;;
+        else
+          cat >/dev/null; echo "RESTORED"
+          [ "${STUB_PG_RESTORE_FAIL:-0}" = 0 ] || exit 1
+        fi ;;
       psql)
-        sql=''; while [ $# -gt 0 ]; do [ "$1" = -c ] && { sql=$2; break; }; shift; done
+        args=$*; sql=''; while [ $# -gt 0 ]; do [ "$1" = -c ] && { sql=$2; break; }; shift; done
         if [ -z "$sql" ]; then
-          body=$(cat); [[ "$body" == *"DROP SCHEMA IF EXISTS rufh"* ]] && touch "$state/rufh_dropped"; exit 0
+          body=$(cat); [[ "$body" == *"DROP SCHEMA IF EXISTS rufh"* ]] && touch "$state/rufh_dropped"
+          if [[ "$body" == *RESTORED* ]]; then
+            log "restore_sql $(tr '\n' ' ' <<< "$args $body")"
+            [[ "$body" != *incomplete* ]] || exit 3
+            [ "${STUB_HAD_RUFH:-1}" = 0 ] || rm -f "$state/rufh_dropped" # the dump brings the schema back
+          fi
+          exit 0
         fi
         case "$sql" in
           "SELECT 1") echo 1 ;;
@@ -216,11 +225,15 @@ assert_fail "7e: restore refuses mismatched stock image" "does not match snapsho
 # 8. install & downgrade health failures trigger automatic pg_restore + override rollback
 d=$(mkcase t8)
 assert_fail "8a: install health failure rolls back" "automatic recovery" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_HAD_RUFH=0 STUB_HEALTH=unhealthy_once "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
-assert_ok "8b: drop_rufh precedes pg_restore and override removed" bash -c 'awk "/^drop_rufh_schema/{r=NR} /^pg_restore --clean/{p=NR} END{exit !(r>0 && p>r)}" "'"$d/state/calls.log"'" && [ ! -e "'"$d/docker-compose.override.yml"'" ] && [ ! -e "'"$d/rufh-backups/.in-progress"'" ]'
+assert_ok "8b: both schemas emptied before the restore, in one transaction, and override removed" bash -c 'grep "^restore_sql" "'"$d/state/calls.log"'" | grep -q -- "--single-transaction.*DROP SCHEMA IF EXISTS rufh CASCADE.*DROP SCHEMA public CASCADE.*RESTORED" && [ ! -e "'"$d/docker-compose.override.yml"'" ] && [ ! -e "'"$d/rufh-backups/.in-progress"'" ]'
 d8d=$(mkcase t8down)
 printf '# rufh-setup: test\nservices:\n  immich-server:\n    image: %s\n' "$PINNED" > "$d8d/docker-compose.override.yml"
 assert_fail "8c: downgrade health failure rolls back" "automatic recovery" env STUB_STATE="$d8d/state" STUB_MEDIA_DIR="$d8d/library" STUB_HEALTH=unhealthy_once "$SETUP" downgrade --yes --compose-dir "$d8d"
 assert_ok "8d: downgrade rollback restored override" grep -q "$PINNED" "$d8d/docker-compose.override.yml"
+d8p=$(mkcase t8partial)
+env STUB_STATE="$d8p/state" STUB_MEDIA_DIR="$d8p/library" "$SETUP" backup --yes --compose-dir "$d8p" >/dev/null 2>&1
+snap=$(find "$d8p/rufh-backups" -maxdepth 1 -type d -name 'snapshot-backup-*' | head -1)
+assert_fail "8e: a dump that cannot be read to its end is not committed" "unchanged" env STUB_STATE="$d8p/state" STUB_MEDIA_DIR="$d8p/library" STUB_PG_RESTORE_FAIL=1 "$SETUP" restore --yes --compose-dir "$d8p" --backup "$snap"
 
 # 9. downgrade keeps rufh-partial files, prints count/size and exact purge-partials command
 d=$(mkcase t9)
