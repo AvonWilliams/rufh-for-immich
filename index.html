@@ -68,7 +68,7 @@
         "description": "An unofficial Immich fork that adds chunked, resumable photo and video uploads for unreliable networks, large video backups, and reverse proxies such as Cloudflare Tunnel.",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Docker, Android",
-        "softwareVersion": "rufh-v34",
+        "softwareVersion": "rufh-v35",
         "isAccessibleForFree": true,
         "license": "https://github.com/AvonWilliams/rufh-for-immich/blob/main/LICENSE",
         "codeRepository": "https://github.com/AvonWilliams/rufh-for-immich",
@@ -103,7 +103,7 @@
             "name": "Will this fix 413 errors or proxy body limits?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses an individual chunk, the app falls back to standard uploads, which still hit that proxy limit. Allow POST, PATCH, HEAD, DELETE and OPTIONS on /api/upload, pass the Upload-* headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means client_max_body_size; for Traefik, the read timeout."
+              "text": "It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses a chunk with 413, the app halves it and tries again, down to 1 MiB. If the proxy answers 404 or 405, the app falls back to standard uploads, which still hit the proxy limit. Allow POST, PATCH, HEAD, DELETE and OPTIONS on /api/upload, pass the Upload-* headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means client_max_body_size; for Traefik, the read timeout."
             }
           },
           {
@@ -177,7 +177,7 @@
             <a class="text-link" href="https://github.com/AvonWilliams/rufh-for-immich">View source</a>
           </div>
           <dl class="release-facts">
-            <div><dt>Release</dt><dd class="mono">rufh-v34</dd></div>
+            <div><dt>Release</dt><dd class="mono">rufh-v35</dd></div>
             <div><dt>Immich base</dt><dd class="mono">v3.4.2</dd></div>
             <div><dt>Android</dt><dd>Supported</dd></div>
             <div><dt>iOS</dt><dd>Experimental</dd></div>
@@ -190,7 +190,7 @@
             <span class="trace-file mono">2026-12-13_1842.mp4 (1.84 GB)</span>
           </div>
           <div class="trace-meta">
-            <div><span class="trace-label">Chunk</span><span class="mono">20 MB</span></div>
+            <div><span class="trace-label">Chunk</span><span class="mono">85 MiB</span></div>
             <div><span class="trace-label">Confirmed</span><span class="mono" data-offset>1.84 GB</span></div>
             <div><span class="trace-label">State</span><span class="mono trace-state" data-state>Complete</span></div>
           </div>
@@ -436,7 +436,7 @@
             <li><strong>Offset state</strong><span>The server records confirmed progress per upload. Unfinished uploads live in <code class="mono">rufh.asset_upload</code>, reserve quota and disk space in <code class="mono">rufh-partial</code>, and clean up after 72&nbsp;hours of inactivity by default.</span></li>
             <li><strong>Checksum recovery</strong><span>A full-file digest is checked at completion. A mismatch can truncate to a known offset and retry instead of restarting.</span></li>
             <li><strong>Operations</strong><span><code class="mono">immich-admin rufh-doctor</code> and <code class="mono">rufh-purge</code> inspect and remove unfinished upload state.</span></li>
-            <li><strong>Release notices</strong><span>One GitHub API request at startup and then hourly, with nothing about the server, its users, or their photos. Immich’s version-check setting disables it.</span></li>
+            <li><strong>Release notices</strong><span>Immich’s own update notice stays, with a warning to roll back RUFH before switching to standard Immich. RUFH releases are checked once a day with one GitHub API request that carries nothing about the server, its users, or their photos. Immich’s version-check setting turns both off.</span></li>
           </ul>
         </div>
         <div class="feature-column">
@@ -460,14 +460,14 @@
 
       <div class="wrap arch-grid">
         <div class="arch-copy">
-          <p>The way back is part of the design, not an afterthought. <code class="mono">./rufh-setup.sh downgrade</code> strips every RUFH database object and returns to standard Immich. Partial files are left on disk for an explicit <code class="mono">purge-partials</code>, which deletes only files no other upload owns.</p>
+          <p>The way back is part of the design, not an afterthought. <code class="mono">./rufh-setup.sh downgrade</code> strips every RUFH database object and returns to standard Immich. Partial files are left on disk for an explicit <code class="mono">purge-partials</code>, which deletes only files that no photo or unfinished upload uses.</p>
           <div class="stats">
             <div class="stat"><span class="stat-value">96%</span><span class="stat-label">of added source lines are in new files</span></div>
-            <div class="stat"><span class="stat-value">30</span><span class="stat-label">Immich source files changed, +357 / −75 lines</span></div>
-            <div class="stat"><span class="stat-value">43</span><span class="stat-label">new source files, 8,650 lines</span></div>
+            <div class="stat"><span class="stat-value">30</span><span class="stat-label">Immich source files changed, +363 / −74 lines</span></div>
+            <div class="stat"><span class="stat-value">43</span><span class="stat-label">new source files, 8,846 lines</span></div>
             <div class="stat"><span class="stat-value">0</span><span class="stat-label">Immich database migrations changed</span></div>
           </div>
-          <p class="fine-print">Measured at the <code class="mono">rufh-v34</code> commit against Immich <code class="mono">v3.4.2</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
+          <p class="fine-print">Measured for <code class="mono">rufh-v35</code> against Immich <code class="mono">v3.4.2</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
         </div>
 
         <figure class="schema" aria-labelledby="schema-caption">
@@ -504,16 +504,16 @@
           <li><span class="gate-body"><strong>Build the server image</strong><span>from the release tag.</span></span></li>
           <li><span class="gate-body"><strong>Run the server suite</strong><span>format, lint, types, unit and database tests, OpenAPI/SDK generation, and 59 upload E2E tests.</span></span></li>
           <li><span class="gate-body"><strong>Run the Android suite</strong><span>format, static analysis, the full unit suite, and signed APK verification.</span></span></li>
-          <li><span class="gate-body"><strong>Run migration and way-back checks</strong><span>against that image and commit, including standard Immich compatibility.</span></span></li>
+          <li><span class="gate-body"><strong>Run migration and way-back checks</strong><span>against that image and commit, including standard Immich compatibility and the setup script on a real Docker Compose stack.</span></span></li>
           <li><span class="gate-body"><strong>Publish, then verify the digest</strong><span>only if every check passed; the published image must match the tested one.</span></span></li>
-          <li><span class="gate-body"><strong>Draft the release</strong><span>with the image, digest, APK, SHA-256, and notes. A person publishes it.</span></span></li>
+          <li><span class="gate-body"><strong>Draft the release</strong><span>with the image digest, APK, SHA-256, setup scripts, and notes. A person publishes it.</span></span></li>
         </ol>
 
         <div class="verify">
           <div class="verify-facts">
             <div><span class="verify-value mono">59</span><span>upload E2E tests in the server gate</span></div>
-            <div><span class="verify-value mono">41/41</span><span>deployment-script tests</span></div>
-            <div><span class="verify-value mono">39/39</span><span>checks in the 48-asset pressure suite</span></div>
+            <div><span class="verify-value mono">78/78</span><span>deployment-script tests</span></div>
+            <div><span class="verify-value mono">39/39</span><span>checks in the 48-asset pressure suite, run for rufh-v34</span></div>
           </div>
           <h3>Deployment is hardened too.</h3>
           <ul class="plain-list">
@@ -535,26 +535,27 @@
       <div class="wrap install-grid">
         <div class="terminal">
           <div class="terminal-head">
-            <span class="mono">Docker Compose, rufh-v34</span>
+            <span class="mono">Docker Compose, rufh-v35</span>
             <button class="copy-button" type="button" data-copy="install-code">Copy</button>
           </div>
           <pre id="install-code" tabindex="0" role="region" aria-label="Install commands"><code><span class="cmd">curl</span> -fsSLO \
-  https://<wbr>raw.githubusercontent.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>rufh-v34/<wbr>rufh/<wbr>rufh-setup.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v35/<wbr>rufh-setup.sh
 <span class="cmd">curl</span> -fsSLO \
-  https://<wbr>raw.githubusercontent.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>rufh-v34/<wbr>rufh/<wbr>revert-to-immich.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v35/<wbr>revert-to-immich.sh
 <span class="cmd">chmod</span> +x rufh-setup.sh revert-to-immich.sh
-<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v34</code></pre>
+<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v35</code></pre>
         </div>
 
         <div class="install-side">
           <h3>Before you install</h3>
           <ul class="plain-list">
             <li>Docker Compose v2, PostgreSQL 14 or newer (15–17 warn and continue), and Redis 6+ or Valkey.</li>
-            <li>Immich <code class="mono">v3.4.2</code> or older. Never install over a newer Immich.</li>
+            <li>Immich <code class="mono">v3.4.2</code>, currently the only supported version to upgrade from. On an older one, upgrade standard Immich first; never install over a newer one. Support for every future Immich version is planned.</li>
+            <li>Optional: check that the scripts are the published ones with <code class="mono">gh release verify-asset</code>. The <a href="https://github.com/AvonWilliams/rufh-for-immich#quick-start">quick start</a> has the commands.</li>
             <li>Ask users to finish in-flight uploads and pause app backups.</li>
             <li>Take an independent database backup and a host or media backup. The script’s snapshot is a local, unencrypted database dump only.</li>
             <li>A server process handles up to 5 concurrent resumable upload requests; extra requests get a retry-later response.</li>
-            <li>Behind a reverse proxy or Cloudflare Tunnel, allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code> and pass the <code class="mono">Upload-*</code> headers through. If the path is blocked, the app falls back to standard uploads.</li>
+            <li>Behind a reverse proxy or Cloudflare Tunnel, allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code> and pass the <code class="mono">Upload-*</code> headers through. If the proxy answers <code class="mono">404</code> or <code class="mono">405</code> there, the app falls back to standard uploads.</li>
           </ul>
           <p class="install-links"><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md">Installation guide</a><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md">Upgrade, rollback and recovery</a><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md#reverse-proxy-requirements">Reverse proxy requirements</a></p>
         </div>
@@ -567,6 +568,7 @@
           <tbody role="rowgroup">
             <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh status</code></td><td role="cell">Show the image digest, <code class="mono">rufh</code> schema, partial files, and latest snapshot.</td></tr>
             <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh backup</code></td><td role="cell">Stop non-DB services, verify the database is quiesced, snapshot, and restart.</td></tr>
+            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh restore</code></td><td role="cell">Go back to a snapshot, after saving the current database.</td></tr>
             <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh downgrade</code></td><td role="cell">Strip RUFH database objects and return to standard Immich.</td></tr>
             <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh purge-partials</code></td><td role="cell">Delete unowned partial files left in <code class="mono">rufh-partial/</code>.</td></tr>
           </tbody>
@@ -592,7 +594,7 @@
         </details>
         <details>
           <summary>Will this fix 413 errors or proxy body limits?</summary>
-          <div><p>It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses an individual chunk, the app falls back to standard uploads, which still hit that proxy limit. Allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code>, pass the <code class="mono">Upload-*</code> headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means <code class="mono">client_max_body_size</code>; for Traefik, the read timeout. <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md#reverse-proxy-requirements">Reverse proxy requirements</a>.</p></div>
+          <div><p>It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses a chunk with <code class="mono">413</code>, the app halves it and tries again, down to 1&nbsp;MiB. If the proxy answers <code class="mono">404</code> or <code class="mono">405</code>, the app falls back to standard uploads, which still hit the proxy limit. Allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code>, pass the <code class="mono">Upload-*</code> headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means <code class="mono">client_max_body_size</code>; for Traefik, the read timeout. <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md#reverse-proxy-requirements">Reverse proxy requirements</a>.</p></div>
         </details>
         <details>
           <summary>Do I have to replace the official Immich app?</summary>
@@ -615,7 +617,7 @@
         <div class="link-column">
           <h3>Project</h3>
           <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich"><strong>Source code</strong><span>Server, Android app, scripts, and tests under AGPL-3.0.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/releases"><strong>Releases and APK</strong><span>RUFH server releases, Android APK, and <code class="mono">.sha256</code> checksums.</span></a>
+          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/releases"><strong>Releases and APK</strong><span>RUFH server releases, setup scripts, Android APK, and <code class="mono">.sha256</code> checksums.</span></a>
           <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server"><strong>Server container</strong><span>Published images on GitHub Container Registry.</span></a>
           <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/issues"><strong>Issues</strong><span>Report resumable upload, schema, Android, or deployment problems.</span></a>
           <p class="project-note">The fork retires when Immich ships native resumable uploads. The final release notes and <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md">MIGRATION.md</a> will describe the way back.</p>
