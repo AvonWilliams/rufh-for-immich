@@ -1,4 +1,4 @@
-# Deploying RUFH for Immich (`rufh-v34`)
+# Deploying RUFH for Immich (`rufh-v35`)
 
 This is the day-to-day operational guide for server administrators running Immich on Docker Compose who want to
 install, back up, upgrade, restore, or remove RUFH for Immich. It expands the quick start in [README.md](../README.md)
@@ -10,7 +10,7 @@ by `@sha256` digest, stops all non-database services and confirms zero active Po
 snapshot, and automatically restores that snapshot if startup fails.
 
 For version compatibility rules, upgrade and rollback matrices, and detailed failure-recovery trees across `rufh-v30`,
-`rufh-v32`, `rufh-v34`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
+`rufh-v32`, `rufh-v34`, `rufh-v35`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
 
 > [!WARNING]
 > **Back up your database and host first.** Installing upgrades the Immich database to the fork's base (`v3.4.2`) if it
@@ -55,13 +55,15 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 | `--digest-file FILE` | Reads `<repo>@sha256:<64hex>` or `sha256:<64hex>` from a local file |
 | `--image REF` | Digest-pinned image reference (`<repo>@sha256:<64hex>`); unpinned tags are refused; cannot be combined with `--tag`, `--digest`, or `--digest-file` |
 | `--backup PATH` | Snapshot directory (or `database.dump` inside it) for `restore` |
+| `--keep N` | After a successful `backup`, `install` or `downgrade`, deletes all but the newest `N` snapshots. The newest snapshot from before RUFH is always kept, because it can be the only way back to an older Immich. Without it, nothing is deleted |
 | `--yes` | Non-interactive; skips confirmation prompts |
 | `--compose-dir DIR` | Compose directory (default: `$PWD`) |
 | `--server-service NAME` / `--db-service NAME` | Override default service names (`immich-server`, `database`) |
 
 ## Pre-flight checks and dependency guard
 
-Before stopping any service, `rufh-setup.sh` verifies:
+`install` and `downgrade` ask before they download an image, and need it for the version checks; no service is stopped
+until the second prompt. Before stopping any service, `rufh-setup.sh` verifies:
 
 - Docker Compose v2 (`docker compose`) is available and parses your Compose configuration and `.env`.
 - The database service is running, reachable, and holds `public.kysely_migrations`.
@@ -101,14 +103,27 @@ directory and moving it atomically into place on completion:
   `DB_USER`, `HAD_OVERRIDE`, and `HAD_RUFH`.
 - `override.yml` — saved copy of the Compose override when `HAD_OVERRIDE=1`.
 
+Snapshots are never deleted unless you ask. Each run prints how many there are and the space they take. For a scheduled
+backup that keeps the last seven: `./rufh-setup.sh backup --yes --keep 7`.
+
 ## Digest pinning and artifact verification
 
-`install` never deploys a floating tag. `--tag rufh-v34` downloads `rufh-server-rufh-v34.digest` from the GitHub
+`install` never deploys a floating tag. `--tag rufh-v35` downloads `rufh-server-rufh-v35.digest` from the GitHub
 release, pulls `<repo>@sha256:...`, verifies the digest appears in local `RepoDigests`, records the local image ID,
 confirms the image is a RUFH build, and after startup confirms the running container's `.Image` ID matches.
 
-The Android release publishes a plain `<apk>.sha256` checksum next to the APK. **Matching standard Immich, `rufh-v34`
-does not ship cosign signatures, signed release metadata, or build provenance attestations.**
+The Android release publishes a plain `<apk>.sha256` checksum next to the APK.
+
+**What is attested.** Releases from `rufh-v34` on are immutable: once published, GitHub signs an attestation that ties
+the release tag to its commit and to the SHA-256 of every attached file. Those files are the APK, its checksum, the
+server `.digest` file and, from `rufh-v35`, `rufh-setup.sh` and `revert-to-immich.sh`. Check them with
+`gh release verify <TAG> -R AvonWilliams/rufh-for-immich` and
+`gh release verify-asset <TAG> <FILE> -R AvonWilliams/rufh-for-immich` (GitHub CLI 2.81 or newer). The server image is
+covered through the `.digest` file, which names the exact image that `install --tag` pins.
+
+**What is not attested.** The attestation shows that a file is the one published, not how it was built: there are no
+build provenance attestations for the image or the APK. The image in the registry carries no cosign signature, and
+`rufh-setup.sh` does not run `gh` for you.
 
 ## Automatic failure recovery and manual restore
 
@@ -140,7 +155,8 @@ Ask all users to finish/finalise in-flight uploads and pause app backups first, 
 
 The script checks that the stock image in your main Compose file is at least the database's Immich version, stops all
 non-DB services and verifies zero active database client connections before taking a stop-first snapshot, runs
-`revert-to-immich.sh --yes --keep-files` to strip every RUFH database object (`rufh` schema, legacy layout rows if any,
+`revert-to-immich.sh --yes --keep-files` to strip every RUFH database object and release the storage quota that
+unfinished uploads reserved (`rufh` schema, legacy layout rows if any,
 `backup.upload` and `nightlyTasks.removeStaleUploads` settings, and `rufh-release-check-state`), verifies zero database
 residue, moves the override file aside (`*.rufh-disabled-<timestamp>`), and starts standard Immich.
 
@@ -168,11 +184,11 @@ for full manual procedures.
    before changing images.
 2. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
    images match that base release.
-3. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag `rufh-v34`.
+3. Set the server image to the release's digest (from `rufh-server-rufh-v35.digest`) or exact release tag `rufh-v35`.
    Never use `:release`, which moves across upstream Immich versions:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v35
    ```
 
 4. With the old server stopped, pull and restart the stack: `docker compose pull && docker compose up -d`. Never point

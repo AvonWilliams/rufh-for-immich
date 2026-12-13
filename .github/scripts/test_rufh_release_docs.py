@@ -72,6 +72,15 @@ class CommandTests(unittest.TestCase):
         text = "## Upgrade\n\n./rufh-setup.sh install --tag rufh-v32\n"
         self.assertEqual(docs.check_commands(text, "rufh-v32", "README.md"), [])
 
+    def test_old_release_asset_and_verify_commands_are_rejected(self) -> None:
+        for command in (
+            "curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v32/rufh-setup.sh",
+            "gh release verify rufh-v32",
+            "gh release verify-asset rufh-v32 rufh-setup.sh",
+        ):
+            errors = docs.check_commands(f"## Upgrade\n\n{command}\n", "rufh-v35", "README.md")
+            self.assertEqual(len(errors), 1, command)
+
     def test_rc_command_in_current_section_is_rejected(self) -> None:
         text = "## Upgrade\n\n./rufh-setup.sh install --tag rufh-rc31-8\n"
         errors = docs.check_commands(text, "rufh-v32", "README.md")

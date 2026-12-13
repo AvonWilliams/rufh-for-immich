@@ -150,21 +150,26 @@ follow the draft with minor documented differences
   `rufh-partial` staging folder; Immich's own tables and migration list stay untouched.
 - Management commands (`immich-admin rufh-doctor`, `immich-admin rufh-purge`) and deployment scripts (`rufh-setup.sh`,
   `revert-to-immich.sh`).
-- Release notices for RUFH for Immich in place of upstream Immich notices.
+- Release notices for RUFH for Immich, next to Immich's own.
 
 #### Release notices and privacy
 
-On startup and then once an hour, a server image built from a release tag reads the releases of
-`AvonWilliams/rufh-for-immich` from GitHub's API (`api.github.com`) and compares the latest with its own tag. Immich's
-release channel setting applies: Stable counts `rufh-vN` releases only, Release candidate counts newer `rufh-rcN-k`
-pre-releases too, and drafts never count (`rufh-rcN-k` precedes `rufh-vN`). Administrators see newer fork releases in
-the web app's sidebar and in RUFH for Immich's server information; upstream Immich releases are no longer announced, and
-the official Immich app shows no update notice for this server.
+The server runs Immich's own version check unchanged: on startup and then once an hour it asks `version.immich.cloud`
+for the latest Immich release, and the web app, the official app and RUFH for Immich tell administrators when one is out.
+The web app and RUFH for Immich add a warning that names both versions: this server runs RUFH, so roll back as described
+in [MIGRATION.md](MIGRATION.md#rollback) before switching to standard Immich, and look for a newer RUFH release first.
+The official app shows Immich's notice without the warning.
 
-Each check is a single unauthenticated request (latest release on Stable, or the 30 most recent releases on Release
+Once a day, a server image built from a release tag also reads the releases of `AvonWilliams/rufh-for-immich` from
+GitHub's API (`api.github.com`) and compares the latest with its own tag. Immich's release channel setting applies:
+Stable counts `rufh-vN` releases only, Release candidate counts newer `rufh-rcN-k` pre-releases too, and drafts never
+count (`rufh-rcN-k` precedes `rufh-vN`). Administrators see newer fork releases in the web app's sidebar and in RUFH for
+Immich's server information. If one check fails, the other still runs.
+
+The RUFH check is a single unauthenticated request (latest release on Stable, or the 30 most recent releases on Release
 candidate) with user agent `rufh-for-immich`. It sends nothing about the server, its users, or their photos; GitHub
-sees only the caller IP and user agent. Immich's settings page and onboarding privacy step name `api.github.com`.
-Turning off **Administration → Settings → Version check** disables all requests. Non-release builds never check.
+sees only the caller IP and user agent. Immich's settings page and onboarding privacy step name both servers. Turning
+off **Administration → Settings → Version check** disables all requests.
 
 ### Android application
 

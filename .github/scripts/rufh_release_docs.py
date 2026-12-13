@@ -71,6 +71,10 @@ COMMAND_PATTERNS = (
     re.compile(r"^\s*image:\s*(?P<value>\S+)", re.M),
     # https://raw.githubusercontent.com/.../rufh-v32/rufh/rufh-setup.sh
     re.compile(r"raw\.githubusercontent\.com/[^\s/]+/[^\s/]+/(?P<value>rufh-[^/\s]+)/rufh/"),
+    # https://github.com/.../releases/download/rufh-v35/rufh-setup.sh
+    re.compile(r"/releases/download/(?P<value>rufh-[^/\s]+)/"),
+    # gh release verify rufh-v35, gh release verify-asset rufh-v35 rufh-setup.sh
+    re.compile(r"gh release verify(?:-asset)?\s+(?P<value>\S+)"),
 )
 
 REPLACE_PATTERN = re.compile(r"\breplace\s+`?(rufh-(?:rc|v)[^`\s]+)`?\s+with", re.I)

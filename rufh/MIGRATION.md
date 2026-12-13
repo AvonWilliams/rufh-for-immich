@@ -6,8 +6,9 @@ images, upgrading across releases, or returning to stock Immich. [DEPLOYMENT.md]
 command mechanics, flags, snapshots, and reverse-proxy rules, while this document is the single source of truth for
 version rules, compatibility matrices, data-preservation guarantees, and recovery steps.
 
-This release (`rufh-v34`) is based on **Immich v3.4.2** (Android app build `3040322`). Its server upload code, `rufh`
-database schema, and upload protocol are unchanged from `rufh-v32` (and `rufh-v31`); `rufh-v34` focuses on hardened
+This release (`rufh-v35`) is based on **Immich v3.4.2** (Android app build `3040323`). Its upload code, `rufh` database
+schema, and upload protocol are unchanged since `rufh-v31`, so everything below about `rufh-v34` applies to `rufh-v35`
+too, and moving between them is a server image swap. `rufh-v34` introduced hardened
 deployment in `rufh/rufh-setup.sh` (stop-first quiesce-verified snapshots, digest-pinned installation, Compose
 dependency preflight, automatic failure recovery, and clean database downgrade with `purge-partials`). The compatibility
 matrix below carries the `rufh-rc31-8` / `rufh-v32` gate evidence alongside `rufh-v34` deployment verification.
@@ -154,16 +155,16 @@ Ask your users to finish/finalise any in-flight uploads and pause app backups fi
 `docker-compose.yml` (or `compose.yaml`) and `.env`:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v34/rufh/rufh-setup.sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v34/rufh/revert-to-immich.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-setup.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/revert-to-immich.sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v34
+./rufh-setup.sh install --tag rufh-v35
 ```
 
-`--tag` accepts stable release tags such as `rufh-v34` (or pass `--digest`, `--digest-file`, or a digest-pinned
+`--tag` accepts stable release tags such as `rufh-v35` (or pass `--digest`, `--digest-file`, or a digest-pinned
 `--image`). The script:
 
-- downloads `rufh-server-rufh-v34.digest`, pulls the `@sha256:...` digest, verifies local `RepoDigests` and image ID;
+- downloads `rufh-server-rufh-v35.digest`, pulls the `@sha256:...` digest, verifies local `RepoDigests` and image ID;
 - refuses if the running Immich is newer than the fork's base, checks disk space and Compose dependencies;
 - warns, confirms, stops all non-DB services, and verifies zero active PostgreSQL client connections (restarting
   services and aborting cleanly without taking a snapshot if any service or client stays connected);
@@ -180,10 +181,10 @@ Your own `docker-compose.yml` and `.env` are not changed. See [DEPLOYMENT.md](DE
    stopped.
 2. Start from the `docker-compose.yml` and `.env` of Immich v3.4.2, so the database, Redis/Valkey and machine-learning
    images match that release. Changing only the server image can leave a database image the server will not start against.
-3. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag:
+3. Set the server image to the release's digest (from `rufh-server-rufh-v35.digest`) or exact release tag:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v35
    ```
 
    Do not use the moving `release` tag: it follows new releases and may upgrade the database the next time you pull.
@@ -212,7 +213,7 @@ objects listed as "not the fork's".
 
 1. Ask all users to finish/finalise in-flight uploads and pause app backups.
 2. Back up the database (or let `rufh-setup.sh install` take a stop-first quiesce-verified snapshot).
-3. Run `./rufh-setup.sh install --tag rufh-v34` (which pins by digest and updates `docker-compose.override.yml`), or
+3. Run `./rufh-setup.sh install --tag rufh-v35` (which pins by digest and updates `docker-compose.override.yml`), or
    manually update the server image to `rufh-v34`'s digest and start it. If an earlier release was installed with
    `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`.
 4. If upgrading from `rufh-v30`, the first start moves unfinished upload files from Immich's upload folder into

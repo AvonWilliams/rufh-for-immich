@@ -13,7 +13,7 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [![App CI](https://img.shields.io/github/actions/workflow/status/AvonWilliams/rufh-for-immich/rufh-app-ci.yml?branch=main&style=flat&label=App%20CI)](https://github.com/AvonWilliams/rufh-for-immich/actions/workflows/rufh-app-ci.yml)
 [![License](https://img.shields.io/github/license/AvonWilliams/rufh-for-immich?style=flat)](LICENSE)
 
-**Release:** `rufh-v34` (Immich `v3.4.2`) ·
+**Release:** `rufh-v35` (Immich `v3.4.2`) ·
 [Website](https://avonwilliams.github.io/rufh-for-immich/) ·
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
@@ -78,10 +78,18 @@ take an independent database and host/media backup. Then, in the Docker Compose 
 (or `compose.yaml`) and `.env`:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v34/rufh/rufh-setup.sh
-curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v34/rufh/revert-to-immich.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-setup.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/revert-to-immich.sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v34
+./rufh-setup.sh install --tag rufh-v35
+```
+
+**Optional, before you run them:** check that the scripts are the ones published with this release. This needs the
+[GitHub CLI](https://cli.github.com) 2.81 or newer (some Linux distributions package an older one):
+
+```sh
+gh release verify rufh-v35 -R AvonWilliams/rufh-for-immich
+for f in rufh-setup.sh revert-to-immich.sh; do gh release verify-asset rufh-v35 "$f" -R AvonWilliams/rufh-for-immich; done
 ```
 
 `rufh-setup.sh` pins the server image by `@sha256` digest via a Compose override (leaving `docker-compose.yml` and
@@ -115,7 +123,7 @@ Latest snapshot:  /path/to/immich/rufh-backups/snapshot-<timestamp>
 | Command | Action |
 | --- | --- |
 | `./rufh-setup.sh status` | Show image, digest, `rufh` schema, `rufh-partial` files, and latest snapshot |
-| `./rufh-setup.sh backup` | Stop non-DB services, verify quiesced DB, take atomic snapshot, restart |
+| `./rufh-setup.sh backup` | Stop non-DB services, verify quiesced DB, take atomic snapshot, restart (`--keep N` deletes older snapshots) |
 | `./rufh-setup.sh downgrade` | Strip RUFH DB objects and return to standard Immich (alias: `uninstall`) |
 | `./rufh-setup.sh purge-partials` | Safely delete unowned partial upload files left in `rufh-partial/` |
 
@@ -161,10 +169,10 @@ generated files, configuration, and documentation, about 137 of Immich's files c
 
 ## Improvements from independent reviews
 
-| Area | Shipped in `rufh-v34` | Deferred to future releases |
+| Area | Shipped | Deferred to future releases |
 | --- | --- | --- |
-| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-rufh-v34.digest`; `.sha256` APK checksums | Cosign / signed release metadata and build provenance attestations |
-| **Hardened backups** | Stop-first quiesce-verified `0700`/`0600` atomic snapshots, symlink refusal, disk-space checks | — |
+| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-<TAG>.digest`; `.sha256` APK checksums; GitHub release attestation covering the scripts, APK and digest file | Cosign image signatures and build provenance attestations |
+| **Hardened backups** | Stop-first quiesce-verified `0700`/`0600` atomic snapshots, symlink refusal, disk-space checks, opt-in `--keep N` retention | — |
 | **Dependency & install recovery** | Resolved Compose dependency preflight and automatic snapshot restore on startup failure | — |
 | **Non-destructive uninstall** | Clean DB downgrade leaving `rufh-partial/` intact, with opt-in `purge-partials` | DB-preserving default uninstall |
 | **Post-restore media recovery** | Documented reconciliation via Immich's native integrity/untracked-file checks | Custom post-restore media baseline and reporting |

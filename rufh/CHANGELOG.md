@@ -11,14 +11,31 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
+| [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested setup scripts, Immich release notices with a RUFH warning, snapshot retention, quota release on revert |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
 | [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
 | [`rufh-v30` (first release)](#first-release-rufh-v30-on-immich-v342) | `v3.4.2` | `3040299` | Initial public RUFH server, Android resumable upload app, `rufh` DB schema, way-back tools, and release gates |
 
+## `rufh-v35`, on Immich v3.4.2
+
+Follows `rufh-v34`. The upload code, `rufh` database schema and upload protocol are unchanged. Android app build
+`3040323`.
+
+- **Setup scripts are release assets:** `rufh-setup.sh` and `revert-to-immich.sh` are attached to the release, so GitHub's
+  release attestation covers them. The quick start downloads them from there and shows how to verify them.
+- **Immich release notices are back:** Immich's own version check runs again, next to the RUFH one, which now runs once a
+  day. The web app and RUFH for Immich add a warning with both version numbers: roll back RUFH before switching to
+  standard Immich, and check for a newer RUFH release first.
+- **Snapshot retention:** `rufh-setup.sh --keep N` deletes older snapshots after a successful `backup`, `install` or
+  `downgrade`. The newest snapshot from before RUFH is always kept, and without `--keep` nothing is deleted.
+- **No download before you agree:** `install` and `downgrade` ask before pulling an image.
+- **Quota is released on the way back:** `revert-to-immich.sh` (and so `downgrade`) gives back the storage quota that
+  unfinished uploads had reserved. Before, it stayed charged until Immich's nightly quota sync.
+
 ## `rufh-v34`, on Immich v3.4.2
 
-The current stable release; it follows `rufh-v32`. **There are no changes to the server, web UI, or mobile app code**
+Follows `rufh-v32`. **There are no changes to the server, web UI, or mobile app code**
 (the database schema and upload protocol are unchanged from `rufh-v32` and `rufh-v31`, and only the Android build number
 in `mobile/pubspec.yaml` bumps to `3040322`). All changes in this release are in the Docker Compose deployment tooling
 (`rufh/rufh-setup.sh`), release/CI workflows, and documentation:
