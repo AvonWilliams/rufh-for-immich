@@ -315,6 +315,27 @@ from `rufh-v34` on, `downgrade` strips fork DB objects while leaving physical `r
 
 **FAIL:** Any of these is not met.
 
+### 4.5 Full test suites before tagging
+
+The test suites are also run by hand on the code to be released before it is tagged. The release gate then runs them
+again on the tagged commit.
+
+**`rufh-v35`, 13 December 2026 (PASS):**
+
+| Suite | Result |
+| --- | --- |
+| Server unit tests | 2,952 passed, 0 failed |
+| Server database tests | 939 passed, 0 failed |
+| Web unit tests | 451 passed, 0 failed |
+| Android unit tests | 1,872 passed, 0 failed |
+| Formatting, lint, types and static analysis (server, web, Android) | No problems |
+
+Tests that are switched off in the code, such as Immich's passkey database tests, are skipped and not counted here.
+
+The release check was also run against the real services, using the `rufh-v35` version-check code in the `rufh-v34`
+server image. Marked as `rufh-v32`, the server found `rufh-v34`, recorded Immich v3.4.2, and did not repeat the RUFH
+check when restarted the same day. Marked as `rufh-v35`, it announced nothing.
+
 ---
 
 ## 5. Physical Android device testing
