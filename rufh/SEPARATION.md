@@ -57,13 +57,13 @@ the documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 43        | 8,207              | 30                   | +357 / −75                    | 95.8%                             |
+| Source    | 43 | 8,650 | 30 | +357 / −75 | 96.0% |
 | Tests     | 43        | 21,808             | 8                    | +127 / −30                    | 99.4%                             |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
-| CI        | 25        | 3,996              | 0                    | +0 / −0                       | 100.0%                            |
-| Docs      | 27        | 3,178              | 4                    | +769 / −258                   | 80.5%                             |
+| CI        | 26 | 4,278 | 0 | +0 / −0 | 100.0% |
+| Docs      | 29 | 3,636 | 4 | +237 / −258 | 93.9% |
 | Config    | 5         | 40                 | 90                   | +207 / −176                   | 16.2%                             |
-| **All**   | **144**   | **37,507**         | **137**              | **+1,564 / −568**             | **96.0%**                         |
+| **All**   | **147** | **38,690** | **137** | **+1,032 / −568** | **97.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -79,10 +79,10 @@ The same totals by area, to show that they add up:
 | Web application         | 5                                                            | 125                                 | 9                    |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
-| CI and scripts          | 27 (2 are the installation scripts, counted as source above) | 4,748 (752 counted as source above) | 0                    |
-| Documentation           | 27                                                           | 3,178                               | 4                    |
+| CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,473 (1,195 counted as source above) | 0 |
+| Documentation           | 29 | 3,636 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **144**                                                      | **37,507**                          | **137**              |
+| **All**                 | **147** | **38,690** | **137** |
 
 ## Server
 
