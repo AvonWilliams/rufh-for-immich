@@ -74,7 +74,13 @@ void main() {
     const server = ServerVersion(major: 3, minor: 4, patch: 2);
     const newer = ServerVersion(major: 3, minor: 5, patch: 0);
 
-    Future<void> pump(WidgetTester tester, {required ServerVersion latest, String? release, bool admin = true}) async {
+    Future<void> pump(
+      WidgetTester tester, {
+      required ServerVersion latest,
+      String? release,
+      bool admin = true,
+      bool offline = false,
+    }) async {
       PackageInfo.setMockInitialValues(
         appName: '',
         packageName: '',
@@ -93,7 +99,7 @@ void main() {
           serverInfoProvider.overrideWith(
             (ref) => ServerInfoNotifier(MockServerInfoService())..handleReleaseInfo(server, latest),
           ),
-          rufhServerReleaseProvider.overrideWith((ref) => release),
+          rufhServerReleaseProvider.overrideWith((ref) => offline ? throw Exception('offline') : release),
         ],
       );
       await tester.pumpAndSettle();
@@ -102,6 +108,12 @@ void main() {
     testWidgets('names both versions when a newer Immich is out', (tester) async {
       await pump(tester, latest: newer, release: 'rufh-v35');
       expect(find.textContaining('Immich v3.5.0 is out. This server runs RUFH for Immich rufh-v35.'), findsOneWidget);
+    });
+
+    testWidgets('does not fail when the server cannot be asked for its release', (tester) async {
+      await pump(tester, latest: newer, offline: true);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Text), findsNothing);
     });
 
     testWidgets('shows nothing on a standard server, without a newer Immich, or to other users', (tester) async {

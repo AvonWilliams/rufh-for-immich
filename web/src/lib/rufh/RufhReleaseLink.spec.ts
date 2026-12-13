@@ -18,6 +18,12 @@ test('warns about a new Immich release with both versions and the way back', asy
     .toHaveAttribute('href', expect.stringContaining('MIGRATION.md#rollback'));
 });
 
+test('leaves the RUFH version out when the server does not give one', async () => {
+  await render(RufhReleaseLink, { immichVersion: 'v3.5.0' });
+
+  await expect.element(page.getByText('Immich v3.5.0 is out. This server runs RUFH for Immich.')).toBeVisible();
+});
+
 test('shows no warning when there is no new Immich release', async () => {
   await render(RufhReleaseLink, { rufhVersion: 'rufh-v35' });
 

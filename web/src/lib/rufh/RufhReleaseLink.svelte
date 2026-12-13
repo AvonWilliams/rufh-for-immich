@@ -11,7 +11,7 @@
     rufhVersion?: string;
   };
 
-  let { immichVersion, rufhVersion = '' }: Props = $props();
+  let { immichVersion, rufhVersion }: Props = $props();
 
   const link = $derived(getRufhReleaseLink(rufhReleaseManager.value, authManager.user.isAdmin));
 </script>
@@ -21,7 +21,7 @@
     role="note"
     class="ms-4 mt-3 min-w-52 rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 text-xs text-gray-700 dark:text-gray-300"
   >
-    <p>Immich {immichVersion} is out. This server runs RUFH for Immich {rufhVersion}.</p>
+    <p>Immich {immichVersion} is out. This server runs RUFH for Immich{rufhVersion ? ` ${rufhVersion}` : ''}.</p>
     <p class="mt-1">
       Don't switch to standard Immich without
       <a href={RUFH_ROLLBACK_GUIDE} target="_blank" rel="noopener noreferrer" class="underline">rolling back RUFH</a>

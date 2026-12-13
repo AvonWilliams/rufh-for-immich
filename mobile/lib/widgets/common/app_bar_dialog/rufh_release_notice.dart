@@ -61,7 +61,7 @@ class RufhUpgradeWarning extends ConsumerWidget {
     if (!isAdmin || latestVersion == null || latestVersion <= serverVersion) {
       return const SizedBox.shrink();
     }
-    final rufhRelease = ref.watch(rufhServerReleaseProvider).value;
+    final rufhRelease = ref.watch(rufhServerReleaseProvider).valueOrNull;
     if (rufhRelease == null) {
       return const SizedBox.shrink();
     }
