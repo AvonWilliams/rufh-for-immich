@@ -319,8 +319,10 @@ jobs:
             echo "Written digest file failed validation: $digest_file"
             exit 1
           fi
+          # GitHub's attestation of the published release covers its assets, so the scripts are attached too.
+          cp rufh/rufh-setup.sh rufh/revert-to-immich.sh dist/
           files=(dist/*)
-          for f in "dist/$APK" "dist/$APK.sha256" "$digest_file"; do
+          for f in "dist/$APK" "dist/$APK.sha256" "$digest_file" dist/rufh-setup.sh dist/revert-to-immich.sh; do
             if [ ! -f "$f" ] || [ ! -r "$f" ] || [ ! -s "$f" ] || ! printf '%s\n' "${files[@]}" | grep -qxF -- "$f"; then
               echo "Release artifact missing from dist/* or unreadable: $f"
               exit 1
