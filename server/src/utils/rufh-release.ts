@@ -1,13 +1,11 @@
 import { DateTime } from 'luxon';
-import { serverVersion } from 'src/constants.js';
 import { ReleaseChannel } from 'src/enum.js';
 import type { ConfigRepository } from 'src/repositories/config.repository.js';
 import type { LoggingRepository } from 'src/repositories/logging.repository.js';
-import type { VersionResponse } from 'src/repositories/server-info.repository.js';
 import type { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import type { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 
-// The version check announces the fork's releases instead of Immich's: the latest release of the fork's repository on
+// The version check announces the fork's releases next to Immich's, and looks for them once a day: the latest release of the fork's repository on
 // GitHub, compared with the release tag this image was built from (IMMICH_SOURCE_REF). Release tags are `rufh-v<N>`;
 // a test pre-release of release N is `rufh-rc<N>-<k>` and comes before it. Immich's Stable channel counts stable
 // releases only; its Release candidate channel counts the pre-releases too. Drafts never count. Any other tag (a
@@ -99,37 +97,49 @@ const fetchLatestRelease = async (channel: ReleaseChannel): Promise<GitHubReleas
   return latest;
 };
 
-// Runs in Immich's version check job in place of Immich's release lookup. It answers that job with this server's own
-// version, so Immich records no newer Immich release and sends none to the official app or Immich's web notice.
+// Immich's version check job runs every hour.
+const HOURS_BETWEEN_CHECKS = 24;
+
+// Runs in Immich's version check job, before Immich's own lookup. A failure is only logged, so that it never stops
+// Immich's lookup, and the next job tries again.
 export const checkRufhRelease = async (
   configRepository: ConfigRepository,
   systemMetadataRepository: SystemMetadataRepository,
   websocketRepository: WebsocketRepository,
   logger: LoggingRepository,
   channel: ReleaseChannel,
-): Promise<VersionResponse> => {
-  const checkedAt = DateTime.utc().toISO();
-  const own = { version: `v${serverVersion}`, published_at: checkedAt };
+): Promise<void> => {
   const serverRelease = configRepository.getEnv().buildMetadata.sourceRef;
-  if (!parseTag(serverRelease)) {
-    return own;
+  if (!serverRelease || !parseTag(serverRelease)) {
+    return;
   }
 
-  const latest = await fetchLatestRelease(channel);
-  const tag = latest.tag_name ?? '';
-  const state: RufhReleaseCheckState = { checkedAt };
-  const counts = !latest.draft && (!latest.prerelease || channel === ReleaseChannel.ReleaseCandidate);
-  if (counts && isNewerRufhRelease(serverRelease, tag, channel)) {
-    state.release = {
-      checkedAt,
-      serverRelease: serverRelease!,
-      releaseTag: tag,
-      releaseName: latest.name?.trim() || tag,
-      releaseUrl: `https://github.com/${RUFH_REPOSITORY}/releases/tag/${tag}`,
-    };
-    logger.log(`Found RUFH for Immich ${tag}`);
-    websocketRepository.clientBroadcast('on_new_rufh_release', state.release);
+  try {
+    const releaseState = rufhReleaseState(systemMetadataRepository);
+    const last = await releaseState.get();
+    const now = DateTime.utc();
+    if (last?.checkedAt && now.diff(DateTime.fromISO(last.checkedAt)).as('hours') < HOURS_BETWEEN_CHECKS) {
+      return;
+    }
+
+    const checkedAt = now.toISO();
+    const latest = await fetchLatestRelease(channel);
+    const tag = latest.tag_name ?? '';
+    const state: RufhReleaseCheckState = { checkedAt };
+    const counts = !latest.draft && (!latest.prerelease || channel === ReleaseChannel.ReleaseCandidate);
+    if (counts && isNewerRufhRelease(serverRelease, tag, channel)) {
+      state.release = {
+        checkedAt,
+        serverRelease,
+        releaseTag: tag,
+        releaseName: latest.name?.trim() || tag,
+        releaseUrl: `https://github.com/${RUFH_REPOSITORY}/releases/tag/${tag}`,
+      };
+      logger.log(`Found RUFH for Immich ${tag}`);
+      websocketRepository.clientBroadcast('on_new_rufh_release', state.release);
+    }
+    await releaseState.set(state);
+  } catch (error) {
+    logger.warn(`Unable to check for a RUFH for Immich release: ${error}`);
   }
-  await rufhReleaseState(systemMetadataRepository).set(state);
-  return own;
 };

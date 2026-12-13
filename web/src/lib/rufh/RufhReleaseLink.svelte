@@ -1,13 +1,36 @@
 <script lang="ts">
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { rufhReleaseManager } from '#lib/rufh/rufh-release-manager.svelte.ts';
-  import { getRufhReleaseLink } from '#lib/rufh/rufh-release.ts';
+  import { RUFH_RELEASES, RUFH_ROLLBACK_GUIDE, getRufhReleaseLink } from '#lib/rufh/rufh-release.ts';
   import { Icon, Text } from '@immich/ui';
   import { mdiNewBox } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
+  type Props = {
+    immichVersion?: string;
+    rufhVersion?: string;
+  };
+
+  let { immichVersion, rufhVersion = '' }: Props = $props();
+
   const link = $derived(getRufhReleaseLink(rufhReleaseManager.value, authManager.user.isAdmin));
 </script>
+
+{#if immichVersion}
+  <div
+    role="note"
+    class="ms-4 mt-3 min-w-52 rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 text-xs text-gray-700 dark:text-gray-300"
+  >
+    <p>Immich {immichVersion} is out. This server runs RUFH for Immich {rufhVersion}.</p>
+    <p class="mt-1">
+      Don't switch to standard Immich without
+      <a href={RUFH_ROLLBACK_GUIDE} target="_blank" rel="noopener noreferrer" class="underline">rolling back RUFH</a>
+      first: you may break your database. Check for a
+      <a href={RUFH_RELEASES} target="_blank" rel="noopener noreferrer" class="underline">newer RUFH release</a>
+      before upgrading the server.
+    </p>
+  </div>
+{/if}
 
 {#if link}
   <a

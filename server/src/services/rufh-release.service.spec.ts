@@ -1,4 +1,3 @@
-import { serverVersion } from 'src/constants.js';
 import { ReleaseChannel, SystemMetadataKey } from 'src/enum.js';
 import { RufhReleaseService } from 'src/services/rufh-release.service.js';
 import { RUFH_RELEASE_CHECK_STATE } from 'src/utils/rufh-release.js';
@@ -85,30 +84,6 @@ describe(RufhReleaseService.name, () => {
       await sut.onWebsocketConnection({ userId: 'user-1' });
 
       expect(mocks.websocket.clientSend).not.toHaveBeenCalled();
-    });
-  });
-
-  // A standard server records the Immich release it found; Immich sends that to every client that connects, so the
-  // official app would announce it. The fork records its own version there instead.
-  describe('onBootstrap', () => {
-    it('should replace an Immich release a standard server recorded with this server version', async () => {
-      mocks.systemMetadata.get.mockResolvedValue({ checkedAt: '2026-12-01T00:00:00.000Z', releaseVersion: 'v3.5.0' });
-
-      await sut.onBootstrap();
-
-      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(SystemMetadataKey.VersionCheckState, {
-        checkedAt: '2026-12-01T00:00:00.000Z',
-        releaseVersion: `v${serverVersion}`,
-      });
-    });
-
-    it('should leave the record alone when it already names this server version, or there is none', async () => {
-      mocks.systemMetadata.get.mockResolvedValueOnce({ checkedAt: 'x', releaseVersion: `v${serverVersion}` });
-      await sut.onBootstrap();
-      mocks.systemMetadata.get.mockResolvedValueOnce(null);
-      await sut.onBootstrap();
-
-      expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
     });
   });
 });

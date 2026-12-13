@@ -1,7 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { serverVersion } from 'src/constants.js';
 import { OnEvent } from 'src/decorators.js';
-import { ImmichWorker, SystemMetadataKey } from 'src/enum.js';
 import type { ArgOf } from 'src/repositories/event.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { isNewerRufhRelease, rufhReleaseState } from 'src/utils/rufh-release.js';
@@ -22,18 +20,6 @@ export class RufhReleaseService extends BaseService {
     const { sourceRef } = this.configRepository.getEnv().buildMetadata;
     if (state?.release && isNewerRufhRelease(sourceRef, state.release.releaseTag, newVersionCheck.channel)) {
       this.websocketRepository.clientSend('on_new_rufh_release', userId, state.release);
-    }
-  }
-
-  // A standard server records the Immich release it found, and Immich sends that record to every client that
-  // connects, so the official app would announce it. Before any client connects, the record names this server's own
-  // version instead, as the fork's check does.
-  @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Api] })
-  async onBootstrap() {
-    const record = await this.systemMetadataRepository.get(SystemMetadataKey.VersionCheckState);
-    const own = `v${serverVersion}`;
-    if (record && record.releaseVersion !== own) {
-      await this.systemMetadataRepository.set(SystemMetadataKey.VersionCheckState, { ...record, releaseVersion: own });
     }
   }
 }

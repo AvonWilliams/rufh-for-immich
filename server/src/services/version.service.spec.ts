@@ -113,16 +113,17 @@ describe(VersionService.name, () => {
         checkedAt: DateTime.utc().minus({ seconds: 60 }).toISO(),
         releaseVersion: '1.0.0',
       });
+      mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v3.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(mocks.systemMetadata.set).toHaveBeenCalledWith(SystemMetadataKey.VersionCheckState, expect.any(Object));
+      expect(mocks.serverInfo.getLatestRelease).toHaveBeenCalled();
     });
 
-    // The fork announces its own releases instead (utils/rufh-release.spec.ts).
-    it('should not announce an Immich release', async () => {
+    it('should run and notify if a new version is available', async () => {
       mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v100.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(mocks.serverInfo.getLatestRelease).not.toHaveBeenCalled();
-      expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
+      expect(mocks.systemMetadata.set).toHaveBeenCalled();
+      expect(mocks.logger.log).toHaveBeenCalled();
+      expect(mocks.websocket.clientBroadcast).toHaveBeenCalled();
     });
 
     it('should not notify if the version is equal', async () => {
@@ -135,25 +136,24 @@ describe(VersionService.name, () => {
       expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
     });
 
-    it('should look for stable RUFH releases only on the stable channel', async () => {
-      mocks.systemMetadata.get.mockResolvedValue({ newVersionCheck: { channel: ReleaseChannel.Stable } });
+    it('should announce a new Immich release when the RUFH release check fails', async () => {
       mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
-      const fetch = vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ tag_name: 'rufh-v31' }));
+      vitest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('GitHub is down'));
+      mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v100.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/releases\/latest$/), expect.anything());
+      expect(mocks.websocket.clientBroadcast).toHaveBeenCalledWith('on_new_release', expect.anything());
     });
 
-    it('should look for RUFH pre-releases on the release candidate channel', async () => {
-      mocks.systemMetadata.get.mockResolvedValue({ newVersionCheck: { channel: ReleaseChannel.ReleaseCandidate } });
+    it('should announce a new RUFH release when the Immich version check fails', async () => {
       mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
-      const fetch = vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([]));
-      await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
-      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/releases?'), expect.anything());
+      vitest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ tag_name: 'rufh-v32' }));
+      mocks.serverInfo.getLatestRelease.mockRejectedValue(new Error('Version service is down'));
+      await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Failed);
+      expect(mocks.websocket.clientBroadcast).toHaveBeenCalledWith('on_new_rufh_release', expect.anything());
     });
 
     it('should handle a version check error', async () => {
-      mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
-      vitest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Version service is down'));
+      mocks.serverInfo.getLatestRelease.mockRejectedValue(new Error('Version service is down'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Failed);
       expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
       expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();

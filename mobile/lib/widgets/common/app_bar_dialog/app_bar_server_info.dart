@@ -46,6 +46,7 @@ class AppBarServerInfo extends HookConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           if (showVersionWarning) ...[const ServerUpdateNotification(), divider],
+          const RufhUpgradeWarning(),
           const RufhReleaseNotice(),
           _ServerInfoItem(
             label: context.t.server_info_box_app_version,

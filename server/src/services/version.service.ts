@@ -121,12 +121,16 @@ export class VersionService extends BaseService {
         }
       }
 
-      // The fork announces its own releases instead of Immich's (utils/rufh-release.ts).
-      const { version: releaseVersion, published_at: publishedAt } = await checkRufhRelease(
+      // The fork announces its own releases next to Immich's (utils/rufh-release.ts).
+      await checkRufhRelease(
         this.configRepository,
         this.systemMetadataRepository,
         this.websocketRepository,
         this.logger,
+        newVersionCheck.channel,
+      );
+
+      const { version: releaseVersion, published_at: publishedAt } = await this.serverInfoRepository.getLatestRelease(
         newVersionCheck.channel,
       );
       const metadata: VersionCheckMetadata = { checkedAt: DateTime.utc().toISO(), releaseVersion };

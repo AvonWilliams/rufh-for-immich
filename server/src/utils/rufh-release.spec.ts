@@ -1,4 +1,4 @@
-import { serverVersion } from 'src/constants.js';
+import { DateTime } from 'luxon';
 import { ReleaseChannel } from 'src/enum.js';
 import { BaseService } from 'src/services/base.service.js';
 import { RUFH_RELEASE_CHECK_STATE, checkRufhRelease, isNewerRufhRelease } from 'src/utils/rufh-release.js';
@@ -173,16 +173,24 @@ describe('checkRufhRelease', () => {
     expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
   });
 
-  it("should give Immich's check this server's own version, so it never announces an Immich release", async () => {
-    githubAnswer({ tag_name: 'rufh-v31', name: 'rufh-v31', draft: false, prerelease: false });
+  it.each([
+    [23, false],
+    [25, true],
+  ])('should look again %s hours after the last check: %s', async (hours, looks) => {
+    mocks.systemMetadata.get.mockResolvedValue({ checkedAt: DateTime.utc().minus({ hours }).toISO() } as never);
+    const fetch = githubAnswer({ tag_name: 'rufh-v31', name: 'rufh-v31', draft: false, prerelease: false });
 
-    await expect(check()).resolves.toEqual({ version: `v${serverVersion}`, published_at: expect.any(String) });
+    await check();
+
+    expect(fetch).toHaveBeenCalledTimes(looks ? 1 : 0);
   });
 
-  it('should fail when GitHub does not answer, so the check counts as failed', async () => {
+  it('should only log a warning when GitHub does not answer, and look again at the next check', async () => {
     githubAnswer({ message: 'rate limited' }, 403);
 
-    await expect(check()).rejects.toThrow();
+    await expect(check()).resolves.toBeUndefined();
+    expect(mocks.logger.warn).toHaveBeenCalled();
+    expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
     expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
   });
 });

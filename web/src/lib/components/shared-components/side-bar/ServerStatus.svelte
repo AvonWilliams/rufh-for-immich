@@ -99,4 +99,4 @@
   </a>
 {/if}
 
-<RufhReleaseLink />
+<RufhReleaseLink immichVersion={releaseInfo?.availableVersion} rufhVersion={info?.sourceRef} />
