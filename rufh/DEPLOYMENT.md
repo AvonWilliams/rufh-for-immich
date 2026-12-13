@@ -22,10 +22,10 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 | --- | --- |
 | *(no arguments)* | Interactive menu (`status`, `backup`, `install`, `downgrade`, `purge-partials`) |
 | `status` | Shows configured image, digest, running container health/version, `rufh` schema/row count, `rufh-partial` count/size, latest snapshot, and any `.in-progress` warning |
-| `backup` | Stops non-DB services, verifies zero active DB clients, takes an atomic snapshot, restarts services |
-| `install` | Preflights, resolves digest-pinned image, stops services, snapshots DB, writes override, starts and verifies container image ID; auto-restores on failure |
-| `downgrade` / `uninstall` | Preflights stock image version, stops services, snapshots DB, strips RUFH DB objects via `revert-to-immich.sh --yes --keep-files`, disables override, starts stock Immich; leaves `rufh-partial` files in place |
-| `restore` | Validates snapshot checksum/structure/metadata, stops services, restores DB and override/image, starts services |
+| `backup` | Stops non-DB services, verifies zero active DB clients, only then takes an atomic snapshot, and restarts services |
+| `install` | Preflights, resolves digest-pinned image, stops non-DB services and verifies zero active DB clients before snapshotting DB, writes override, starts and verifies container image ID; auto-restores on failure |
+| `downgrade` / `uninstall` | Preflights stock image version, stops non-DB services and verifies zero active DB clients before snapshotting DB, strips RUFH DB objects via `revert-to-immich.sh --yes --keep-files`, disables override, starts stock Immich; leaves `rufh-partial` files in place |
+| `restore` | Validates snapshot checksum/structure/metadata, stops non-DB services and verifies zero active DB clients before restoring DB and override/image, starts services |
 | `purge-partials` | Deletes unowned files in `rufh-partial`, protecting completed `public.asset` and active `rufh.asset_upload` paths |
 
 ### Key flags
@@ -59,10 +59,16 @@ Before stopping any service, `rufh-setup.sh` verifies:
 
 ## Quiesce and stop-first atomic snapshots
 
-For `backup`, `install`, `downgrade`, and `restore`, the script prints a shutdown warning listing the non-DB services to
-stop, asks for confirmation (unless `--yes`), stops all non-DB services, and waits for `pg_stat_activity`
-(`backend_type = 'client backend'`) on the Immich database to reach `0` (default timeout: 30 s, configurable via
-`RUFH_QUIESCE_TIMEOUT`). If any service fails to stop or an external database client (such as `psql`, pgAdmin, or a
+**No snapshot or restore ever runs against a live server.** Before running `install`, `backup`, `downgrade`, or
+`restore`, instruct your users to **finish/finalise any in-flight uploads** (official apps, RUFH app, web UI, and CLI)
+and pause app backups. Note that `rufh-setup.sh` verifies container shutdown and active database connections—not
+individual client upload queues.
+
+For `backup`, `install`, `downgrade`, and `restore`, the script prints a shutdown warning listing all non-DB services to
+stop, asks for confirmation (unless `--yes`), stops all non-DB services, and waits for both `docker compose ps -q` on
+every non-DB service to be empty and `pg_stat_activity` (`backend_type = 'client backend'`) on the Immich database to
+reach `0` (default timeout: 30 s, configurable via `RUFH_QUIESCE_TIMEOUT`). **Only after both checks pass does it run
+`pg_dump` or `pg_restore`.** If any service fails to stop or an external database client (such as `psql`, pgAdmin, or a
 backup tool) stays connected, the script automatically runs `docker compose up -d`, clears `.in-progress`, and aborts
 cleanly before creating any snapshot.
 
@@ -108,17 +114,17 @@ restoring a stock snapshot without an override) confirms the main Compose image 
 
 ## Planned downgrade / uninstall and partial files
 
-Stop backups in the RUFH Android application first, then run:
+Ask all users to finish/finalise in-flight uploads and pause app backups first, then run:
 
 ```sh
 ./rufh-setup.sh downgrade    # or: ./rufh-setup.sh uninstall
 ```
 
-The script checks that the stock image in your main Compose file is at least the database's Immich version, takes a
-stop-first snapshot, runs `revert-to-immich.sh --yes --keep-files` to strip every RUFH database object (`rufh` schema,
-legacy layout rows if any, `backup.upload` and `nightlyTasks.removeStaleUploads` settings, and
-`rufh-release-check-state`), verifies zero database residue, moves the override file aside
-(`*.rufh-disabled-<timestamp>`), and starts standard Immich.
+The script checks that the stock image in your main Compose file is at least the database's Immich version, stops all
+non-DB services and verifies zero active database client connections before taking a stop-first snapshot, runs
+`revert-to-immich.sh --yes --keep-files` to strip every RUFH database object (`rufh` schema, legacy layout rows if any,
+`backup.upload` and `nightlyTasks.removeStaleUploads` settings, and `rufh-release-check-state`), verifies zero database
+residue, moves the override file aside (`*.rufh-disabled-<timestamp>`), and starts standard Immich.
 
 Physical files in `<UPLOAD_LOCATION>/rufh-partial` are **left in place** without writing a manifest file. At completion,
 `rufh-setup.sh` prints their path, count, and total size, states that legacy Immich cannot resume them, and prints the

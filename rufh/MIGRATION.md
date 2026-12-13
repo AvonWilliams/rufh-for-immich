@@ -93,23 +93,28 @@ clients, and reverse proxies that block the required methods or headers.
 
 ## Before you change anything
 
-1. **Back up the database.** Use Immich's documented procedure. For example, on the Docker host:
+1. **Back up the database with non-DB services stopped.** Use `./rufh-setup.sh backup` (which stops all non-DB services,
+   verifies zero active PostgreSQL client connections, and only then writes a `0700`/`0600` `pg_dump -Fc` snapshot with
+   `.sha256` sidecar and `snapshot.meta` into `rufh-backups/`), or stop non-DB Immich services before running a manual
+   `pg_dump`:
 
    ```sh
+   docker compose stop immich-server
    docker exec -t immich_postgres pg_dump --clean --if-exists \
      --dbname=<DB_DATABASE_NAME> --username=<DB_USERNAME> \
      | gzip > immich-before-rufh.sql.gz
    ```
 
-   `rufh-setup.sh backup`, `install`, and `downgrade`/`uninstall` also take a stop-first atomic `pg_dump -Fc` snapshot
-   (mode `0700`/`0600` with `.sha256` sidecar and `snapshot.meta`) into `rufh-backups/` before mutating anything; see
-   [DEPLOYMENT.md](DEPLOYMENT.md).
+   `rufh-setup.sh install` and `downgrade`/`uninstall` also take a stop-first quiesce-verified snapshot before mutating
+   anything; see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 2. **Back up the whole machine if you can.** A Proxmox snapshot or virtual-machine snapshot is the fastest way back
    from a failed database migration. A database dump does not contain the media files.
 
-3. **Stop backups in the RUFH for Immich app** before switching or removing the server. An upload in progress when the
-   server changes cannot finish on the old server.
+3. **Ask all users to finish/finalise in-flight uploads and pause app backups** (official Immich apps, RUFH app, web UI,
+   and CLI) before upgrading, downgrading, or restoring. Standard uploads abort when services stop, and unfinished RUFH
+   uploads cannot be resumed by standard Immich after a downgrade. Note that `rufh-setup.sh` verifies container shutdown
+   and zero database clients, not individual client upload queues.
 
 4. **Try it on a test installation first.** Use a copy of the setup with a few test photos, upload from the app, and
    practise the way back. Do not learn the procedure on the library you cannot replace.
@@ -143,7 +148,8 @@ requires restoring a pre-upgrade backup.
 
 #### With the setup script
 
-In the folder that holds `docker-compose.yml` (or `compose.yaml`) and `.env`:
+Ask your users to finish/finalise any in-flight uploads and pause app backups first. Then, in the folder that holds
+`docker-compose.yml` (or `compose.yaml`) and `.env`:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/AvonWilliams/rufh-for-immich/rufh-v34/rufh/rufh-setup.sh
@@ -157,9 +163,9 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 
 - downloads `rufh-server-rufh-v34.digest`, pulls the `@sha256:...` digest, verifies local `RepoDigests` and image ID;
 - refuses if the running Immich is newer than the fork's base, checks disk space and Compose dependencies;
-- warns, confirms, stops non-DB services and verifies zero external DB clients (auto-restarting and aborting cleanly if
-  clients stay connected);
-- writes a stop-first atomic `0700`/`0600` snapshot into `rufh-backups/`;
+- warns, confirms, stops all non-DB services, and verifies zero active PostgreSQL client connections (restarting
+  services and aborting cleanly without taking a snapshot if any service or client stays connected);
+- **only then** writes a stop-first atomic `0700`/`0600` snapshot into `rufh-backups/`;
 - writes `docker-compose.override.yml` (or `compose.override.yaml`) setting the digest-pinned server image;
 - starts the server, waits for health, verifies the running container's `.Image` ID, and automatically restores the
   snapshot if startup fails.
@@ -168,9 +174,11 @@ Your own `docker-compose.yml` and `.env` are not changed. See [DEPLOYMENT.md](DE
 
 #### By hand
 
-1. Start from the `docker-compose.yml` and `.env` of Immich v3.4.2, so the database, Redis/Valkey and machine-learning
+1. Ask users to finish/finalise in-flight uploads and pause app backups, then take a database backup with non-DB services
+   stopped.
+2. Start from the `docker-compose.yml` and `.env` of Immich v3.4.2, so the database, Redis/Valkey and machine-learning
    images match that release. Changing only the server image can leave a database image the server will not start against.
-2. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag:
+3. Set the server image to the release's digest (from `rufh-server-rufh-v34.digest`) or exact release tag:
 
    ```yaml
    image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34
@@ -178,13 +186,13 @@ Your own `docker-compose.yml` and `.env` are not changed. See [DEPLOYMENT.md](DE
 
    Do not use the moving `release` tag: it follows new releases and may upgrade the database the next time you pull.
 
-3. Stop the old server, then pull and start the new one:
+4. Stop the old server, then pull and start the new one:
 
    ```sh
-   docker compose pull && docker compose up -d immich-server
+   docker compose stop immich-server && docker compose pull && docker compose up -d immich-server
    ```
 
-4. Never point two server builds at the same database at the same time. Stop one before starting the other.
+5. Never point two server builds at the same database at the same time. Stop one before starting the other.
 
 #### Verify
 
@@ -200,8 +208,8 @@ objects listed as "not the fork's".
 
 ### `rufh-v30` or `rufh-v32` to `rufh-v34`
 
-1. Back up the database (or let `rufh-setup.sh install` take a stop-first snapshot).
-2. Stop backups in the RUFH for Immich app.
+1. Ask all users to finish/finalise in-flight uploads and pause app backups.
+2. Back up the database (or let `rufh-setup.sh install` take a stop-first quiesce-verified snapshot).
 3. Run `./rufh-setup.sh install --tag rufh-v34` (which pins by digest and updates `docker-compose.override.yml`), or
    manually update the server image to `rufh-v34`'s digest and start it. If an earlier release was installed with
    `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`.
@@ -259,14 +267,17 @@ server rollback (the protocol and endpoints are identical), but it is not a gate
 
 #### Preferred: the setup script
 
+Ask all users to finish/finalise in-flight uploads and pause app backups first, then run:
+
 ```sh
 ./rufh-setup.sh downgrade    # alias: ./rufh-setup.sh uninstall
 ```
 
-It verifies the stock image in your main Compose file is at least the database's Immich version, stops non-DB services,
-takes a stop-first atomic snapshot, strips every fork database object via `revert-to-immich.sh --yes --keep-files`
-(`rufh` schema, legacy layout rows if any, fork settings, and release-check record), verifies zero DB residue, moves the
-override file aside, and starts standard Immich (automatically restoring the pre-downgrade snapshot if startup fails).
+It verifies the stock image in your main Compose file is at least the database's Immich version, stops all non-DB
+services and verifies zero active PostgreSQL client connections, **only then** takes a stop-first atomic snapshot,
+strips every fork database object via `revert-to-immich.sh --yes --keep-files` (`rufh` schema, legacy layout rows if
+any, fork settings, and release-check record), verifies zero DB residue, moves the override file aside, and starts
+standard Immich (automatically restoring the pre-downgrade snapshot if startup fails).
 
 Physical files in `rufh-partial` are left on disk (no manifest file is written); the script prints their path, count,
 and total size, notes that legacy Immich cannot resume them, and prints the exact cleanup command:
