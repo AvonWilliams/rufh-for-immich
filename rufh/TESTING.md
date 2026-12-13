@@ -15,7 +15,7 @@ suites (see [Deployment script verification](#deployment-script-verification)).
 
 | Section | What it covers |
 | --- | --- |
-| [Deployment script verification](#deployment-script-verification) | 78 CI unit tests, the `rufh-v35` checks, and the `rufh-v34` suites: 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
+| [Deployment script verification](#deployment-script-verification) | 83 CI unit tests, the `rufh-v35` checks, and the `rufh-v34` suites: 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
 | [Automated release gates (Layers 1–3)](#1-server-ci-and-documentation-tests) | Server tests, CI/doc/script guardrails, Android suite, and migration/way-back scenarios |
 | [Running the checks yourself](#37-running-the-checks-yourself) | Reproducing migration and way-back scenarios locally in disposable `rufh-migtest*` containers |
 | [Pre-release, Android, soak, and iOS checks](#4-private-pre-release-checks) | Historical-layout checks, leak scans, stocked-library runs, physical phone logs, soak metrics, and iOS Simulator runs |
@@ -34,7 +34,7 @@ There are seven verification layers.
 
 | Layer                           | Type          | When performed                      |
 | ------------------------------- | ------------- | ----------------------------------- |
-| 1. Server tests                 | Automated     | Every release                       |
+| 1. Server and web tests         | Automated     | Every release                       |
 | 2. Android application tests    | Automated     | Every release                       |
 | 3. Migration and way-back tests | Automated     | Every release                       |
 | 4. Private pre-release checks   | Partly manual | Before publishing                   |
@@ -62,7 +62,8 @@ These automated checks run against the exact source commit intended for release:
 | **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
 | **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
 | **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040323`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
-| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **78 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations, override-file and version warnings, restart after a failed dump). | **PASS:** zero shellcheck/syntax/YAML errors and 78/78 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
+| **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **83 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations, override-file and version warnings, restart after a failed dump, isolated helper containers). | **PASS:** zero shellcheck/syntax/YAML errors and 83/83 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
+| **1.11 Web application** | Runs Immich's web formatting, lint, type checks and unit tests, including the RUFH release notice's. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
 
 ---
 
@@ -180,7 +181,7 @@ This is intended to prevent accidental database incompatibility from being intro
 | P4  | Backup and restore                                        | Immich's documented backup and restore procedure works.                                                                                                                                                                                                                                                                                                                                             |
 | P5  | Doctor and purge                                          | `rufh-doctor` identifies unfinished uploads; `rufh-purge` removes only unfinished uploads, their files, the empty `rufh-partial` folders, the RUFH schema and the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`, the release-check record), leaving unrelated settings alone. Standard Immich then starts without unknown-setting warnings, and RUFH can recreate its schema. |
 | P6  | Web interface restore                                     | The steps of Immich's web restore work for a RUFH backup and a standard Immich backup.                                                                                                                                                                                                                                                                                                              |
-| P7  | Revert script                                             | `rufh/revert-to-immich.sh`, with the fork's image stopped, removes unfinished uploads, their files and every fork database object (on the old layout too, in the private pre-release checks). It refuses while the server is connected, its dry run changes nothing, standard Immich then starts cleanly with no data lost, and the fork can be installed again.                                    |
+| P7  | Revert script                                             | `rufh/revert-to-immich.sh`, with the fork's image stopped, removes unfinished uploads, their files and every fork database object (on the old layout too, in the private pre-release checks). It refuses while the server is connected, its dry run changes nothing, it keeps a finished photo's original and sidecar even when an unfinished upload's record names them, standard Immich then starts cleanly with no data lost, and the fork can be installed again.                                    |
 | P8  | Setup script on Docker Compose                            | `rufh/rufh-setup.sh` on a real Compose stack of standard Immich: `install` by digest, a smoke test, `restore` of the pre-install snapshot over a database that has gained a table the snapshot does not know, undoing that restore through its own `pre-restore` snapshot, and `downgrade`. Each step must leave the expected image and schema, and lose no data. |
 
 These tests cover more than normal forward upgrades. They deliberately test switching between implementations,
@@ -195,12 +196,12 @@ checks (section 4.1).
 The release workflow:
 
 1. Builds the server image.
-2. Runs the server tests.
+2. Runs the server and web tests.
 3. Runs the Android tests.
 4. Runs the migration and way-back checks against that image.
 5. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
    certificate.
-6. Publishes the image only after all of the above pass.
+6. Only after all of the above pass, signs the build provenance of the image and the APK and publishes the image.
 7. Verifies that the published image digest matches the tested image.
 8. Prepares a draft release with `rufh-server-<TAG>.digest`, the APK, its SHA-256, the two setup scripts and the release
    notes, which name the image. The release is published by hand.
@@ -317,9 +318,9 @@ from `rufh-v34` on, `downgrade` strips fork DB objects while leaving physical `r
 
 ### 4.5 Full test suites before tagging
 
-The test suites are also run by hand on the code to be released before it is tagged. The release gate then runs the
-server and Android suites again on the tagged commit. It does not run the web tests, formatting, lint or type checks, so
-for the web app the run by hand is the only one.
+The test suites are also run by hand on the code to be released before it is tagged. The release gate then runs them
+again on the tagged commit. Up to `rufh-v35` the gate left out the web checks, so for the web app the run by hand was the
+only one.
 
 **`rufh-v35`, 13 December 2026 (PASS):**
 
@@ -586,11 +587,11 @@ The following distinctions are important:
 
 | Verification                                         | Required before publication? | Automated? |
 | ---------------------------------------------------- | ---------------------------- | ---------- |
-| Server test suite                                    | Yes                          | Yes        |
+| Server and web test suites                           | Yes                          | Yes        |
 | Android test suite                                   | Yes                          | Yes        |
 | Migration and way-back tests                         | Yes                          | Yes        |
 | Migration & release documentation checks             | Yes                          | Yes        |
-| Deployment script CI (`shellcheck`, `bash -n`, 78 tests) | Yes                      | Yes        |
+| Deployment script CI (`shellcheck`, `bash -n`, 83 tests) | Yes                      | Yes        |
 | Historical private-layout tests                      | Pre-release verification     | Partly     |
 | Artifact leak scans                                  | Pre-release verification     | Partly     |
 | Manual code review                                   | Pre-release verification     | No         |

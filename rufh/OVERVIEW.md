@@ -110,7 +110,7 @@ client, and added stop-first deployment tooling — one small, testable step at 
    current `rufh-v35` build (`3040323`) on iOS; and a signed release build.
 8. **Way back (November–December 2026).** Fork data moved into its own `rufh` database schema so standard Immich starts
    on a fork database; added `rufh-doctor`, `rufh-purge`, automated way-back checks, and setup/revert scripts.
-9. **Release gates (December 2026).** An image is published only after server tests, app tests, and migration/way-back
+9. **Release gates (December 2026).** An image is published only after server, web and app tests and migration/way-back
    checks pass on that exact commit and image digest.
 10. **First public release & hardened deployment (December 2026).** Public repository, documentation, `rufh-v30`–`rufh-v32`,
     `rufh-v34` with stop-first atomic snapshots, digest-pinned installation, dependency preflight, and automatic failure

@@ -11,11 +11,26 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
+| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040324` | Signed build provenance, isolated helper containers, web checks in the release gate |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
 | [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
 | [`rufh-v30` (first release)](#first-release-rufh-v30-on-immich-v342) | `v3.4.2` | `3040299` | Initial public RUFH server, Android resumable upload app, `rufh` DB schema, way-back tools, and release gates |
+
+## `rufh-v36`, on Immich v3.4.2 (not released)
+
+Follows `rufh-v35`. The server, web and app code, the `rufh` database schema and the upload protocol are unchanged.
+Android app build `3040324`.
+
+- **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
+  commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
+- **Isolated helper containers:** `rufh-setup.sh` starts a downloaded image briefly to read its version. That container
+  now has no network, no writable disk and no privileges. The containers that look at or delete partial files in the
+  media folder have no network.
+- **`revert-to-immich.sh` keeps sidecar files** that a photo uses, as `purge-partials` and `rufh-purge` already did. No
+  real case is known; it needs an unfinished upload's record that names the sidecar.
+- **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 
 ## `rufh-v35`, on Immich v3.4.2
 

@@ -16,8 +16,8 @@ resumable uploads.
 - Hardened stop-first Docker Compose deployment wrapper (`rufh/rufh-setup.sh`) with quiesce-verified `0700`/`0600`
   atomic snapshots, digest-pinned installs, Compose dependency preflight, automatic failure recovery, clean DB
   downgrade, and opt-in `purge-partials`.
-- Automated CI verification covering server, Android, migration/way-back scenarios (one of them runs the setup script on
-  a real Docker Compose stack), release-doc consistency, and 78 deployment-script unit tests.
+- Automated CI verification covering server, web, Android, migration/way-back scenarios (one of them runs the setup script on
+  a real Docker Compose stack), release-doc consistency, and 83 deployment-script unit tests.
 
 ## Next
 
@@ -33,7 +33,7 @@ resumable uploads.
 Items raised in independent safety reviews and protocol audits that are tracked for future releases rather than shipped
 in `rufh-v35`:
 
-- **Supply-chain signing:** cosign image signatures and build provenance attestations (see
+- **Supply-chain signing:** cosign image signatures (see
   [README.md](../README.md#improvements-from-independent-reviews)).
 - **DB-preserving default uninstall:** an optional non-stripping default mode for uninstall alongside the current clean
   DB downgrade.

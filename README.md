@@ -177,7 +177,7 @@ generated files, configuration, and documentation, about 137 of Immich's files c
 
 | Area | Shipped | Deferred to future releases |
 | --- | --- | --- |
-| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-<TAG>.digest`; `.sha256` APK checksums; GitHub release attestation covering the scripts, APK and digest file | Cosign image signatures and build provenance attestations |
+| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-<TAG>.digest`; `.sha256` APK checksums; GitHub release attestation covering the scripts, APK and digest file; from `rufh-v36`, signed build provenance for the image and APK | Cosign image signatures |
 | **Hardened backups** | Stop-first quiesce-verified `0700`/`0600` atomic snapshots, symlink refusal, disk-space checks, opt-in `--keep N` retention | — |
 | **Dependency & install recovery** | Resolved Compose dependency preflight and automatic snapshot restore on startup failure | — |
 | **Non-destructive uninstall** | Clean DB downgrade leaving `rufh-partial/` intact, with opt-in `purge-partials` | DB-preserving default uninstall |

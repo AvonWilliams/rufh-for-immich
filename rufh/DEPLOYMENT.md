@@ -126,9 +126,16 @@ server `.digest` file and, from `rufh-v35`, `rufh-setup.sh` and `revert-to-immic
 `gh release verify-asset <TAG> <FILE> -R AvonWilliams/rufh-for-immich` (GitHub CLI 2.81 or newer). The server image is
 covered through the `.digest` file, which names the exact image that `install --tag` pins.
 
-**What is not attested.** The attestation shows that a file is the one published, not how it was built: there are no
-build provenance attestations for the image or the APK. The image in the registry carries no cosign signature, and
-`rufh-setup.sh` does not run `gh` for you.
+**How it was built.** From `rufh-v36`, the release workflow also signs a build provenance attestation for the server image
+and the APK. It names the workflow, the commit and the run that built them. With the GitHub CLI 2.81 or newer, signed in:
+
+```sh
+gh attestation verify "oci://$(cat rufh-server-<TAG>.digest)" -R AvonWilliams/rufh-for-immich
+gh attestation verify <APK> -R AvonWilliams/rufh-for-immich
+```
+
+**What is not attested.** The image in the registry carries no cosign signature, `rufh-v35` and older have no build
+provenance, and `rufh-setup.sh` does not run `gh` for you.
 
 ## Automatic failure recovery and manual restore
 
