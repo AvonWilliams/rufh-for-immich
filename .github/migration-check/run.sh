@@ -98,8 +98,13 @@ start_db() {
   docker run -d --name "$DB" --label "$LABEL" --network "$NET" \
     -e POSTGRES_PASSWORD=migtest -e POSTGRES_USER=postgres -e POSTGRES_DB=immich \
     -v "$VOL_DB":/var/lib/postgresql/data "$DB_IMAGE" >/dev/null
+  wait_db
+}
+
+# Asked over TCP: while PostgreSQL creates a new database, it answers on its socket only.
+wait_db() {
   for _ in $(seq 1 60); do
-    if docker exec "$DB" pg_isready -U postgres -d immich >/dev/null 2>&1; then return 0; fi
+    if docker exec "$DB" pg_isready -h 127.0.0.1 -U postgres -d immich >/dev/null 2>&1; then return 0; fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$DB" 2>/dev/null)" != "true" ]; then
       echo "database container exited" >&2; docker logs "$DB" >&2; exit 1
     fi
@@ -839,6 +844,8 @@ volumes:
 networks:
   default: {name: $NET, external: true}
 EOF
+  docker compose --project-directory "$P8_DIR" up -d database redis
+  wait_db
   docker compose --project-directory "$P8_DIR" up -d
   wait_server "$STOCK"
   seed
