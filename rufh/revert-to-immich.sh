@@ -151,8 +151,10 @@ if [ "$others" != 0 ]; then
   die "$others other connection(s) to $DB_NAME. Stop the Immich server first (docker compose stop immich-server)."
 fi
 
-# A path that a finished photo or video already owns is never listed, whatever the upload table says.
-UNOWNED='NOT EXISTS (SELECT 1 FROM public.asset a WHERE a."originalPath" = u.path)'
+# A path that a finished photo or video already owns, as its original or as another of its files (such as a sidecar), is
+# never listed, whatever the upload table says.
+UNOWNED='NOT EXISTS (SELECT 1 FROM public.asset a WHERE a."originalPath" = u.path)
+  AND NOT EXISTS (SELECT 1 FROM public.asset_file f WHERE f.path = u.path)'
 
 # The unfinished uploads, one "<id> <path>" per line, from whichever layout is present.
 upload_query() {
@@ -356,8 +358,7 @@ unowned_rows() {
     values+="$sep('$esc')"; sep=,
   done <<< "$1"
   [ -n "$values" ] || return 0
-  owned=$(sql "SELECT v.p FROM (VALUES $values) v(p) WHERE EXISTS
-    (SELECT 1 FROM public.asset a WHERE a.\"originalPath\" = v.p)") || return 1
+  owned=$(sql "SELECT u.path FROM (VALUES $values) u(path) WHERE NOT ($UNOWNED)") || return 1
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     grep -qxF -- "${row#* }" <<< "$owned" || printf '%s\n' "$row"

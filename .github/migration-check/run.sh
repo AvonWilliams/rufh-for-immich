@@ -691,6 +691,17 @@ revert_check() {
       || jsonb_build_object('id', '$gid', 'path', '$guarded', 'checksum', '\\x01'))).*
     FROM $table u LIMIT 1"
   echo "guard row planted on $guarded"
+  # The same for a file that belongs to a finished photo without being its original, such as a sidecar.
+  local sidecar_id sidecar
+  sidecar_id=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT gen_random_uuid()")
+  sidecar=$(dirname "$guarded")/$sidecar_id.xmp
+  docker exec "$SERVER" sh -c 'echo "<x:xmpmeta/>" > "$1"' _ "$sidecar"
+  docker exec "$DB" psql -U postgres -d immich -v ON_ERROR_STOP=1 -q -c "INSERT INTO asset_file (\"assetId\", type, path)
+    SELECT id, 'sidecar', '$sidecar' FROM asset WHERE \"originalPath\" = '$guarded'" -c "INSERT INTO $table
+    SELECT (jsonb_populate_record(NULL::$table, to_jsonb(u)
+      || jsonb_build_object('id', '$sidecar_id', 'path', '$sidecar', 'checksum', '\\x02'))).*
+    FROM $table u WHERE u.path <> '$guarded' LIMIT 1"
+  echo "guard row planted on the sidecar $sidecar"
   # The fork's release check keeps a record of its own in Immich's system_metadata; the way back must remove it.
   docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
     VALUES ('rufh-release-check-state', '{\"checkedAt\": \"2026-12-08T00:00:00.000Z\"}') ON CONFLICT (key) DO NOTHING"
@@ -722,11 +733,11 @@ revert_check() {
   [ "${held:-0}" -ge 1 ] || { echo "$name FAIL: the held session never connected" >&2; exit 3; }
   [ "$refused" = 1 ] || { cat "$OUT/$name-refused.txt"; echo "$name FAIL: the script did not refuse while another session was connected" >&2; exit 3; }
   docker rm -f "$SERVER" >/dev/null
-  # What the owners should be left with: their usage without the unfinished uploads, the guard row above not counted.
+  # What the owners should be left with: their usage without the unfinished uploads, the guard rows above not counted.
   local quota_sql='SELECT string_agg(id || '"' '"' || "quotaUsageInBytes", '"','"' ORDER BY id) FROM "user"' quota_want
   quota_want=$(docker exec "$DB" psql -U postgres -d immich -At -c "SELECT string_agg(o.id || ' ' ||
     greatest(o.\"quotaUsageInBytes\" - coalesce((SELECT sum(u.size) FROM $table u WHERE u.\"ownerId\" = o.id
-      AND u.path <> '$guarded'), 0), 0), ',' ORDER BY o.id) FROM \"user\" o")
+      AND u.path NOT IN ('$guarded', '$sidecar')), 0), 0), ',' ORDER BY o.id) FROM \"user\" o")
   [ "$quota_want" != "$(docker exec "$DB" psql -U postgres -d immich -At -c "$quota_sql")" ] \
     || { echo "$name FAIL: no quota is reserved before the revert" >&2; exit 3; }
   fp "$name-before"
