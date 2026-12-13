@@ -37,6 +37,17 @@ jobs:
             exit 1
           fi
 
+      # Parse every fork workflow as valid YAML before running tests.
+      - name: Check that the fork workflows parse as YAML
+        run: python3 -c 'import glob, yaml; [yaml.safe_load(open(p, encoding="utf-8")) for p in sorted(glob.glob(".github/workflows/rufh-*.yml"))]'
+
+      # Lint and unit-test the deployment/revert shell scripts on every PR and release.
+      - name: Check and test the setup scripts
+        run: |
+          bash -n rufh/rufh-setup.sh rufh/revert-to-immich.sh .github/scripts/test-rufh-setup.sh
+          shellcheck -S warning rufh/rufh-setup.sh rufh/revert-to-immich.sh .github/scripts/test-rufh-setup.sh
+          .github/scripts/test-rufh-setup.sh
+
       # The fork must never add to Immich's own migration track, or a stock server would refuse to
       # start on a fork database again. Fork migrations belong in server/src/schema/rufh-migrations.
       # .github/rufh-upstream-base names the upstream release the branch is rebased on; a rebase updates it.
