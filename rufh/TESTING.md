@@ -513,8 +513,9 @@ The simulator cannot adequately test:
 - **CI static & unit suite:** `shellcheck -S warning`, `bash -n`, and **78/78** unit tests in
   `.github/scripts/test-rufh-setup.sh`.
 - **Scenario P8, 13 December 2026 (PASS):** install, restore, undone restore and downgrade, run by hand on PostgreSQL 14
-  with the `rufh-v34` server image, whose upload code `rufh-v35` keeps. Its first run in the release gate is the one for
-  `rufh-v35`; the release notes link to it.
+  with the `rufh-v34` server image, then with a `rufh-v35` one. In its first release gate run the test itself stopped,
+  before it reached RUFH: it started standard Immich while the new database was still being created. The test now waits
+  for the database; the release notes link to the gate run that passed.
 - **Upgrade and restore from Immich v3.2.0, 13 December 2026 (PASS):** the `rufh-v35` scripts with the
   `rufh-v34` server image, on PostgreSQL 14 and 16. A failed install recovered to v3.2.0, the retry succeeded, `restore`
   went back to v3.2.0, and a second upgrade, backup and restore worked. A cut-off dump was refused with the database
