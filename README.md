@@ -14,6 +14,7 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [![License](https://img.shields.io/github/license/AvonWilliams/rufh-for-immich?style=flat)](LICENSE)
 
 **Release:** `rufh-v34` (Immich `v3.4.2`) ·
+[Website](https://avonwilliams.github.io/rufh-for-immich/) ·
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
 [Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
