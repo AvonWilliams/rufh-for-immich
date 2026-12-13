@@ -302,6 +302,31 @@ jobs:
           name: apk
           path: dist
 
+      - name: Write and verify the server digest file
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          APK: ${{ needs.apk.outputs.name }}
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid server image digest: '$DIGEST'"
+            exit 1
+          fi
+          image="$REGISTRY/${GITHUB_REPOSITORY,,}-server"
+          digest_file="dist/rufh-server-${GITHUB_REF_NAME}.digest"
+          printf '%s@%s\n' "$image" "$DIGEST" > "$digest_file"
+          if [ ! -r "$digest_file" ] || [ "$(wc -l < "$digest_file")" -ne 1 ] \
+            || ! grep -Eq '^[^[:space:]@]+@sha256:[0-9a-f]{64}$' "$digest_file"; then
+            echo "Written digest file failed validation: $digest_file"
+            exit 1
+          fi
+          files=(dist/*)
+          for f in "dist/$APK" "dist/$APK.sha256" "$digest_file"; do
+            if [ ! -f "$f" ] || [ ! -r "$f" ] || [ ! -s "$f" ] || ! printf '%s\n' "${files[@]}" | grep -qxF -- "$f"; then
+              echo "Release artifact missing from dist/* or unreadable: $f"
+              exit 1
+            fi
+          done
+
       - name: Write the notes
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
