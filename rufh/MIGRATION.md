@@ -147,8 +147,8 @@ clients, and reverse proxies that block the required methods or headers.
 The database service must be running when the setup script starts (the server can be running or stopped; if running, its
 version is read directly, otherwise `version_history` is checked). Start from standard Immich v3.4.2, the only supported
 version. On an older Immich, first upgrade to standard v3.4.2 by following Immich's own instructions, and check that it
-works. The script does not refuse an older version, but that path is not supported: the fork's first start would upgrade
-the database to v3.4.2, and going back would require restoring a pre-upgrade backup.
+works. On an older version the script warns and asks again, because that path is not supported: the fork's first start
+would upgrade the database to v3.4.2, and going back would require restoring a pre-upgrade backup.
 
 #### With the setup script
 
@@ -292,9 +292,9 @@ and total size, notes that standard Immich cannot resume them, and prints the ex
 ./rufh-setup.sh purge-partials
 ```
 
-`purge-partials` deletes only unowned files in `rufh-partial`, protecting any path referenced by `public.asset` or
-`rufh.asset_upload`. `downgrade` does not need the fork's image to start, so it also works when the fork no longer
-starts on the database.
+`purge-partials` deletes only unowned files in `rufh-partial`, protecting any path referenced by `public.asset`,
+`public.asset_file` (such as a sidecar) or `rufh.asset_upload`. `downgrade` does not need the fork's image to start, so
+it also works when the fork no longer starts on the database.
 
 #### By hand: purge, then switch
 

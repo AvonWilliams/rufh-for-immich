@@ -68,8 +68,10 @@ until the second prompt. Before stopping any service, `rufh-setup.sh` verifies:
 - Docker Compose v2 (`docker compose`) is available and parses your Compose configuration and `.env`.
 - The database service is running, reachable, and holds `public.kysely_migrations`.
 - `rufh-backups/` has at least `max(256 MiB, 2 × pg_database_size)` free disk space.
-- The running Immich version is not newer than the fork base (`v3.4.2`); downgrading a newer database is refused.
-- An existing override file not written by `rufh-setup.sh` is never overwritten or removed.
+- The running Immich version is not newer than the fork base (`v3.4.2`); downgrading a newer database is refused. Over an
+  older standard Immich, which is not supported, it warns and asks again.
+- An existing override file not written by `rufh-setup.sh` is never overwritten or removed. `install` also refuses when
+  Compose would not read the script's override: because another override file exists, or `COMPOSE_FILE` leaves it out.
 - **Light dependency guard** (compares resolved Compose service images against the fork base):
   - **PostgreSQL:** `< 14` is refused; `14` is the tested baseline; `15–17` (and other majors `!= 14`) print a warning
     and continue; unknown tags warn.
@@ -89,8 +91,8 @@ stop, asks for confirmation (unless `--yes`), stops all non-DB services, and wai
 every non-DB service to be empty and `pg_stat_activity` (`backend_type = 'client backend'`) on the Immich database to
 reach `0` (default timeout: 30 s, configurable via `RUFH_QUIESCE_TIMEOUT`). **Only after both checks pass does it run
 `pg_dump` or `pg_restore`.** If any service fails to stop or an external database client (such as `psql`, pgAdmin, or a
-backup tool) stays connected, the script automatically runs `docker compose up -d`, clears `.in-progress`, and aborts
-cleanly before creating any snapshot.
+backup tool) stays connected, or the dump fails or is interrupted, the script automatically runs `docker compose up -d`,
+clears `.in-progress`, and stops without a snapshot.
 
 Snapshots are created under `rufh-backups/snapshot-<direction>-<UTC-timestamp>/` by writing into a temporary staging
 directory and moving it atomically into place on completion:
@@ -135,11 +137,12 @@ that Immich spends updating the database does not count: the script says so and 
 2. Empties the `public` and `rufh` schemas, so nothing a newer Immich or RUFH added is left behind.
 3. Loads `database.dump` in the same transaction. If any of it fails, the database stays exactly as it was and the
    services stay stopped.
-4. Restores `override.yml` (or removes the script-managed override if `HAD_OVERRIDE=0`) and starts the recorded image.
+4. Restores `override.yml` (or removes the script-managed override if `HAD_OVERRIDE=0`) and starts Immich.
 5. Waits for server health and clears `.in-progress`.
 
-If you interrupt the script, Immich may be left stopped. The database is either unchanged or fully restored, so run the
-same command again, or start the services with `docker compose up -d`.
+If you interrupt the script before its snapshot is finished, it starts the services again. After that, Immich may be left
+stopped, and the install, downgrade or restore may be done or not; a database restore itself is never left half done. Run
+the same command again, or start the services with `docker compose up -d`.
 
 To restore any saved snapshot manually:
 
@@ -147,8 +150,13 @@ To restore any saved snapshot manually:
 ./rufh-setup.sh restore --backup rufh-backups/snapshot-<direction>-<timestamp>
 ```
 
+A restore takes the database back to the moment of the snapshot, and everything added since then is lost. `restore` says
+so, and first takes a `snapshot-pre-restore-<timestamp>` of the current database, so that you can return to it.
+
 Before stopping services, `restore` validates the `.sha256` checksum, `pg_restore --list`, `DB_NAME`, and (when
-restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`.
+restoring a stock snapshot without an override) confirms the main Compose image matches `snapshot.meta`'s `IMAGE`, or is its
+exact version. It warns when a moving tag such as `v3` now points to another image, which could upgrade the restored
+database, and names the `IMMICH_VERSION` to set.
 
 **Use the `rufh-v35` script or later to restore a snapshot of an Immich older than v3.4.0.** The `rufh-v34` script cannot
 load one over a database that has been upgraded since: it stops with `cannot drop constraint user_pkey` and leaves the

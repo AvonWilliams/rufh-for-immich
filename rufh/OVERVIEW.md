@@ -22,7 +22,7 @@ procedures, see [MIGRATION.md](MIGRATION.md); for technical protocol details and
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
-release ▸ `rufh-v32` ▸ **`rufh-v34`** ▸ _next: iOS_ ▸ _next: upstream_
+release ▸ `rufh-v32` ▸ `rufh-v34` ▸ **`rufh-v35`** ▸ _next: iOS_ ▸ _next: upstream_
 
 ## Why this project exists
 

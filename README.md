@@ -121,7 +121,7 @@ Server container: immich_server (health: healthy)
 Server image ID:  sha256:<64-hex>
 Immich version:   v3.4.2
 RUFH schema:      present (rufh.asset_upload rows: 0)
-Partial files:    /usr/src/app/upload/rufh-partial (0 file(s), 0 B)
+Partial files:    /path/to/library/rufh-partial (0 file(s), 0 B)
 Latest snapshot:  /path/to/immich/rufh-backups/snapshot-<timestamp>
 ```
 

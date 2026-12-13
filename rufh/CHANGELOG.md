@@ -45,6 +45,15 @@ Follows `rufh-v34`. The upload code, `rufh` database schema and upload protocol 
   longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
   database. Recovery also no longer stalls on the database session that a killed server leaves behind.
 
+### Safer setup script
+
+- **`restore` saves the current database first**, and says that everything added since the snapshot is lost.
+- **No surprise upgrades:** `downgrade` and `restore` warn when the standard image would be a newer Immich than yours, and
+  name the `IMMICH_VERSION` to set. `install` warns and asks again over an older, unsupported Immich.
+- **A failed or interrupted snapshot no longer leaves Immich stopped:** the services are started again.
+- **Override files:** `install` refuses when Compose would ignore one, instead of silently dropping its settings.
+- **`purge-partials` keeps sidecar files** that a photo uses.
+
 ## `rufh-v34`, on Immich v3.4.2
 
 Follows `rufh-v32`. **There are no changes to the server, web UI, or mobile app code**

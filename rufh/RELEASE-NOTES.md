@@ -45,6 +45,15 @@ The upload code, `rufh` database schema and upload protocol are unchanged.
   longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
   database. Recovery also no longer stalls on the database session that a killed server leaves behind.
 
+### Safer setup script
+
+- **`restore` saves the current database first**, and says that everything added since the snapshot is lost.
+- **No surprise upgrades:** `downgrade` and `restore` warn when the standard image would be a newer Immich than yours, and
+  name the `IMMICH_VERSION` to set. `install` warns and asks again over an older, unsupported Immich.
+- **A failed or interrupted snapshot no longer leaves Immich stopped:** the services are started again.
+- **Override files:** `install` refuses when Compose would ignore one, instead of silently dropping its settings.
+- **`purge-partials` keeps sidecar files** that a photo uses.
+
 ## Installing or upgrading
 
 Ask all users to **finish/finalise any in-flight uploads and pause app backups** first. Then, in the folder holding your
@@ -88,7 +97,7 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | --- | --- |
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
-| Deployment script CI: `shellcheck`, `bash -n`, and 58 `rufh-setup.sh` unit tests | Passed |
+| Deployment script CI: `shellcheck`, `bash -n`, and 78 `rufh-setup.sh` unit tests | Passed |
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, and P7 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 
