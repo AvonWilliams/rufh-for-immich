@@ -114,8 +114,9 @@ backup that keeps the last seven: `./rufh-setup.sh backup --yes --keep 7`.
 ## Digest pinning and artifact verification
 
 `install` never deploys a floating tag. `--tag rufh-v35` downloads `rufh-server-rufh-v35.digest` from the GitHub
-release, pulls `<repo>@sha256:...`, verifies the digest appears in local `RepoDigests`, records the local image ID,
-confirms the image is a RUFH build, and after startup confirms the running container's `.Image` ID matches.
+release, refuses it if it names any image but RUFH's own, pulls `<repo>@sha256:...`, verifies the digest appears in local
+`RepoDigests`, records the local image ID, confirms the image is a RUFH build, and after startup confirms the running
+container's `.Image` ID matches.
 
 The Android release publishes a plain `<apk>.sha256` checksum next to the APK.
 

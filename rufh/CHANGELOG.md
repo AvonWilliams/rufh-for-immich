@@ -11,7 +11,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040324` | Signed build provenance, isolated helper containers, web checks in the release gate |
+| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040324` | Signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
@@ -20,8 +20,8 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 ## `rufh-v36`, on Immich v3.4.2 (not released)
 
-Follows `rufh-v35`. The server, web and app code, the `rufh` database schema and the upload protocol are unchanged.
-Android app build `3040324`.
+Follows `rufh-v35`. The web and app code, the `rufh` database schema and the upload protocol are unchanged; the server
+changes only what it logs when an upload starts. Android app build `3040324`.
 
 - **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
   commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
@@ -30,6 +30,13 @@ Android app build `3040324`.
   media folder have no network.
 - **`revert-to-immich.sh` keeps sidecar files** that a photo uses, as `purge-partials` and `rufh-purge` already did. No
   real case is known; it needs an unfinished upload's record that names the sidecar.
+- **`purge-partials` is safe while an upload starts:** it could delete the partial file of an upload that started in the
+  moment between its two checks. The upload had to start again; the photo stayed on the phone. Seen in a test only.
+- **`install --tag` accepts only RUFH's own image:** it refuses a downloaded digest file that names another repository.
+- **Less in the upload log:** the server logged the file name, dates, device and visibility (such as Locked) of every
+  photo when its upload started. It now logs the user's ID, the sizes and the protocol version.
+- **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
+  not only Immich's.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 
 ## `rufh-v35`, on Immich v3.4.2

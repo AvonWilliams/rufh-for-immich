@@ -17,7 +17,7 @@ resumable uploads.
   atomic snapshots, digest-pinned installs, Compose dependency preflight, automatic failure recovery, clean DB
   downgrade, and opt-in `purge-partials`.
 - Automated CI verification covering server, web, Android, migration/way-back scenarios (one of them runs the setup script on
-  a real Docker Compose stack), release-doc consistency, and 83 deployment-script unit tests.
+  a real Docker Compose stack), release-doc consistency, and 87 deployment-script unit tests.
 
 ## Next
 

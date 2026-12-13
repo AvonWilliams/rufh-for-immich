@@ -83,13 +83,20 @@ curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/ru
 curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/revert-to-immich.sh
 ```
 
-**Optional:** before you run them, check that the scripts are the ones published with this release. This needs the
-[GitHub CLI](https://cli.github.com) 2.81 or newer (some Linux distributions package an older one):
+**Optional:** before you run them, check that the scripts, and the file that names the server image, are the ones
+published with this release. This needs the [GitHub CLI](https://cli.github.com) 2.81 or newer (some Linux distributions
+package an older one):
 
 ```sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-server-rufh-v35.digest
 gh release verify rufh-v35 -R AvonWilliams/rufh-for-immich
-for f in rufh-setup.sh revert-to-immich.sh; do gh release verify-asset rufh-v35 "$f" -R AvonWilliams/rufh-for-immich; done
+for f in rufh-setup.sh revert-to-immich.sh rufh-server-rufh-v35.digest; do
+  gh release verify-asset rufh-v35 "$f" -R AvonWilliams/rufh-for-immich
+done
 ```
+
+To install exactly the image you checked, use `--digest-file rufh-server-rufh-v35.digest` below instead of
+`--tag rufh-v35`.
 
 Then install:
 
@@ -120,10 +127,10 @@ Image digest:     sha256:<64-hex>
 Override:         docker-compose.override.yml (managed by rufh-setup)
 Server container: immich_server (health: healthy)
 Server image ID:  sha256:<64-hex>
-Immich version:   v3.4.2
+Immich version:   3.4.2
 RUFH schema:      present (rufh.asset_upload rows: 0)
 Partial files:    /path/to/library/rufh-partial (0 file(s), 0 B)
-Latest snapshot:  /path/to/immich/rufh-backups/snapshot-<timestamp>
+Latest snapshot:  /path/to/immich/rufh-backups/snapshot-install-<timestamp>
 ```
 
 | Command | Action |

@@ -245,7 +245,11 @@ and drafts a GitHub Release for manual publication. See [TESTING.md](TESTING.md)
 - Unfinished uploads reserve storage quota and occupy disk space in `rufh-partial` (up to full file size) until
   completed, cancelled, purged, or cleaned up after 72 hours of inactivity (`backup.upload.maxAgeHours`).
 - A server process handles at most 5 concurrent resumable upload requests (extra requests get a retry-later response;
-  the rest of Immich stays responsive). Per-user and shared-link limits are provisional.
+  the rest of Immich stays responsive).
+- A user can have at most 50 unfinished uploads of 1 TiB in total, counted once for their own uploads and once for guests'
+  uploads through their shared links. One shared link can have at most 10, of 25 GiB in total. These limits are
+  provisional. An upload reserves its full size in the owner's storage quota when it starts, before the data arrives, so
+  guests of a link that allows uploads can hold up to 25 GiB of that quota until the cleanup above removes them.
 - Test suites cover defined scenarios and environments; they cannot guarantee every proxy, third-party integration,
   deployment layout, or future upstream release.
 
