@@ -9,6 +9,7 @@ version rules, compatibility matrices, data-preservation guarantees, and recover
 This release (`rufh-v36`) is based on **Immich v3.4.2** (Android app build `3040325`). Its `rufh` database schema and
 upload protocol are unchanged since `rufh-v31`, so moving between `rufh-v31`, `rufh-v32`, `rufh-v34`, `rufh-v35` and
 `rufh-v36` is a server image swap. Evidence recorded on those earlier releases is named as such below.
+Test builds of this release are tagged `rufh-rc36-1`, `rufh-rc36-2` and so on, and follow the same steps.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
 is known.
