@@ -74,9 +74,9 @@ little whenever the code or documentation changes, this report included.
 | Tests     | 45 | 21,944 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 26 | 4,588 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,857 | 4 | +280 / −258 | 93.2% |
-| Config    | 5         | 40                 | 90                   | +207 / −176                   | 16.2%                             |
-| **All**   | **149** | **39,559** | **137** | **+1,074 / −560** | **97.4%** |
+| Docs      | 29 | 3,861 | 4 | +280 / −258 | 93.2% |
+| Config    | 5 | 41 | 90 | +209 / −177 | 16.4% |
+| **All**   | **149** | **39,564** | **137** | **+1,076 / −561** | **97.4%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 38 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
@@ -88,14 +88,14 @@ The same totals by area, to show that they add up:
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
 | Server                  | 55 | 16,206 | 23 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 29 | 11,509 | 96 |
+| Android application     | 29 | 11,510 | 96 |
 | Web application         | 6 | 179 | 9 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,915 (1,327 counted as source above) | 0 |
-| Documentation           | 29 | 3,857 | 4 |
+| Documentation           | 29 | 3,861 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **149** | **39,559** | **137** |
+| **All**                 | **149** | **39,564** | **137** |
 
 ## Server
 
@@ -313,7 +313,7 @@ router hook and identity/icon files.
 | File                                                                                                             | +/−     | Kind      | Why it changes                                     |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | --------- | -------------------------------------------------- |
 | [`test/providers/app_life_cycle_provider_test.dart`](../mobile/test/providers/app_life_cycle_provider_test.dart) | +69/−20 | tests     | Adapts to the once-only resume.                    |
-| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                       | +2/−2   | config    | Background task identifiers and the launcher name. |
+| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                       | +4/−3   | config    | Background task identifiers and the launcher name. |
 | [`ios/Runner/Core/URLSessionManager.swift`](../mobile/ios/Runner/Core/URLSessionManager.swift)                   | +2/−1   | config    | Keychain label under the fork's identity.          |
 | [`ios/fastlane/Fastfile`](../mobile/ios/fastlane/Fastfile)                                                       | +2/−1   | config    | The bundle id base.                                |
 | [`android/app/build.gradle`](../mobile/android/app/build.gradle)                                                 | +1      | config    | Applies `rufh.gradle`.                             |
