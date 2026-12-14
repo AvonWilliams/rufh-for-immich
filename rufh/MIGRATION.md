@@ -70,12 +70,12 @@ not permanently downgrade the app.
 
 | From | To | Status | Evidence |
 | --- | --- | --- | --- |
-| Standard Immich v3.4.2 | `rufh-v36` | Automated gate & deployment suite | Scenarios A and P8; `rufh-v34` deployment pressure suite |
+| Standard Immich v3.4.2 | `rufh-v36` | Automated gate & deployment suite | Scenarios A and P8; deployment pressure suite |
 | `rufh-v30` to `rufh-v35` | `rufh-v36` | Automated gate | Scenario B, from the newest earlier release (`rufh-v35`) |
 | `rufh-v36` | `rufh-v30` to `rufh-v35` | Automated gate | Scenario R2 (image swap), to the newest earlier release (`rufh-v35`) |
-| `rufh-v36` | Standard Immich v3.4.2 | Automated gate & deployment suite | Scenarios P1, P7 and P8; `rufh-v34` `downgrade`/`purge-partials` suite |
-| Standard Immich | `rufh-v36` → standard | Automated gate & deployment suite | Scenarios P1 and P8; multi-cycle `rufh-v34` pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) |
-| Any of the above, database backup | Restored database | Automated gate & deployment suite | Scenarios P4, P6 and P8 (`rufh-setup.sh restore`); `rufh-v34` failure-recovery suite |
+| `rufh-v36` | Standard Immich v3.4.2 | Automated gate & deployment suite | Scenarios P1, P7 and P8; `downgrade`/`purge-partials` stages of the pressure suite |
+| Standard Immich | `rufh-v36` → standard | Automated gate & deployment suite | Scenarios P1 and P8; multi-cycle pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) |
+| Any of the above, database backup | Restored database | Automated gate & deployment suite | Scenarios P4, P6 and P8 (`rufh-setup.sh restore`); failure-recovery stage of the pressure suite |
 | Never-published pre-release legacy layout | `rufh-v36` | Private pre-release only | Scenarios P2 and P3 need an unpublished image; they are skipped in the public gate |
 
 The gate runs on each release's own image before it is published; the release notes link to the run. Scenario P8, which
@@ -331,7 +331,7 @@ if present, and the fork's settings. It refuses while another client is connecte
 
 ### Standard Immich → RUFH → standard Immich
 
-This round trip is scenario P1, and P8 makes it with `rufh-setup.sh`; the `rufh-v34` deployment suite repeated it.
+This round trip is scenario P1, and P8 makes it with `rufh-setup.sh`; the deployment pressure suite repeats it.
 Standard Immich starts on the database without needing the `rufh` schema, and RUFH can start again afterwards and reuse
 it. An upload left unfinished before the switch cannot complete on standard Immich; the app falls back to the standard
 upload and starts that file again. If you want the unfinished data gone, run `./rufh-setup.sh downgrade` followed by

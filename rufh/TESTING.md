@@ -15,7 +15,7 @@ suites (see [Deployment script verification](#deployment-script-verification)).
 
 | Section | What it covers |
 | --- | --- |
-| [Deployment script verification](#deployment-script-verification) | 87 CI unit tests, the `rufh-v35` checks, and the `rufh-v34` suites: 48-asset multi-stage Compose pressure suite (39/39), quiesce-abort re-verification (10/10), and blind multi-user Android emulator UAT |
+| [Deployment script verification](#deployment-script-verification) | 87 CI unit tests; the 48-asset multi-stage Compose pressure suite (39/39) and quiesce-abort suite (10/10), first run for `rufh-v34` and repeated for `rufh-v36`; the `rufh-v35` checks; and the `rufh-v34` blind multi-user Android emulator UAT |
 | [Automated release gates (Layers 1–3)](#1-server-ci-and-documentation-tests) | Server tests, CI/doc/script guardrails, Android suite, and migration/way-back scenarios |
 | [Running the checks yourself](#37-running-the-checks-yourself) | Reproducing migration and way-back scenarios locally in disposable `rufh-migtest*` containers |
 | [Pre-release, Android, soak, and iOS checks](#4-private-pre-release-checks) | Historical-layout checks, leak scans, stocked-library runs, physical phone logs, soak metrics, and iOS Simulator runs |
@@ -322,6 +322,18 @@ The test suites are also run by hand on the code to be released before it is tag
 again on the tagged commit. Up to `rufh-v35` the gate left out the web checks, so for the web app the run by hand was the
 only one.
 
+**`rufh-v36`, 14 December 2026 (PASS):**
+
+| Suite | Result |
+| --- | --- |
+| Server unit tests | 2,957 passed, 0 failed |
+| Server database tests | 939 passed, 0 failed |
+| Upload tests against a running server | 59 passed, 0 failed |
+| Web unit tests | 454 passed, 0 failed |
+| Android unit tests | 1,923 passed, 0 failed |
+| Formatting, lint, types and static analysis (server, web, Android) | No problems |
+| API description and generated client match the server code | Identical |
+
 **`rufh-v35`, 13 December 2026 (PASS):**
 
 | Suite | Result |
@@ -509,6 +521,21 @@ The simulator cannot adequately test:
 ---
 
 ## Deployment script verification
+
+### `rufh-v36`
+
+Run by hand on 14 December 2026, on disposable Docker Compose stacks, with the `rufh-v36` scripts. The image was a test
+build, not the release image: the published `rufh-v35` image with the server and web code of `rufh-v36` in place of its
+own. The release gate repeats the unit tests and the scenarios on the release image itself.
+
+| Check | Result |
+| --- | --- |
+| `shellcheck -S warning`, `bash -n` and the unit tests in `.github/scripts/test-rufh-setup.sh` | 87/87 PASS |
+| Migration and way-back scenarios A, P1, P4, P5, P6, P7 and P8, and B and R2 with the published `rufh-v35` | 9/9 PASS |
+| Multi-stage 48-asset pressure suite, the stages described under [`rufh-v34`](#rufh-v34) | 39/39 PASS |
+| Quiesce-abort suite: a database client that stays connected stops `backup` and `install` cleanly | 10/10 PASS |
+
+Scenarios P2 and P3 were not run, because they need an image that was never published.
 
 ### `rufh-v35`
 

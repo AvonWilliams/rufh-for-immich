@@ -107,13 +107,14 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, P7, and P8 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 
-Real-world Docker Compose deployment verification of `rufh-v34`'s scripts on disposable test stacks (full evidence in
+Real-world Docker Compose deployment verification of this release's scripts on disposable test stacks, run by hand on
+14 December 2026 with a test build of this release's server and web code (details in
 [TESTING.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/TESTING.md#deployment-script-verification)):
 
 | Check | Result |
 | --- | --- |
 | Multi-stage 48-asset pressure suite (Stages A–F: stock baseline, stop-first snapshots, digest-pinned install, multi-chunk RUFH + unfinished uploads, clean downgrade + `purge-partials`, 2-cycle reinstall, failed-install auto-recovery, explicit restores, tamper refusal, PostgreSQL 16 warn-and-continue) | 39/39 Passed |
-| Post-fix quiesce-abort re-verification (active external `psql` client during `backup` and `install` aborts cleanly, auto-restarts services, clears `.in-progress`, plus regression of all four service-stopping subcommands) | 10/10 Passed |
+| Quiesce-abort suite (active external `psql` client during `backup` and `install` aborts cleanly, auto-restarts services, clears `.in-progress`, plus regression of all four service-stopping subcommands) | 10/10 Passed |
 
 The Android app has been in daily use on our own server since November 2026. The current app version has not been tested
 on a physical iPhone (iOS remains experimental).
