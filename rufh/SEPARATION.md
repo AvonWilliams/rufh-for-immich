@@ -101,7 +101,7 @@ The same totals by area, to show that they add up:
 
 ### New files
 
-Twenty-five hand-written source files (~4,300 lines), one generated SQL query file (~280 lines), and twenty-eight test
+Twenty-five hand-written source files (~4,300 lines), one generated SQL query file (~280 lines), and twenty-nine test
 files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.2, about **99%** are in these new files.
 
 <details>
@@ -139,7 +139,7 @@ One generated file, about 280 lines:
 [`src/queries/asset.upload.repository.sql`](../server/src/queries/asset.upload.repository.sql), the generated SQL for
 the upload repository. The build writes it afresh each time; it is never edited by hand.
 
-Twenty-eight test files and test helpers, about 11,600 lines. The largest are
+Twenty-nine test files and test helpers, about 11,600 lines. The largest are
 [`src/services/asset-upload.service.spec.ts`](../server/src/services/asset-upload.service.spec.ts) (4,099),
 [`test/medium/specs/services/asset-upload.service.spec.ts`](../server/test/medium/specs/services/asset-upload.service.spec.ts)
 (1,549),
@@ -155,16 +155,16 @@ Immich's test factories without changing them.
 
 </details>
 
-### Immich files changed (16 source, 5 tests, 2 generated/config)
+### Immich files changed (17 source, 5 tests, 2 generated/config)
 
 Most edits are small registration lines, config/job entries, quota queries, and the migration/version-check hooks.
 Immich's `server/Dockerfile` is unchanged; the release builds Immich's image first and adds [`rufh/Dockerfile`](Dockerfile)
 on top.
 
 <details>
-<summary>Server changed Immich files (23 files)</summary>
+<summary>Server changed Immich files (24 files)</summary>
 
-#### Source (16)
+#### Source (17)
 
 | File                                                                                             | +/−    | Why it changes                                                                                     |
 | ------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------- |
@@ -184,6 +184,7 @@ on top.
 | [`src/controllers/index.ts`](../server/src/controllers/index.ts)                                 | +2     | Registers the upload controller.                                                                   |
 | [`src/repositories/websocket.repository.ts`](../server/src/repositories/websocket.repository.ts) | +4     | Sends an aborted-upload event and a newer fork release to connected clients.                       |
 | [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +10/−0 | Its version check also looks for the fork's releases, on Immich's release channel.                 |
+| [`src/emails/components/immich.layout.tsx`](../server/src/emails/components/immich.layout.tsx)   | +2/−2  | The fork's logo at the top of the emails, loaded from the project's website.                       |
 
 #### Tests (5)
 
@@ -266,7 +267,7 @@ Fifteen test files, about 8,500 lines:
 [`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (128),
 [`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65),
 [`rufh_icon_fits_circle_test.dart`](../mobile/test/utils/rufh_icon_fits_circle_test.dart) (56),
-[`rufh_icon_dark_test.dart`](../mobile/test/utils/rufh_icon_dark_test.dart) (66),
+[`rufh_icon_dark_test.dart`](../mobile/test/utils/rufh_icon_dark_test.dart) (73),
 [`rufh_logo_theme_test.dart`](../mobile/test/widgets/common/rufh_logo_theme_test.dart) (22) and
 [`rufh_app_name_test.dart`](../mobile/test/utils/rufh_app_name_test.dart) (36).
 
@@ -279,6 +280,7 @@ The fork's icons replace Immich's own files under their stock names: Android's `
 adaptive icon layers, iOS's `AppIcon.appiconset`, and the web's `web/static` icon files. The iOS set holds one picture
 each for light, dark and tinted, from which Xcode makes every size, so 33 of Immich's smaller ones are deleted. The two
 Android icon layers, the dark loading-screen pictures and the dark in-app logo are new files; no asset catalogue is added.
+The app store pictures and one picture in the app's "What's new" list show the fork's logo under Immich's file names.
 
 The fork's reservations live in a database file of their own, `immich_rufh.sqlite`, next to Immich's. Immich's
 `database.dart` and its schema snapshots are stock: Immich's database stays at Immich's schema version 35, so the fork
@@ -437,7 +439,7 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 
 | Area                    | What removal takes                                                                                                                                                                                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Server                  | Delete the 54 new files (one of them a generated query file) and `rufh/Dockerfile`; revert the 16 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate `user.repository.sql`.                                                                                                                       |
+| Server                  | Delete the 55 new files (one of them a generated query file) and `rufh/Dockerfile`; revert the 17 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate `user.repository.sql`.                                                                                                                       |
 | Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                                |
 | Android application     | Delete 13 source files, 15 test files, the two identity files and the Android and iOS launcher icon folders; restore 14 Dart files, 1 test file and 12 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
 | API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                       |

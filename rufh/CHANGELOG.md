@@ -21,7 +21,8 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 ## `rufh-v36`, on Immich v3.4.2 (not released)
 
 Follows `rufh-v35`. The web and phone apps change only their name and icon. The `rufh` database schema and the upload
-protocol are unchanged, and the server changes only what it logs when an upload starts. Android app build `3040325`.
+protocol are unchanged, and the server changes only what it logs when an upload starts and the logo in its emails.
+Android app build `3040325`.
 
 - **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
   commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
@@ -39,8 +40,9 @@ protocol are unchanged, and the server changes only what it logs when an upload 
   not only Immich's.
 - **A new icon:** five curved brush leaves in the colours of Immich's flower, with the same red letters. It replaces the
   flower in the app, on the home screen, in notifications, on the loading screens and in the web app's pages, which still
-  showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon. The words in
-  the logos are unchanged.
+  showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon.
+- **The logo in emails is the fork's:** the server's emails showed Immich's, loaded from `immich.app`. They now load the
+  fork's from this project's website.
 - **The app icon fits round icons:** phones with round icons cut off the letters, and so did the round picture in the
   app's account window when nobody is logged in.
 - **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app: under
