@@ -20,8 +20,8 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 ## `rufh-v36`, on Immich v3.4.2 (not released)
 
-Follows `rufh-v35`. The web and app code, the `rufh` database schema and the upload protocol are unchanged; the server
-changes only what it logs when an upload starts. Android app build `3040325`.
+Follows `rufh-v35`. The web and phone apps change only their name and icon. The `rufh` database schema and the upload
+protocol are unchanged, and the server changes only what it logs when an upload starts. Android app build `3040325`.
 
 - **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
   commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
@@ -39,8 +39,9 @@ changes only what it logs when an upload starts. Android app build `3040325`.
   not only Immich's.
 - **The app icon fits round icons:** phones with round icons cut off the letters. The logo is now smaller in the Android
   icon, the Android loading screen and the icon of the installed web app.
-- **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app. The
-  app ID is the same, so the update installs over the existing app.
+- **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app: under
+  the icon, in the share menu, in the widget list and in the recent apps list. The app ID is the same, so the update
+  installs over the existing app. The web app is called RUFH for Immich in the browser tab and RUFH Immich when installed.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 
 ## `rufh-v35`, on Immich v3.4.2

@@ -253,7 +253,7 @@ reservations live in `immich_rufh.sqlite` next to Immich's database (leaving Imm
 | [`lib/widgets/common/app_bar_dialog/rufh_release_notice.dart`](../mobile/lib/widgets/common/app_bar_dialog/rufh_release_notice.dart) | 88    | A newer fork release, and the warning under Immich's own update notice.                   |
 | [`lib/providers/rufh_release.provider.dart`](../mobile/lib/providers/rufh_release.provider.dart)                                     | 35    | Reads the server's release notice and which fork release the server runs.                 |
 
-Eleven test files, about 8,300 lines:
+Thirteen test files, about 8,400 lines:
 [`rufh_upload_worker_test.dart`](../mobile/test/services/rufh_upload_worker_test.dart) (4,960),
 [`rufh_client_test.dart`](../mobile/test/repositories/rufh_client_test.dart) (1,051),
 [`rufh_foreground_upload.service_test.dart`](../mobile/test/services/rufh_foreground_upload.service_test.dart) (887),
@@ -263,8 +263,10 @@ Eleven test files, about 8,300 lines:
 [`auth_provider_test.dart`](../mobile/test/providers/auth_provider_test.dart) (120),
 [`rufh_upload_repository_test.dart`](../mobile/test/repositories/rufh_upload_repository_test.dart) (100),
 [`asset_metadata_builder_test.dart`](../mobile/test/services/asset_metadata_builder_test.dart) (89),
-[`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (128) and
-[`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65).
+[`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (128),
+[`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65),
+[`rufh_icon_fits_circle_test.dart`](../mobile/test/utils/rufh_icon_fits_circle_test.dart) (52) and
+[`rufh_app_name_test.dart`](../mobile/test/utils/rufh_app_name_test.dart) (36).
 
 Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id and
 launcher name, applied by one line in Immich's `build.gradle`; and
@@ -285,15 +287,15 @@ network client and the asset metadata model (all unchanged), and the upload resu
 
 </details>
 
-### Immich files changed (10 source, 9 tests/config/generated, and the icon and logo files)
+### Immich files changed (12 source, 13 tests/config/generated, and the icon and logo files)
 
-The fork touches no route table, settings page, or entry point; four providers change alongside the foreground upload
-router hook and identity/icon files.
+The fork touches no route table or settings page, and in the entry point only the app's name; four providers change
+alongside the foreground upload router hook and the identity, name and icon files.
 
 <details>
-<summary>Mobile changed Immich files (19 files, icons and logos not listed)</summary>
+<summary>Mobile changed Immich files (25 files, icons and logos not listed)</summary>
 
-#### Source (10)
+#### Source (12)
 
 | File                                                                                                                                 | +/−      | Why it changes                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -307,8 +309,10 @@ router hook and identity/icon files.
 | [`lib/domain/models/store.model.dart`](../mobile/lib/domain/models/store.model.dart)                                                 | +3       | The upload-capability cache key, at 1142, far from Immich's own ids.                                                                        |
 | [`lib/providers/websocket.provider.dart`](../mobile/lib/providers/websocket.provider.dart)                                           | +5       | Hands the server's notice of a newer fork release to the fork's provider.                                                                   |
 | [`lib/widgets/common/app_bar_dialog/app_bar_server_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_server_info.dart) | +3       | Shows the fork's release notice and warning.                                                                                                |
+| [`lib/main.dart`](../mobile/lib/main.dart)                                                                                           | +1/−1    | The app's name in the recent apps list.                                                                                                     |
+| [`lib/pages/common/splash_screen.page.dart`](../mobile/lib/pages/common/splash_screen.page.dart)                                     | +1/−1    | The same name on the loading screen.                                                                                                        |
 
-#### Tests, config and generated (9)
+#### Tests, config and generated (13)
 
 | File                                                                                                             | +/−     | Kind      | Why it changes                                     |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | --------- | -------------------------------------------------- |
@@ -320,6 +324,10 @@ router hook and identity/icon files.
 | [`pubspec.yaml`](../mobile/pubspec.yaml)                                                                         | +1/−1   | config    | The fork's build number.                           |
 | [`android/fastlane/Appfile`](../mobile/android/fastlane/Appfile)                                                 | +1/−1   | config    | The package name.                                  |
 | [`ios/fastlane/Appfile`](../mobile/ios/fastlane/Appfile)                                                         | +1/−1   | config    | The bundle id.                                     |
+| [`android/app/src/main/AndroidManifest.xml`](../mobile/android/app/src/main/AndroidManifest.xml)                 | +6/−6   | config    | The name in the share menu.                        |
+| [`android/app/src/main/res/values/strings.xml`](../mobile/android/app/src/main/res/values/strings.xml)           | +1/−1   | config    | The name in the widget list.                       |
+| [`RandomConfigure.kt`](../mobile/android/app/src/main/kotlin/app/alextran/immich/widget/configure/RandomConfigure.kt) | +1/−1   | config    | The name in the widget setup.                      |
+| [`ios/WidgetExtension/widgets/MemoryWidget.swift`](../mobile/ios/WidgetExtension/widgets/MemoryWidget.swift)     | +2/−2   | config    | The name in the widget list.                       |
 | [`mise.lock`](../mobile/mise.lock)                                                                               | +27/−29 | generated | Toolchain pins changed by the fork's build.        |
 
 </details>
@@ -331,9 +339,11 @@ link a warning that names both versions. Three source files of the fork's own, i
 [`web/src/lib/rufh`](../web/src/lib/rufh), about 90 lines: the link and the warning
 ([`RufhReleaseLink.svelte`](../web/src/lib/rufh/RufhReleaseLink.svelte)), the manager that receives the server's notice
 and the rule for what is shown ([`rufh-release.ts`](../web/src/lib/rufh/rufh-release.ts), which links only to the
-fork's releases), with three test files. Four Immich files change: `ServerStatus.svelte` (+3, places the link),
-`stores/websocket.ts` (+2, the type of the fork's release event), and `NewVersionCheckSettings.svelte` (+3/−1) and
-`OnboardingServerPrivacy.svelte` (+1/−1), whose privacy text names `api.github.com` too.
+fork's releases), with four test files. Eight Immich files change: `ServerStatus.svelte` (+3, places the link),
+`stores/websocket.ts` (+2, the type of the fork's release event), `NewVersionCheckSettings.svelte` (+3/−1) and
+`OnboardingServerPrivacy.svelte` (+1/−1), whose privacy text names `api.github.com` too, and four files that name the
+fork: the browser tab titles in `+layout.svelte`, `SharedLinkPage.svelte` and `SharedLinkErrorPage.svelte` (+1/−1 each),
+and the installed web app's name in [`manifest.json`](../web/static/manifest.json) (+2/−2).
 
 ## API description and SDK
 
@@ -420,9 +430,9 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Server                  | Delete the 54 new files (one of them a generated query file) and `rufh/Dockerfile`; revert the 16 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate `user.repository.sql`.                                                                                                                       |
 | Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                                |
-| Android application     | Delete 13 source files, 12 test files, the two identity files and the Android and iOS launcher icon folders; restore 10 Dart files, 1 test file and 7 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
+| Android application     | Delete 13 source files, 13 test files, the two identity files and the Android and iOS launcher icon folders; restore 12 Dart files, 1 test file and 11 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
 | API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                       |
-| Web application         | Delete `web/src/lib/rufh` (three source files and three tests); revert the four edited Immich files.                                                                                                                                                                                                                                                           |
+| Web application         | Delete `web/src/lib/rufh` (three source files and four tests); revert the eight edited Immich files.                                                                                                                                                                                                                                                           |
 | End-to-end tests        | Delete the two new specifications; revert the helpers added to `e2e/src/utils.ts` and one line of `e2e/package.json`.                                                                                                                                                                                                                                        |
 | CI                      | Delete the fork's CI files. No Immich workflow was edited.                                                                                                                                                                                                                                                                                                   |
 | Documentation           | Restore Immich's README and templates; delete `rufh/` (including the two scripts) and the migration harness folder.                                                                                                                                                                                                                                          |
