@@ -228,7 +228,8 @@ Download the APK and its `.sha256` file from the
 [Releases page](https://github.com/AvonWilliams/rufh-for-immich/releases), verify the checksum (`sha256sum -c`), allow
 installing unknown apps, and open the APK.
 
-- Installs beside the official Immich app (package ID `app.alextran.immich.rufh`, RUFH icon, launcher name **Immich**).
+- Installs beside the official Immich app (package ID `app.alextran.immich.rufh`, RUFH icon, launcher name
+  **RUFH Immich**; **Immich** in `rufh-v35`).
 - Turn off backup in, force-stop, or archive the official app so both apps do not back up the same photos at once.
 - After installing RUFH on the server, restart the RUFH app once so its startup capability probe enables resumable
   uploads.

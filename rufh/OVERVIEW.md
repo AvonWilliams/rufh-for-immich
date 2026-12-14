@@ -173,7 +173,7 @@ off **Administration → Settings → Version check** disables all requests.
 
 ### Android application
 
-Published as **RUFH for Immich** (package ID `app.alextran.immich.rufh`, RUFH icon, stock **Immich** launcher label):
+Published as **RUFH for Immich** (package ID `app.alextran.immich.rufh`, RUFH icon, launcher name **RUFH Immich**):
 
 - Probes server capability at startup (restart the app once after installing the fork on your server) and falls back to
   standard uploads per file without restart if RUFH becomes unavailable.

@@ -80,7 +80,7 @@ for the way back to an earlier release.
 - **Server digest file:** `rufh-server-{{TAG}}.digest` (used by `rufh-setup.sh install --tag {{TAG}}` for digest-pinned
   deployment).
 - **Android app:** `{{APK}}` (build `3040323`, SHA-256 `{{APK_SHA256}}`, also in `{{APK}}.sha256`). Installs beside
-  the official Immich app (different package ID, RUFH icon, stock **Immich** launcher label). Disable backup in the
+  the official Immich app (different package ID, RUFH icon, launcher name **RUFH Immich**). Disable backup in the
   official app so both do not back up the same photos simultaneously.
 - **Deployment scripts:** `rufh/rufh-setup.sh` (install/upgrade, backup, restore, downgrade/uninstall, status,
   `purge-partials`) and `rufh/revert-to-immich.sh` (DB cleanup without the fork image), both attached to the release.

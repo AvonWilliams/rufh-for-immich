@@ -1,8 +1,9 @@
 // RUFH for Immich: the fork's app identity, applied at the end of the android block of build.gradle so that Immich's
-// own build file keeps a single line for it. It gives the app its own id, so it installs beside the official app.
-// The launcher icon, app name and other branding are Immich's own resources; the fork's icons replace theirs in place.
+// own build file keeps a single line for it. It gives the app its own id and launcher name, so it installs beside the
+// official app and can be told apart. The fork's icons replace Immich's own resources in place.
 android {
   defaultConfig {
     applicationId "app.alextran.immich.rufh"
+    resValue "string", "app_name", "RUFH Immich"
   }
 }

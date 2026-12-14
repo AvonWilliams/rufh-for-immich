@@ -48,7 +48,7 @@ from `v3.4.2` are counted as new; files present in both are counted as changed.
 | Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                              |
 | CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                             |
 | Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmarks and the logo source set).                                                   |
-| Config    | Build and identity files: the Android and iOS application identity (id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest. |
+| Config    | Build and identity files: the Android and iOS application identity (name, id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest. |
 
 Two things to keep in mind when reading the figures:
 
@@ -266,9 +266,10 @@ Eleven test files, about 8,300 lines:
 [`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (128) and
 [`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65).
 
-Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id, applied
-by one line in Immich's `build.gradle`; and [`ios/Signing.local.xcconfig`](../mobile/ios/Signing.local.xcconfig), the
-fork's bundle id and app group, which Immich's `Signing.xcconfig` already includes when it exists.
+Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id and
+launcher name, applied by one line in Immich's `build.gradle`; and
+[`ios/Signing.local.xcconfig`](../mobile/ios/Signing.local.xcconfig), the fork's bundle id and app group, which Immich's
+`Signing.xcconfig` already includes when it exists.
 
 The fork's icons replace Immich's own files under their stock names: Android's `src/main/res` launcher mipmaps and
 adaptive icon layers, iOS's `AppIcon.appiconset`, and the web's `web/static` icon files. Two Android icon layer
@@ -312,7 +313,7 @@ router hook and identity/icon files.
 | File                                                                                                             | +/−     | Kind      | Why it changes                                     |
 | ---------------------------------------------------------------------------------------------------------------- | ------- | --------- | -------------------------------------------------- |
 | [`test/providers/app_life_cycle_provider_test.dart`](../mobile/test/providers/app_life_cycle_provider_test.dart) | +69/−20 | tests     | Adapts to the once-only resume.                    |
-| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                       | +2/−2   | config    | Background task identifiers.                       |
+| [`ios/Runner/Info.plist`](../mobile/ios/Runner/Info.plist)                                                       | +2/−2   | config    | Background task identifiers and the launcher name. |
 | [`ios/Runner/Core/URLSessionManager.swift`](../mobile/ios/Runner/Core/URLSessionManager.swift)                   | +2/−1   | config    | Keychain label under the fork's identity.          |
 | [`ios/fastlane/Fastfile`](../mobile/ios/fastlane/Fastfile)                                                       | +2/−1   | config    | The bundle id base.                                |
 | [`android/app/build.gradle`](../mobile/android/app/build.gradle)                                                 | +1      | config    | Applies `rufh.gradle`.                             |
