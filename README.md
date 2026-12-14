@@ -18,7 +18,8 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
 [Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
-[Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues)
+[Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues) ·
+[Discord](https://discord.gg/sTJpFpySe)
 
 > [!NOTE]
 > Unofficial, independently maintained fork — not affiliated with, endorsed by, or supported by the Immich project. For

@@ -126,6 +126,12 @@ per-user and shared-link caps; unfinished uploads reserve quota and occupy disk 
 cancelled, purged, or expired after 72 hours idle; database snapshots in `rufh-backups/` are unencrypted local dumps
 that exclude media files (back up media separately). Restart the RUFH app once after installing the fork on the server.
 
+## Getting help
+
+Ask on the project's Discord server, linked at the top of the
+[README](https://github.com/AvonWilliams/rufh-for-immich/blob/main/README.md), or
+[open an issue](https://github.com/AvonWilliams/rufh-for-immich/issues).
+
 ## Leaving the fork
 
 Ask all users to finish/finalise in-flight uploads and pause app backups, then run `./rufh-setup.sh downgrade` (or

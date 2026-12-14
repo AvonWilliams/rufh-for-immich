@@ -264,6 +264,9 @@ Please include the RUFH server release and Immich base version, application vers
 relevant logs, and reproduction steps, with private addresses, filenames, and account details removed:
 [Open a RUFH issue](https://github.com/AvonWilliams/rufh-for-immich/issues).
 
+For questions, or to help test new builds, join the project's Discord server, linked at the top of the
+[README](../README.md).
+
 ## Disclaimer
 
 This is an unofficial, independently maintained fork of Immich, not affiliated with, endorsed by, or supported by the
