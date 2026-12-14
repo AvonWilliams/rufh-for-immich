@@ -40,7 +40,8 @@ Android app build `3040325`.
   not only Immich's.
 - **A new icon:** five curved brush leaves in the colours of Immich's flower, with the same red letters. It replaces the
   flower in the app, on the home screen, in notifications, on the loading screens and in the web app's pages, which still
-  showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon.
+  showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon. The icon
+  that turns while the app loads something has no letters.
 - **The logo in emails is the fork's:** the server's emails showed Immich's, loaded from `immich.app`. They now load the
   fork's from this project's website.
 - **The app icon fits round icons:** phones with round icons cut off the letters, and so did the round picture in the

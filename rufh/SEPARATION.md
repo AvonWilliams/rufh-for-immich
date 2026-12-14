@@ -231,7 +231,7 @@ Immich assets and are not touched.
 
 ### New files
 
-Thirteen application source files (~3,200 lines), fifteen test files (~8,500 lines), and two identity files. The fork's
+Thirteen application source files (~3,200 lines), sixteen test files (~8,500 lines), and two identity files. The fork's
 reservations live in `immich_rufh.sqlite` next to Immich's database (leaving Immich's database at stock schema version
 35), and about **97%** of added mobile lines live in new files.
 
@@ -254,7 +254,7 @@ reservations live in `immich_rufh.sqlite` next to Immich's database (leaving Imm
 | [`lib/widgets/common/app_bar_dialog/rufh_release_notice.dart`](../mobile/lib/widgets/common/app_bar_dialog/rufh_release_notice.dart) | 88    | A newer fork release, and the warning under Immich's own update notice.                   |
 | [`lib/providers/rufh_release.provider.dart`](../mobile/lib/providers/rufh_release.provider.dart)                                     | 35    | Reads the server's release notice and which fork release the server runs.                 |
 
-Fifteen test files, about 8,500 lines:
+Sixteen test files, about 8,500 lines:
 [`rufh_upload_worker_test.dart`](../mobile/test/services/rufh_upload_worker_test.dart) (4,960),
 [`rufh_client_test.dart`](../mobile/test/repositories/rufh_client_test.dart) (1,051),
 [`rufh_foreground_upload.service_test.dart`](../mobile/test/services/rufh_foreground_upload.service_test.dart) (887),
@@ -266,9 +266,10 @@ Fifteen test files, about 8,500 lines:
 [`asset_metadata_builder_test.dart`](../mobile/test/services/asset_metadata_builder_test.dart) (89),
 [`rufh_release_provider_test.dart`](../mobile/test/providers/rufh_release_provider_test.dart) (128),
 [`rufh_backup_provider_test.dart`](../mobile/test/providers/backup/rufh_backup_provider_test.dart) (65),
-[`rufh_icon_fits_circle_test.dart`](../mobile/test/utils/rufh_icon_fits_circle_test.dart) (56),
+[`rufh_icon_fits_circle_test.dart`](../mobile/test/utils/rufh_icon_fits_circle_test.dart) (57),
 [`rufh_icon_dark_test.dart`](../mobile/test/utils/rufh_icon_dark_test.dart) (73),
-[`rufh_logo_theme_test.dart`](../mobile/test/widgets/common/rufh_logo_theme_test.dart) (22) and
+[`rufh_logo_theme_test.dart`](../mobile/test/widgets/common/rufh_logo_theme_test.dart) (22),
+[`rufh_loading_indicator_test.dart`](../mobile/test/widgets/common/rufh_loading_indicator_test.dart) (44) and
 [`rufh_app_name_test.dart`](../mobile/test/utils/rufh_app_name_test.dart) (36).
 
 Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id and
@@ -279,8 +280,8 @@ launcher name, applied by one line in Immich's `build.gradle`; and
 The fork's icons replace Immich's own files under their stock names: Android's `src/main/res` launcher mipmaps and
 adaptive icon layers, iOS's `AppIcon.appiconset`, and the web's `web/static` icon files. The iOS set holds one picture
 each for light, dark and tinted, from which Xcode makes every size, so 33 of Immich's smaller ones are deleted. The two
-Android icon layers, the dark loading-screen pictures and the dark in-app logo are new files; no asset catalogue is added.
-The app store pictures and one picture in the app's "What's new" list show the fork's logo under Immich's file names.
+Android icon layers, the dark loading-screen pictures, the dark in-app logo and the one without letters are new files; no asset catalogue
+is added. The app store pictures and one picture in the app's "What's new" list show the fork's logo under Immich's file names.
 
 The fork's reservations live in a database file of their own, `immich_rufh.sqlite`, next to Immich's. Immich's
 `database.dart` and its schema snapshots are stock: Immich's database stays at Immich's schema version 35, so the fork
@@ -292,15 +293,15 @@ network client and the asset metadata model (all unchanged), and the upload resu
 
 </details>
 
-### Immich files changed (14 source, 14 tests/config/generated, and the icon and logo files)
+### Immich files changed (15 source, 14 tests/config/generated, and the icon and logo files)
 
 The fork touches no route table or settings page, and in the entry point only the app's name; four providers change
 alongside the foreground upload router hook and the identity, name and icon files.
 
 <details>
-<summary>Mobile changed Immich files (28 files, icons and logos not listed)</summary>
+<summary>Mobile changed Immich files (29 files, icons and logos not listed)</summary>
 
-#### Source (14)
+#### Source (15)
 
 | File                                                                                                                                 | +/−      | Why it changes                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -318,6 +319,7 @@ alongside the foreground upload router hook and the identity, name and icon file
 | [`lib/pages/common/splash_screen.page.dart`](../mobile/lib/pages/common/splash_screen.page.dart)                                     | +2/−6    | The same name on the loading screen, and the shared logo widget.                                                                            |
 | [`lib/widgets/common/immich_logo.dart`](../mobile/lib/widgets/common/immich_logo.dart)                                               | +2/−1    | The dark logo in a dark theme.                                                                                                              |
 | [`lib/widgets/common/app_bar_dialog/app_bar_profile_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_profile_info.dart) | +2/−2    | The same for the round picture when nobody is logged in.                                                                                    |
+| [`lib/widgets/common/immich_loading_indicator.dart`](../mobile/lib/widgets/common/immich_loading_indicator.dart) | +4/−2 | The logo that turns while something loads has no letters. |
 
 #### Tests, config and generated (14)
 
@@ -441,7 +443,7 @@ The rest of the documentation lives in `rufh/` and the migration harness folder.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Server                  | Delete the 55 new files (one of them a generated query file) and `rufh/Dockerfile`; revert the 17 source edits (most of them registration lines), the 5 changed test files and the package manifest; regenerate `user.repository.sql`.                                                                                                                       |
 | Database                | Drop the `rufh` schema and its records. [`revert-to-immich.sh`](revert-to-immich.sh) does this without the fork's image; on an early pre-release layout it also removes the fork's four rows from Immich's migration table. Immich's own tables and migrations are untouched.                                                                                |
-| Android application     | Delete 13 source files, 15 test files, the two identity files and the Android and iOS launcher icon folders; restore 14 Dart files, 1 test file and 12 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
+| Android application     | Delete 13 source files, 16 test files, the two identity files and the Android and iOS launcher icon folders; restore 15 Dart files, 1 test file and 12 identity files to upstream and regenerate `mise.lock`. Immich's database is at Immich's own schema version, so the data does not stand in the way; the fork's reservations are in a file of their own. |
 | API description and SDK | Regenerate both files.                                                                                                                                                                                                                                                                                                                                       |
 | Web application         | Delete `web/src/lib/rufh` (four source files, four pictures and five tests); revert the nine edited Immich files.                                                                                                                                                                                                                                                           |
 | End-to-end tests        | Delete the two new specifications; revert the helpers added to `e2e/src/utils.ts` and one line of `e2e/package.json`.                                                                                                                                                                                                                                        |
