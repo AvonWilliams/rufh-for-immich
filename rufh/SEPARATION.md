@@ -425,7 +425,8 @@ New files: this report, [`DEPLOYMENT.md`](DEPLOYMENT.md), [`OVERVIEW.md`](OVERVI
 [`RELEASE-NOTES.md`](RELEASE-NOTES.md), [`ROADMAP.md`](ROADMAP.md), [`IOS-RC-NOTES.md`](IOS-RC-NOTES.md), the
 [migration harness README](../.github/migration-check/README.md), and the [design folder](design): the README wordmarks
 (light and dark) and the logo source set (the compact logo, the inline and stacked lockups and the text), and four
-issue forms in `.github/ISSUE_TEMPLATE`. The web and app icons are Immich's own files, replaced in place.
+issue forms in `.github/ISSUE_TEMPLATE`. The web and app icons, and the logos in Immich's own
+`design/` folder, are Immich's files, replaced in place.
 
 Four Immich files change:
 
