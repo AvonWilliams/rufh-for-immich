@@ -37,8 +37,12 @@ protocol are unchanged, and the server changes only what it logs when an upload 
   photo when its upload started. It now logs the user's ID, the sizes and the protocol version.
 - **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
   not only Immich's.
-- **The app icon fits round icons:** phones with round icons cut off the letters. The logo is now smaller in the Android
-  icon, the Android loading screen and the icon of the installed web app.
+- **A new icon:** five curved brush leaves in the colours of Immich's flower, with the same red letters. It replaces the
+  flower in the app, on the home screen, in notifications, on the loading screens and in the web app's pages, which still
+  showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon. The words in
+  the logos are unchanged.
+- **The app icon fits round icons:** phones with round icons cut off the letters, and so did the round picture in the
+  app's account window when nobody is logged in.
 - **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app: under
   the icon, in the share menu, in the widget list and in the recent apps list. The app ID is the same, so the update
   installs over the existing app. The web app is called RUFH for Immich in the browser tab and RUFH Immich when installed.
