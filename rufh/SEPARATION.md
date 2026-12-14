@@ -269,7 +269,7 @@ Sixteen test files, about 8,500 lines:
 [`rufh_icon_fits_circle_test.dart`](../mobile/test/utils/rufh_icon_fits_circle_test.dart) (57),
 [`rufh_icon_dark_test.dart`](../mobile/test/utils/rufh_icon_dark_test.dart) (73),
 [`rufh_logo_theme_test.dart`](../mobile/test/widgets/common/rufh_logo_theme_test.dart) (22),
-[`rufh_loading_indicator_test.dart`](../mobile/test/widgets/common/rufh_loading_indicator_test.dart) (44) and
+[`rufh_loading_indicator_test.dart`](../mobile/test/widgets/common/rufh_loading_indicator_test.dart) (66) and
 [`rufh_app_name_test.dart`](../mobile/test/utils/rufh_app_name_test.dart) (36).
 
 Two identity files: [`android/app/rufh.gradle`](../mobile/android/app/rufh.gradle), the fork's application id and
@@ -294,15 +294,15 @@ network client and the asset metadata model (all unchanged), and the upload resu
 
 </details>
 
-### Immich files changed (15 source, 14 tests/config/generated, and the icon and logo files)
+### Immich files changed (16 source, 14 tests/config/generated, and the icon and logo files)
 
 The fork touches no route table or settings page, and in the entry point only the app's name; four providers change
 alongside the foreground upload router hook and the identity, name and icon files.
 
 <details>
-<summary>Mobile changed Immich files (29 files, icons and logos not listed)</summary>
+<summary>Mobile changed Immich files (30 files, icons and logos not listed)</summary>
 
-#### Source (15)
+#### Source (16)
 
 | File                                                                                                                                 | +/−      | Why it changes                                                                                                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -321,6 +321,7 @@ alongside the foreground upload router hook and the identity, name and icon file
 | [`lib/widgets/common/immich_logo.dart`](../mobile/lib/widgets/common/immich_logo.dart)                                               | +2/−1    | The dark logo in a dark theme.                                                                                                              |
 | [`lib/widgets/common/app_bar_dialog/app_bar_profile_info.dart`](../mobile/lib/widgets/common/app_bar_dialog/app_bar_profile_info.dart) | +2/−2    | The same for the round picture when nobody is logged in.                                                                                    |
 | [`lib/widgets/common/immich_loading_indicator.dart`](../mobile/lib/widgets/common/immich_loading_indicator.dart) | +4/−2 | The logo that turns while something loads has no letters. |
+| [`lib/widgets/forms/login/login_form.dart`](../mobile/lib/widgets/forms/login/login_form.dart) | +8/−2 | The same for the logo that turns on the login page. |
 
 #### Tests, config and generated (14)
 
