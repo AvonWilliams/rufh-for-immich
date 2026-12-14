@@ -11,7 +11,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040324` | Signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
+| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040325` | Signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
@@ -21,7 +21,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 ## `rufh-v36`, on Immich v3.4.2 (not released)
 
 Follows `rufh-v35`. The web and app code, the `rufh` database schema and the upload protocol are unchanged; the server
-changes only what it logs when an upload starts. Android app build `3040324`.
+changes only what it logs when an upload starts. Android app build `3040325`.
 
 - **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
   commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
