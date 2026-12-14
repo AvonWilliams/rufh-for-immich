@@ -43,6 +43,7 @@ void main() {
     'assets/immich-splash-android12-dark.png': loadingScreen,
     'assets/immich-logo.png': roundPicture,
     'assets/immich-logo-dark.png': roundPicture,
+    'assets/immich-logo-leaves.png': roundPicture,
     '../web/static/manifest-icon-192.maskable.png': webIcon,
     '../web/static/manifest-icon-512.maskable.png': webIcon,
   };
