@@ -70,15 +70,15 @@ little whenever the code or documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 48 | 9,017 | 39 | +397 / −138 | 95.8% |
-| Tests     | 51 | 22,144 | 8 | +120 / −23 | 99.5% |
+| Source    | 48 | 9,017 | 40 | +401 / −140 | 95.7% |
+| Tests     | 52 | 22,189 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 26 | 4,588 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,820 | 4 | +280 / −258 | 93.2% |
-| Config    | 18 | 41 | 110 | +233 / −528 | 15.0% |
-| **All**   | **173** | **39,888** | **166** | **+1,134 / −976** | **97.2%** |
+| Docs      | 29 | 3,823 | 4 | +280 / −258 | 93.2% |
+| Config    | 19 | 41 | 110 | +233 / −528 | 15.0% |
+| **All**   | **175** | **39,936** | **167** | **+1,138 / −978** | **97.2%** |
 
-Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 47 Immich
+Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 48 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
 change inside Immich's own files more than the code does.
 
@@ -88,14 +88,14 @@ The same totals by area, to show that they add up:
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
 | Server                  | 56 | 16,232 | 24 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 45 | 11,645 | 118 |
+| Android application     | 47 | 11,690 | 119 |
 | Web application         | 13 | 383 | 15 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,915 (1,327 counted as source above) | 0 |
-| Documentation           | 29 | 3,820 | 4 |
+| Documentation           | 29 | 3,823 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **173** | **39,888** | **166** |
+| **All**                 | **175** | **39,936** | **167** |
 
 ## Server
 
@@ -280,8 +280,9 @@ launcher name, applied by one line in Immich's `build.gradle`; and
 The fork's icons replace Immich's own files under their stock names: Android's `src/main/res` launcher mipmaps and
 adaptive icon layers, iOS's `AppIcon.appiconset`, and the web's `web/static` icon files. The iOS set holds one picture
 each for light, dark and tinted, from which Xcode makes every size, so 33 of Immich's smaller ones are deleted. The two
-Android icon layers, the dark loading-screen pictures, the dark in-app logo and the one without letters are new files; no asset catalogue
-is added. The app store pictures and one picture in the app's "What's new" list show the fork's logo under Immich's file names.
+Android icon layers, the dark loading-screen pictures, the dark in-app logo and the one without letters are new
+files; no asset catalogue is added. The app store pictures and one picture in the app's "What's new" list show the
+fork's logo under Immich's file names.
 
 The fork's reservations live in a database file of their own, `immich_rufh.sqlite`, next to Immich's. Immich's
 `database.dart` and its schema snapshots are stock: Immich's database stays at Immich's schema version 35, so the fork
