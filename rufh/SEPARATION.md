@@ -47,7 +47,7 @@ from `v3.4.2` are counted as new; files present in both are counted as changed.
 | Tests     | Unit, database and end-to-end tests, test helpers and their mocks.                                                                                                                                 |
 | Generated | Files produced by a tool and never edited by hand: the OpenAPI description, the SDK client, database query modules and the lockfiles.                                                              |
 | CI        | Workflows, test harnesses and scripts used only by CI.                                                                                                                                             |
-| Docs      | Markdown documentation, the repository's issue and pull-request templates, and the design folder (the README wordmarks and the logo source set).                                                   |
+| Docs      | Markdown documentation, the repository's issue and pull-request templates, and both design folders (`rufh/design/`, and the logos in Immich's `design/`).                                          |
 | Config    | Build and identity files: the Android and iOS application identity (name, id and the stock icon files the fork replaces), the fork's image layer (`rufh/Dockerfile`), and the server's package manifest. |
 
 Two things to keep in mind when reading the figures:
@@ -428,7 +428,7 @@ New files: this report, [`DEPLOYMENT.md`](DEPLOYMENT.md), [`OVERVIEW.md`](OVERVI
 issue forms in `.github/ISSUE_TEMPLATE`. The web and app icons, and the logos in Immich's own
 `design/` folder, are Immich's files, replaced in place.
 
-Four Immich files change:
+Besides the 12 logos in `design/`, four Immich files change:
 
 | File                                                                                  | +/−       | Why it changes                                                                                            |
 | ------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------- |

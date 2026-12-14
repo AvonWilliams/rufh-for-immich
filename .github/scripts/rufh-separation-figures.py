@@ -36,7 +36,7 @@ def kind(path):
         return "Generated"
     if re.search(r"(\.spec\.ts$|^server/test/|^e2e/|^mobile/test/|_test\.dart$)", path):
         return "Tests"
-    if re.search(r"(\.md$|^docs/|^\.github/ISSUE_TEMPLATE|pull_request_template|^rufh/design/)", path):
+    if re.search(r"(\.md$|^docs/|^\.github/ISSUE_TEMPLATE|pull_request_template|^(rufh/)?design/)", path):
         return "Docs"
     if path.startswith(".github/"):
         return "CI"
