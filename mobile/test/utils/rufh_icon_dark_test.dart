@@ -33,6 +33,7 @@ void main() {
           '$_catalogue/LaunchImage.imageset/LaunchImageDark$scale.png',
     for (final name in ['immich-logo', 'immich-splash', 'immich-splash-android12'])
       'assets/$name.png': 'assets/$name-dark.png',
+    for (final name in ['immich-logo-inline', 'immich-text']) 'assets/$name-light.png': 'assets/$name-dark.png',
   };
 
   for (final MapEntry(key: light, value: dark) in pairs.entries) {
@@ -46,6 +47,12 @@ void main() {
       });
     });
   }
+
+  test('the dark logo of the app bar has light letters', () {
+    final logo = File('assets/immich-logo-inline-dark.svg').readAsStringSync();
+    expect('#FF5B52'.allMatches(logo), hasLength(4));
+    expect(logo, isNot(contains('#B11D17')));
+  });
 
   for (final set in ['AppIcon.appiconset', 'LaunchImage.imageset']) {
     test('$set names a dark picture, and every picture it names exists', () {
