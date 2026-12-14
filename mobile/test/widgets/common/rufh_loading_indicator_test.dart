@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/widgets/common/immich_loading_indicator.dart';
+import 'package:immich_mobile/widgets/forms/login/login_form.dart';
+
+import '../../unit/presentation/presentation_context.dart';
 
 /// The share of the picture that changes when it turns a fifth of the way round its centre.
 Future<double> _changeAfterFifthOfATurn(String asset) async {
@@ -25,6 +28,13 @@ Future<double> _changeAfterFifthOfATurn(String asset) async {
   return changed.length / points.length;
 }
 
+/// The leaves are five times the same shape, so letters or a swirl off the centre show up as a change.
+Future<void> _expectOnlyLeavesTurn(WidgetTester tester) async {
+  final turning = find.descendant(of: find.byType(RotationTransition), matching: find.byType(Image));
+  final picture = tester.widget<Image>(turning).image as AssetImage;
+  expect(await tester.runAsync(() => _changeAfterFifthOfATurn(picture.assetName)), lessThan(0.01));
+}
+
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets('only the five leaves turn, round their own centre, in a ${brightness.name} theme', (tester) async {
@@ -35,10 +45,22 @@ void main() {
         ),
       );
 
-      final turning = find.descendant(of: find.byType(RotationTransition), matching: find.byType(Image));
-      final picture = tester.widget<Image>(turning).image as AssetImage;
-      // The leaves are five times the same shape, so letters or a swirl off the centre show up as a change.
-      expect(await tester.runAsync(() => _changeAfterFifthOfATurn(picture.assetName)), lessThan(0.01));
+      await _expectOnlyLeavesTurn(tester);
+    });
+
+    testWidgets('only the leaves turn on the login page, in a ${brightness.name} theme', (tester) async {
+      final context = await PresentationContext.create();
+      addTearDown(context.dispose);
+      await tester.pumpTestWidget(
+        context,
+        Theme(
+          data: ThemeData(brightness: brightness),
+          child: LoginForm(),
+        ),
+        expectSettle: false,
+      );
+
+      await _expectOnlyLeavesTurn(tester);
     });
   }
 }
