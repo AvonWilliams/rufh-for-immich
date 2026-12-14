@@ -26,9 +26,9 @@ class AppBarProfileInfoBox extends HookConsumerWidget {
 
     Widget buildUserProfileImage() {
       if (user == null) {
-        return const CircleAvatar(
+        return CircleAvatar(
           radius: 20,
-          backgroundImage: AssetImage('assets/immich-logo.png'),
+          backgroundImage: AssetImage(context.isDarkTheme ? 'assets/immich-logo-dark.png' : 'assets/immich-logo.png'),
           backgroundColor: Colors.transparent,
         );
       }

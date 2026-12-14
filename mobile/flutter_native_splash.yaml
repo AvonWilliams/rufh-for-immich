@@ -36,7 +36,7 @@ flutter_native_splash:
   # set.
   color_dark: "#000000"
   #background_image_dark: "assets/dark-background.png"
-  #image_dark: assets/splash-invert.png
+  image_dark: assets/immich-splash-dark.png
   #branding_dark: assets/dart_dark.png
 
   # Android 12 handles the splash screen differently than previous versions.  Please visit
@@ -64,7 +64,7 @@ flutter_native_splash:
     # The image_dark, color_dark, icon_background_color_dark, and branding_dark set values that
     # apply when the device is in dark mode. If they are not specified, the app will use the
     # parameters from above.
-    #image_dark: assets/android12splash-invert.png
+    image_dark: assets/immich-splash-android12-dark.png
     #color_dark: "#042a49"
     #icon_background_color_dark: "#eeeeee"
 

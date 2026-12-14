@@ -6,6 +6,7 @@
   import ServerRestartingModal from '#lib/modals/ServerRestartingModal.svelte';
   import { queryClient } from '#lib/queries/client.ts';
   import { Route } from '#lib/route.ts';
+  import { setRufhLogo } from '#lib/rufh/logo.ts';
   import { lang, locale } from '#lib/stores/preferences.store.ts';
   import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
   import { closeWebsocketConnection, openWebsocketConnection, websocketStore } from '#lib/stores/websocket.ts';
@@ -141,6 +142,7 @@
   let showNavigationLoadingBar = $state(false);
 
   toastManager.setOptions({ class: 'top-16 fixed' });
+  setRufhLogo();
 
   onMount(() => {
     const element = document.querySelector('#stencil');

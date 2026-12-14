@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:immich_mobile/extensions/build_context_extensions.dart';
 
 class ImmichLogo extends StatelessWidget {
   final double size;
@@ -8,7 +9,7 @@ class ImmichLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Image(
-      image: const AssetImage('assets/immich-logo.png'),
+      image: AssetImage(context.isDarkTheme ? 'assets/immich-logo-dark.png' : 'assets/immich-logo.png'),
       width: size,
       filterQuality: FilterQuality.high,
       isAntiAlias: true,

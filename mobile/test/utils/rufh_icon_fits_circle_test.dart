@@ -30,6 +30,7 @@ void main() {
   const launcherIcon = 66 / 108;
   const loadingScreen = 192 / 288;
   const webIcon = 0.8;
+  const roundPicture = 1.0;
 
   final icons = {
     '$res/drawable-nodpi/ic_launcher_foreground_image.png': launcherIcon,
@@ -39,6 +40,9 @@ void main() {
       for (final density in ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'])
         '$res/drawable-$night$density/android12splash.png': loadingScreen,
     'assets/immich-splash-android12.png': loadingScreen,
+    'assets/immich-splash-android12-dark.png': loadingScreen,
+    'assets/immich-logo.png': roundPicture,
+    'assets/immich-logo-dark.png': roundPicture,
     '../web/static/manifest-icon-192.maskable.png': webIcon,
     '../web/static/manifest-icon-512.maskable.png': webIcon,
   };

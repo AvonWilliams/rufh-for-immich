@@ -13,9 +13,9 @@ void main() {
   });
 
   test('every entry in the Android share menu shows the name', () {
-    final labels = RegExp(r'<intent-filter android:label="([^"]*Immich[^"]*)"')
-        .allMatches(read('android/app/src/main/AndroidManifest.xml'))
-        .map((match) => match[1]);
+    final labels = RegExp(
+      r'<intent-filter android:label="([^"]*Immich[^"]*)"',
+    ).allMatches(read('android/app/src/main/AndroidManifest.xml')).map((match) => match[1]);
     expect(labels, isNotEmpty);
     expect(labels, everyElement(endsWith(' $name')));
   });
