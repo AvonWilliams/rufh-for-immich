@@ -37,6 +37,8 @@ changes only what it logs when an upload starts. Android app build `3040325`.
   photo when its upload started. It now logs the user's ID, the sizes and the protocol version.
 - **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
   not only Immich's.
+- **The app icon fits round icons:** phones with round icons cut off the letters. The logo is now smaller in the Android
+  icon, the Android loading screen and the icon of the installed web app.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 
 ## `rufh-v35`, on Immich v3.4.2
