@@ -175,9 +175,9 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 ## Code separation
 
 Fork logic lives in its own files and `rufh` PostgreSQL schema so Immich's tables and migrations stay untouched. Of
-Immich's own source files, about 38 change (registration lines, hooks, quota queries, the app's name and logo, and the
+Immich's own source files, about 39 change (registration lines, hooks, quota queries, the app's name and logo, and the
 Android upload router). About 96% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
-generated files, configuration, and documentation, about 154 of Immich's files change and about 172 files are new. See
+generated files, configuration, and documentation, about 166 of Immich's files change and about 173 files are new. See
 [rufh/SEPARATION.md](rufh/SEPARATION.md) and [rufh/UPSTREAM.md](rufh/UPSTREAM.md).
 
 ## Improvements from independent reviews

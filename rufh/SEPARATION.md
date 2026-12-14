@@ -70,15 +70,15 @@ little whenever the code or documentation changes, this report included.
 
 | Kind      | New files | Lines in new files | Immich files changed | Lines added / removed in them | Share of added lines in new files |
 | --------- | --------- | ------------------ | -------------------- | ----------------------------- | --------------------------------- |
-| Source    | 48 | 9,017 | 38 | +395 / −136 | 95.8% |
-| Tests     | 50 | 22,111 | 8 | +120 / −23 | 99.5% |
+| Source    | 48 | 9,017 | 39 | +397 / −138 | 95.8% |
+| Tests     | 51 | 22,144 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 26 | 4,588 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,816 | 4 | +280 / −258 | 93.2% |
-| Config    | 18 | 41 | 99 | +233 / −528 | 15.0% |
-| **All**   | **172** | **39,851** | **154** | **+1,132 / −974** | **97.2%** |
+| Docs      | 29 | 3,820 | 4 | +280 / −258 | 93.2% |
+| Config    | 18 | 41 | 110 | +233 / −528 | 15.0% |
+| **All**   | **173** | **39,888** | **166** | **+1,134 / −976** | **97.2%** |
 
-Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 46 Immich
+Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 47 Immich
 code files change. The full total is slightly lower than the source figure because generated and documentation files
 change inside Immich's own files more than the code does.
 
@@ -86,16 +86,16 @@ The same totals by area, to show that they add up:
 
 | Area                    | New files                                                    | New lines                           | Immich files changed |
 | ----------------------- | ------------------------------------------------------------ | ----------------------------------- | -------------------- |
-| Server                  | 55 | 16,206 | 23 |
+| Server                  | 56 | 16,232 | 24 |
 | Database                | counted within the server row                                | counted within the server row       | 0                    |
-| Android application     | 45 | 11,638 | 107 |
+| Android application     | 45 | 11,645 | 118 |
 | Web application         | 13 | 383 | 15 |
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,915 (1,327 counted as source above) | 0 |
-| Documentation           | 29 | 3,816 | 4 |
+| Documentation           | 29 | 3,820 | 4 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
-| **All**                 | **172** | **39,851** | **154** |
+| **All**                 | **173** | **39,888** | **166** |
 
 ## Server
 
