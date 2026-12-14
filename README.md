@@ -13,7 +13,7 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [![App CI](https://img.shields.io/github/actions/workflow/status/AvonWilliams/rufh-for-immich/rufh-app-ci.yml?branch=main&style=flat&label=App%20CI)](https://github.com/AvonWilliams/rufh-for-immich/actions/workflows/rufh-app-ci.yml)
 [![License](https://img.shields.io/github/license/AvonWilliams/rufh-for-immich?style=flat)](LICENSE)
 
-**Release:** `rufh-v35` (Immich `v3.4.2`) ·
+**Release:** `rufh-v36` (Immich `v3.4.2`) ·
 [Website](https://avonwilliams.github.io/rufh-for-immich/) ·
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
@@ -79,8 +79,8 @@ take an independent database and host/media backup. Then, in the Docker Compose 
 (or `compose.yaml`) and `.env`:
 
 ```sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-setup.sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/revert-to-immich.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-setup.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/revert-to-immich.sh
 ```
 
 **Optional:** before you run them, check that the scripts, and the file that names the server image, are the ones
@@ -88,21 +88,21 @@ published with this release. This needs the [GitHub CLI](https://cli.github.com)
 package an older one):
 
 ```sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v35/rufh-server-rufh-v35.digest
-gh release verify rufh-v35 -R AvonWilliams/rufh-for-immich
-for f in rufh-setup.sh revert-to-immich.sh rufh-server-rufh-v35.digest; do
-  gh release verify-asset rufh-v35 "$f" -R AvonWilliams/rufh-for-immich
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-server-rufh-v36.digest
+gh release verify rufh-v36 -R AvonWilliams/rufh-for-immich
+for f in rufh-setup.sh revert-to-immich.sh rufh-server-rufh-v36.digest; do
+  gh release verify-asset rufh-v36 "$f" -R AvonWilliams/rufh-for-immich
 done
 ```
 
-To install exactly the image you checked, use `--digest-file rufh-server-rufh-v35.digest` below instead of
-`--tag rufh-v35`.
+To install exactly the image you checked, use `--digest-file rufh-server-rufh-v36.digest` below instead of
+`--tag rufh-v36`.
 
 Then install:
 
 ```sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v35
+./rufh-setup.sh install --tag rufh-v36
 ```
 
 `rufh-setup.sh` pins the server image by `@sha256` digest via a Compose override (leaving `docker-compose.yml` and

@@ -336,7 +336,7 @@ fork does today rather than prescribing upstream's design.
 ## 10. Ongoing rebasing and maintenance
 
 The fork is maintained against official upstream Immich releases. Releases are tagged `rufh-v` followed by a release
-number, for example `rufh-v35`, and each release's notes identify its corresponding Immich base version.
+number, for example `rufh-v36`, and each release's notes identify its corresponding Immich base version.
 
 As Immich changes, the implementation is rebased onto release tags, conflicts are reviewed and resolved, and the full
 verification gate is re-run before publishing.

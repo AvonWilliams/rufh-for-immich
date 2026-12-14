@@ -8,7 +8,7 @@ RUFH is not meant to be a permanent competitor to Immich. Its goal is to bridge 
 unstable networks while offering a clean, tested reference implementation — and to retire once Immich merges native
 resumable uploads.
 
-## Now (`rufh-v35`, Immich `v3.4.2`)
+## Now (`rufh-v36`, Immich `v3.4.2`)
 
 - Resumable RUFH uploads for the server and Android app, rebased onto official Immich releases (`v3.4.2`).
 - Proxy-limit mitigations (smaller adaptive parts, offset recovery, checksum-mismatch recovery) so large uploads survive
@@ -31,7 +31,7 @@ resumable uploads.
 ## Deferred from independent reviews
 
 Items raised in independent safety reviews and protocol audits that are tracked for future releases rather than shipped
-in `rufh-v35`:
+in `rufh-v36`:
 
 - **Supply-chain signing:** cosign image signatures (see
   [README.md](../README.md#improvements-from-independent-reviews)).

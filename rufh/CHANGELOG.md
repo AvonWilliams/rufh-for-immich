@@ -11,14 +11,14 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v36` (not released)](#rufh-v36-on-immich-v342-not-released) | `v3.4.2` | `3040325` | Signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
+| [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
 | [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
 | [`rufh-v30` (first release)](#first-release-rufh-v30-on-immich-v342) | `v3.4.2` | `3040299` | Initial public RUFH server, Android resumable upload app, `rufh` DB schema, way-back tools, and release gates |
 
-## `rufh-v36`, on Immich v3.4.2 (not released)
+## `rufh-v36`, on Immich v3.4.2
 
 Follows `rufh-v35`. The web and phone apps change only their name and icon. The `rufh` database schema and the upload
 protocol are unchanged, and the server changes only what it logs when an upload starts and the logo in its emails.

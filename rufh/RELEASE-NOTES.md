@@ -1,6 +1,6 @@
 <!-- The notes of the next release. The release workflow fills in the values in double braces. -->
 
-**RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v34`.**
+**RUFH for Immich `{{TAG}}`: the stable release based on Immich v3.4.2, following `rufh-v35`.**
 
 > **This is a stable release. Back up your database before you install it**, and practise on a spare test installation
 > first if you can. Only Immich v3.4.2 is a supported starting point: upgrade an older standard Immich to v3.4.2 first,
@@ -17,44 +17,47 @@ uploads (RUFH) alongside Immich's standard upload pathway so large videos surviv
 Cloudflare Tunnel's 100 MB limit) and dropped mobile connections. The original resumable upload server is mertalev's
 work from `immich-app/immich#22385`; this fork brings it onto Immich releases, hardens it, and ships an Android app.
 
-## What changed in `{{TAG}}` (since `rufh-v34`)
+## What changed in `{{TAG}}` (since `rufh-v35`)
 
-The upload code, `rufh` database schema and upload protocol are unchanged.
+The `rufh` database schema and the upload protocol are unchanged. The server changes only what it logs when an upload
+starts and the logo in its emails.
 
-- **Setup scripts are release assets:** `rufh-setup.sh` and `revert-to-immich.sh` are attached to the release, so GitHub's
-  release attestation covers them. The quick start downloads them from there and shows how to verify them.
-- **Immich release notices are back:** Immich's own version check runs again, next to the RUFH one, which now runs once a
-  day. The web app and RUFH for Immich add a warning with both version numbers: roll back RUFH before switching to
-  standard Immich, and check for a newer RUFH release first.
-- **Snapshot retention:** `rufh-setup.sh --keep N` deletes older snapshots after a successful `backup`, `install` or
-  `downgrade`. The newest snapshot from before RUFH is always kept, and without `--keep` nothing is deleted.
-- **No download before you agree:** `install` and `downgrade` ask before pulling an image.
-- **Quota is released on the way back:** `revert-to-immich.sh` (and so `downgrade`) gives back the storage quota that
-  unfinished uploads had reserved. Before, it stayed charged until Immich's nightly quota sync.
-- **Android app:** build `3040323` (Immich `v3.4.2` base; upload code unchanged).
+### A name and a logo of its own
 
-### Version compatibility and recovery
+- **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app. The
+  app ID is the same: the update installs over the existing app and keeps the login, album choice and upload queue. The
+  web app is called RUFH for Immich in the browser tab and RUFH Immich when installed.
+- **A new logo:** five curved brush leaves in the colours of Immich's flower, with red RUFH letters. It replaces the
+  flower in the app, on the home screen, in notifications, on the loading screens and in the web app. Dark themes get a
+  version with lighter letters.
+- **The app icon fits round icons:** phones with round icons cut off the letters.
+- **The logo in emails is the fork's:** mail apps now load it from this project's website, `avonwilliams.github.io`,
+  instead of `immich.app`.
 
-- **Supported versions:** RUFH currently supports upgrades from Immich v3.4.2 only. On an older version, upgrade standard
-  Immich to v3.4.2 first. The plan is to support every future Immich version, each with its own RUFH release.
-- **Restoring an older Immich works after the upgrade:** `rufh-setup.sh restore`, and the automatic recovery of a failed
-  `install`, could not load a snapshot of an Immich older than v3.4.0 once the database had been upgraded (`cannot drop
-  constraint user_pkey`). The database was left as it was, but the old server could not start. Snapshots taken with
-  `rufh-v34` are fine: restore them with this version of the script.
-- **A slow upgrade is no longer cut off:** `install` stopped the server, and rolled back, when an Immich migration took
-  longer than about two minutes, as it can on a large library. It now waits for as long as Immich is updating the
-  database. Recovery also no longer stalls on the database session that a killed server leaves behind.
+### Privacy and build checks
 
-### Safer setup script
+- **Less in the upload log:** the server logged the file name, dates, device and visibility (such as Locked) of every
+  photo when its upload started. It now logs the user's ID, the sizes and the protocol version.
+- **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
+  commit and the run.
+  [DEPLOYMENT.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/DEPLOYMENT.md#digest-pinning-and-artifact-verification)
+  shows how to check it.
+- **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 
-- **`restore` saves the current database first**, and says that everything added since the snapshot is lost.
-- **No surprise upgrades:** `downgrade` and `restore` warn when the standard image would be a newer Immich than yours, and
-  name the `IMMICH_VERSION` to set. `install` warns and asks again over an older, unsupported Immich.
-- **A failed or interrupted snapshot no longer leaves Immich stopped:** the services are started again.
-- **Override files:** `install` refuses when Compose would ignore one, instead of silently dropping its settings.
-- **`purge-partials` keeps sidecar files** that a photo uses.
-- **Tested on every release:** the release gate now runs `rufh-setup.sh` itself on a real Docker Compose stack: install,
-  restore, undoing the restore, and downgrade.
+### Safer setup and cleanup scripts
+
+- **Isolated helper containers:** `rufh-setup.sh` starts a downloaded image briefly to read its version. That container
+  now has no network, no writable disk and no privileges. The containers that look at or delete partial files in the
+  media folder have no network.
+- **`install --tag` accepts only RUFH's own image:** it refuses a downloaded digest file that names another repository.
+- **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
+  not only Immich's.
+- **`purge-partials` is safe while an upload starts:** it could delete the partial file of an upload that started in the
+  moment between its two checks. The upload had to start again; the photo stayed on the phone. Seen in a test only.
+- **`revert-to-immich.sh` keeps sidecar files** that a photo uses, as `purge-partials` and `rufh-purge` already did. No
+  real case is known.
+
+**Android app:** build `3040325` (Immich `v3.4.2` base; upload code unchanged).
 
 ## Installing or upgrading
 
@@ -79,7 +82,7 @@ for the way back to an earlier release.
 - **Server image:** `{{IMAGE}}:{{TAG}}`, digest `{{DIGEST}}`, built from commit `{{COMMIT}}`.
 - **Server digest file:** `rufh-server-{{TAG}}.digest` (used by `rufh-setup.sh install --tag {{TAG}}` for digest-pinned
   deployment).
-- **Android app:** `{{APK}}` (build `3040323`, SHA-256 `{{APK_SHA256}}`, also in `{{APK}}.sha256`). Installs beside
+- **Android app:** `{{APK}}` (build `3040325`, SHA-256 `{{APK_SHA256}}`, also in `{{APK}}.sha256`). Installs beside
   the official Immich app (different package ID, RUFH icon, launcher name **RUFH Immich**). Disable backup in the
   official app so both do not back up the same photos simultaneously.
 - **Deployment scripts:** `rufh/rufh-setup.sh` (install/upgrade, backup, restore, downgrade/uninstall, status,
@@ -88,7 +91,7 @@ for the way back to an earlier release.
 ## Where this release stands
 
 MVP ▸ up to date ▸ kept apart ▸ error correction ▸ hardening ▸ Android app ▸ way back ▸ release gates ▸ first public
-release ▸ `rufh-v32` ▸ `rufh-v34` ▸ **`{{TAG}}`** ▸ _next: iOS_ ▸ _next: upstream_. See
+release ▸ `rufh-v32` ▸ `rufh-v34` ▸ `rufh-v35` ▸ **`{{TAG}}`** ▸ _next: iOS_ ▸ _next: upstream_. See
 [OVERVIEW.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/OVERVIEW.md) for the project story.
 
 ## How it was tested
@@ -98,8 +101,9 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | Check | Result |
 | --- | --- |
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
+| Web app: formatting, lint, types and unit tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
-| Deployment script CI: `shellcheck`, `bash -n`, and 78 `rufh-setup.sh` unit tests | Passed |
+| Deployment script CI: `shellcheck`, `bash -n`, and 87 `rufh-setup.sh` unit tests | Passed |
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, P7, and P8 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 

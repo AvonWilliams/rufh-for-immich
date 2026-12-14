@@ -217,13 +217,13 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v35
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v36
 export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
 .github/migration-check/run.sh P1
 ```
 
 Replace `P1` with `A`, `P4`, `P5`, `P6`, `P7` or `P8`. `B` and `R2` take the previous release tag as an argument, for
-example `run.sh B rufh-v34`. `P2` and `P3` need the private pre-release image; without it they print `SKIPPED` and exit
+example `run.sh B rufh-v35`. `P2` and `P3` need the private pre-release image; without it they print `SKIPPED` and exit
 successfully.
 
 Every long-lived container, volume and network the checks create is named `rufh-migtest*`; short-lived helper containers
@@ -464,7 +464,7 @@ Production observations provide additional confidence but do not replace the con
 iOS support is experimental and not yet supported for general deployment. Recorded Simulator runs (October–November
 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer kill recovery, and Live Photos, and an
 experimental Simulator check also verified installation, photo/video backup through a Cloudflare Tunnel, and resume
-after closing the app; `rufh-v35` build `3040323` has not been run on iOS and no version has been tested on a physical
+after closing the app; `rufh-v36` build `3040325` has not been run on iOS and no version has been tested on a physical
 iPhone.
 
 <details>
@@ -500,7 +500,7 @@ The simulator cannot adequately test:
 - Actual iCloud Photos original download behaviour.
 - All physical-device networking and operating-system restrictions.
 
-`rufh-v35` (app build `3040323`) has not been run on iOS, and no version has been tested on a physical iPhone.
+`rufh-v36` (app build `3040325`) has not been run on iOS, and no version has been tested on a physical iPhone.
 
 **Status:** Experimental development and simulator verification. Not yet supported for general iOS deployment.
 
