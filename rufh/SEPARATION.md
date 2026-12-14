@@ -74,8 +74,8 @@ little whenever the code or documentation changes, this report included.
 | Tests     | 52 | 22,189 | 8 | +120 / −23 | 99.5% |
 | Generated | 1         | 278                | 5                    | +104 / −29                    | 72.8%                             |
 | CI        | 26 | 4,588 | 0 | +0 / −0 | 100.0% |
-| Docs      | 29 | 3,825 | 4 | +280 / −258 | 93.2% |
-| Config    | 19 | 41 | 122 | +486 / −814 | 7.8% |
+| Docs      | 29 | 3,825 | 16 | +533 / −544 | 87.8% |
+| Config    | 19 | 41 | 110 | +233 / −528 | 15.0% |
 | **All**   | **175** | **39,938** | **179** | **+1,391 / −1,264** | **96.6%** |
 
 Hand-written code (source and tests together): about **98%** of the added lines are in new files, and about 48 Immich
@@ -93,7 +93,7 @@ The same totals by area, to show that they add up:
 | API description and SDK | 0                                                            | 0                                   | 2                    |
 | End-to-end tests        | 2                                                            | 1,893                               | 2                    |
 | CI and scripts          | 28 (2 are the installation scripts, counted as source above) | 5,915 (1,327 counted as source above) | 0 |
-| Documentation           | 29 | 3,825 | 4 |
+| Documentation           | 29 | 3,825 | 16 |
 | Root lockfile           | 0                                                            | 0                                   | 1                    |
 | **All**                 | **175** | **39,938** | **179** |
 
