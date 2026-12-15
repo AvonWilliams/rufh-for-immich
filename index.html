@@ -68,7 +68,7 @@
         "description": "An unofficial Immich fork that adds chunked, resumable photo and video uploads for unreliable networks, large video backups, and reverse proxies such as Cloudflare Tunnel.",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Docker, Android",
-        "softwareVersion": "rufh-v35",
+        "softwareVersion": "rufh-v36",
         "isAccessibleForFree": true,
         "license": "https://github.com/AvonWilliams/rufh-for-immich/blob/main/LICENSE",
         "codeRepository": "https://github.com/AvonWilliams/rufh-for-immich",
@@ -177,7 +177,7 @@
             <a class="text-link" href="https://github.com/AvonWilliams/rufh-for-immich">View source</a>
           </div>
           <dl class="release-facts">
-            <div><dt>Release</dt><dd class="mono">rufh-v35</dd></div>
+            <div><dt>Release</dt><dd class="mono">rufh-v36</dd></div>
             <div><dt>Immich base</dt><dd class="mono">v3.4.2</dd></div>
             <div><dt>Android</dt><dd>Supported</dd></div>
             <div><dt>iOS</dt><dd>Experimental</dd></div>
@@ -436,7 +436,7 @@
             <li><strong>Offset state</strong><span>The server records confirmed progress per upload. Unfinished uploads live in <code class="mono">rufh.asset_upload</code>, reserve quota and disk space in <code class="mono">rufh-partial</code>, and clean up after 72&nbsp;hours of inactivity by default.</span></li>
             <li><strong>Checksum recovery</strong><span>A full-file digest is checked at completion. A mismatch can truncate to a known offset and retry instead of restarting.</span></li>
             <li><strong>Operations</strong><span><code class="mono">immich-admin rufh-doctor</code> and <code class="mono">rufh-purge</code> inspect and remove unfinished upload state.</span></li>
-            <li><strong>Release notices</strong><span>Immich’s own update notice stays, with a warning to roll back RUFH before switching to standard Immich. RUFH releases are checked once a day with one GitHub API request that carries nothing about the server, its users, or their photos. Immich’s version-check setting turns both off.</span></li>
+            <li><strong>Release notices</strong><span>Immich’s own update notice stays, with a warning to roll back RUFH before switching to standard Immich. RUFH releases are checked once a day with one GitHub API request that carries nothing about the server, its users, or their photos. RUFH’s check has its own switch next to Immich’s version check, and runs only while that is on too.</span></li>
           </ul>
         </div>
         <div class="feature-column">
@@ -444,7 +444,7 @@
           <ul class="spec-list">
             <li><strong>Capability probe</strong><span>Checks the server at startup and login, uses chunked, resumable uploads when advertised, and falls back per file otherwise.</span></li>
             <li><strong>Resume after app kill</strong><span>Reservations are stored in <code class="mono">immich_rufh.sqlite</code>. The next start resumes from the server’s confirmed offset.</span></li>
-            <li><strong>Installs beside Immich</strong><span>Package <code class="mono">app.alextran.immich.rufh</code>, separate app data, stock <em>Immich</em> launcher label.</span></li>
+            <li><strong>Installs beside Immich</strong><span>Package <code class="mono">app.alextran.immich.rufh</code>, separate app data, its own <em>RUFH Immich</em> launcher name and icon.</span></li>
             <li><strong>Smaller parts after a cut</strong><span>Adapts the part size so a restrictive proxy is less likely to cut the next attempt.</span></li>
           </ul>
           <p class="ios-note"><span class="status-tag">Experimental</span> iOS builds share the upload code but are Simulator-tested only. There is no physical-iPhone test yet, and no iOS build is published at the moment. Do not treat iOS as production-ready.</p>
@@ -462,12 +462,12 @@
         <div class="arch-copy">
           <p>The way back is part of the design, not an afterthought. <code class="mono">./rufh-setup.sh downgrade</code> strips every RUFH database object and returns to standard Immich. Partial files are left on disk for an explicit <code class="mono">purge-partials</code>, which deletes only files that no photo or unfinished upload uses.</p>
           <div class="stats">
-            <div class="stat"><span class="stat-value">96%</span><span class="stat-label">of added source lines are in new files</span></div>
-            <div class="stat"><span class="stat-value">30</span><span class="stat-label">Immich source files changed, +363 / −74 lines</span></div>
-            <div class="stat"><span class="stat-value">43</span><span class="stat-label">new source files, 8,846 lines</span></div>
+            <div class="stat"><span class="stat-value">95%</span><span class="stat-label">of added source lines are in new files</span></div>
+            <div class="stat"><span class="stat-value">44</span><span class="stat-label">Immich source files changed, +450 / −261 lines</span></div>
+            <div class="stat"><span class="stat-value">48</span><span class="stat-label">new source files, 9,154 lines</span></div>
             <div class="stat"><span class="stat-value">0</span><span class="stat-label">Immich database migrations changed</span></div>
           </div>
-          <p class="fine-print">Measured for <code class="mono">rufh-v35</code> against Immich <code class="mono">v3.4.2</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
+          <p class="fine-print">Measured for <code class="mono">rufh-v36</code> against Immich <code class="mono">v3.4.2</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
         </div>
 
         <figure class="schema" aria-labelledby="schema-caption">
@@ -535,15 +535,15 @@
       <div class="wrap install-grid">
         <div class="terminal">
           <div class="terminal-head">
-            <span class="mono">Docker Compose, rufh-v35</span>
+            <span class="mono">Docker Compose, rufh-v36</span>
             <button class="copy-button" type="button" data-copy="install-code">Copy</button>
           </div>
           <pre id="install-code" tabindex="0" role="region" aria-label="Install commands"><code><span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v35/<wbr>rufh-setup.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v36/<wbr>rufh-setup.sh
 <span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v35/<wbr>revert-to-immich.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v36/<wbr>revert-to-immich.sh
 <span class="cmd">chmod</span> +x rufh-setup.sh revert-to-immich.sh
-<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v35</code></pre>
+<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v36</code></pre>
         </div>
 
         <div class="install-side">
