@@ -180,7 +180,7 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 Fork logic lives in its own files and `rufh` PostgreSQL schema, so the structure of Immich's tables and its migrations
 stay as they are; the fork only writes quota reservations to `user` and its settings to `system_metadata`. Of
 Immich's own source files, about 40 change (registration lines, hooks, quota queries, the app's name and logo, and the
-Android upload router). About 96% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
+Android upload router). About 95% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
 generated files, configuration, and documentation, about 180 of Immich's files change and about 175 files are new. See
 [rufh/SEPARATION.md](rufh/SEPARATION.md) and [rufh/UPSTREAM.md](rufh/UPSTREAM.md).
 
