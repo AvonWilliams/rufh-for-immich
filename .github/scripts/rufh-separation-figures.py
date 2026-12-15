@@ -48,7 +48,7 @@ def kind(path):
 def area(path):
     """The rows of rufh/SEPARATION.md's per-area table."""
     for prefix, name in (("server/", "Server"), ("mobile/", "Android application"), ("web/", "Web application"),
-                         ("open-api/", "API description and SDK"), ("packages/", "API description and SDK"),
+                         ("i18n/", "Web application"), ("open-api/", "API description and SDK"), ("packages/", "API description and SDK"),
                          ("e2e/", "End-to-end tests")):
         if path.startswith(prefix):
             return name
@@ -56,7 +56,7 @@ def area(path):
         return "Server"
     if kind(path) == "Docs":
         return "Documentation"
-    if path.startswith(".github/") or (path.startswith("rufh/") and path.endswith(".sh")):
+    if path.startswith(".github/") or (path.startswith("rufh/") and path.endswith(".sh")) or path == "install.sh":
         return "CI and scripts"
     if path == "pnpm-lock.yaml":
         return "Root lockfile"

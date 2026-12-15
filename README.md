@@ -140,12 +140,12 @@ Partial files:    /path/to/library/rufh-partial (0 file(s), 0 B)
 Latest snapshot:  /path/to/immich/rufh-backups/snapshot-install-<timestamp>
 ```
 
-| Command | Action |
-| --- | --- |
-| `./rufh-setup.sh status` | Show image, digest, `rufh` schema, `rufh-partial` files, and latest snapshot |
-| `./rufh-setup.sh backup` | Stop non-DB services, verify quiesced DB, take atomic snapshot, restart (`--keep N` deletes older snapshots) |
-| `./rufh-setup.sh downgrade` | Strip RUFH DB objects and return to standard Immich (alias: `uninstall`) |
-| `./rufh-setup.sh purge-partials` | Safely delete unowned partial upload files left in `rufh-partial/` |
+| Command                          | Action                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `./rufh-setup.sh status`         | Show image, digest, `rufh` schema, `rufh-partial` files, and latest snapshot                                 |
+| `./rufh-setup.sh backup`         | Stop non-DB services, verify quiesced DB, take atomic snapshot, restart (`--keep N` deletes older snapshots) |
+| `./rufh-setup.sh downgrade`      | Strip RUFH DB objects and return to standard Immich (alias: `uninstall`)                                     |
+| `./rufh-setup.sh purge-partials` | Safely delete unowned partial upload files left in `rufh-partial/`                                           |
 
 Run `./rufh-setup.sh` with no arguments for the interactive menu, or see [rufh/DEPLOYMENT.md](rufh/DEPLOYMENT.md) for
 `restore`, all flags, and manual setup. The repository's `docker/` folder holds standard Immich's Compose files,
@@ -158,27 +158,27 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 
 ## Main risks and limits
 
-| Area | What to know | Details |
-| --- | --- | --- |
-| **Backups & media** | Take an independent DB + host/media backup and practise on a test copy first. `rufh-backups/` holds unencrypted local PostgreSQL dumps only — media files are backed up separately. | [Recovery limits](rufh/DEPLOYMENT.md#recovery-limits) |
-| **In-flight uploads** | Tell users to finish/finalise uploads and pause app backups before maintenance. The script checks service shutdown and zero DB clients, not individual phone queues. | [Quiesce & snapshots](rufh/DEPLOYMENT.md#quiesce-and-stop-first-atomic-snapshots) |
-| **Supported Immich version** | Only Immich `v3.4.2` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.2` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release. | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
-| **Clients** | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only. | [iOS notes](rufh/OVERVIEW.md#ios-development) |
-| **Reverse proxy** | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers. | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements) |
-| **Downgrade files** | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. Snapshots in `rufh-backups/` and the override, renamed `*.rufh-disabled-<time>`, also stay. | [Rollback](rufh/MIGRATION.md#rollback) |
+| Area                         | What to know                                                                                                                                                                                                                                                        | Details                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Backups & media**          | Take an independent DB + host/media backup and practise on a test copy first. `rufh-backups/` holds unencrypted local PostgreSQL dumps only — media files are backed up separately.                                                                                 | [Recovery limits](rufh/DEPLOYMENT.md#recovery-limits)                                  |
+| **In-flight uploads**        | Tell users to finish/finalise uploads and pause app backups before maintenance. The script checks service shutdown and zero DB clients, not individual phone queues.                                                                                                | [Quiesce & snapshots](rufh/DEPLOYMENT.md#quiesce-and-stop-first-atomic-snapshots)      |
+| **Supported Immich version** | Only Immich `v3.4.2` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.2` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release.                             | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
+| **Clients**                  | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only.                                                                                                   | [iOS notes](rufh/OVERVIEW.md#ios-development)                                          |
+| **Reverse proxy**            | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers.                                                                                                                                   | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements)                           |
+| **Downgrade files**          | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. Snapshots in `rufh-backups/` and the override, renamed `*.rufh-disabled-<time>`, also stay. | [Rollback](rufh/MIGRATION.md#rollback)                                                 |
 
 ## Documentation
 
-| Document | Contents |
-| --- | --- |
+| Document                                 | Contents                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | [rufh/DEPLOYMENT.md](rufh/DEPLOYMENT.md) | `rufh-setup.sh` commands/flags, quiesced snapshots, digest pinning, APK install, and recovery limits |
-| [rufh/MIGRATION.md](rufh/MIGRATION.md) | Authoritative upgrade, rollback, compatibility matrix, and failure-recovery guide |
-| [rufh/OVERVIEW.md](rufh/OVERVIEW.md) | Project background, upload pathways, compatibility, release-notice privacy, and known limitations |
-| [rufh/TESTING.md](rufh/TESTING.md) | Automated release gates, deployment verification evidence, and running checks yourself |
-| [rufh/UPSTREAM.md](rufh/UPSTREAM.md) | Architecture, IETF RUFH draft differences, DB isolation, and upstream rebasing |
-| [rufh/SEPARATION.md](rufh/SEPARATION.md) | File-by-file breakdown of fork changes vs. upstream Immich |
-| [rufh/CHANGELOG.md](rufh/CHANGELOG.md) | Release-by-release changelog |
-| [rufh/ROADMAP.md](rufh/ROADMAP.md) | Current scope, next milestones, and retirement plan |
+| [rufh/MIGRATION.md](rufh/MIGRATION.md)   | Authoritative upgrade, rollback, compatibility matrix, and failure-recovery guide                    |
+| [rufh/OVERVIEW.md](rufh/OVERVIEW.md)     | Project background, upload pathways, compatibility, release-notice privacy, and known limitations    |
+| [rufh/TESTING.md](rufh/TESTING.md)       | Automated release gates, deployment verification evidence, and running checks yourself               |
+| [rufh/UPSTREAM.md](rufh/UPSTREAM.md)     | Architecture, IETF RUFH draft differences, DB isolation, and upstream rebasing                       |
+| [rufh/SEPARATION.md](rufh/SEPARATION.md) | File-by-file breakdown of fork changes vs. upstream Immich                                           |
+| [rufh/CHANGELOG.md](rufh/CHANGELOG.md)   | Release-by-release changelog                                                                         |
+| [rufh/ROADMAP.md](rufh/ROADMAP.md)       | Current scope, next milestones, and retirement plan                                                  |
 
 ## Code separation
 
@@ -186,21 +186,21 @@ Fork logic lives in its own files and `rufh` PostgreSQL schema, so the structure
 stay as they are. Into them, the fork writes the photos it receives, as Immich's own upload does, quota reservations to
 `user`, and its settings to `system_metadata`. When it starts, it also moves a finished photo's file out of
 `rufh-partial` if `rufh-v30` or older left it there, and updates that photo's path. Of
-Immich's own source files, about 40 change (registration lines, hooks, quota queries, the app's name and logo, and the
-Android upload router). About 95% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
-generated files, configuration, and documentation, about 180 of Immich's files change and about 175 files are new. See
+Immich's own source files, about 45 change (registration lines, hooks, quota queries, the app's name and logo, the
+Android upload router, and Immich's installer, removed). About 95% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
+generated files, configuration, and documentation, about 185 of Immich's files change and about 175 files are new. See
 [rufh/SEPARATION.md](rufh/SEPARATION.md) and [rufh/UPSTREAM.md](rufh/UPSTREAM.md).
 
 ## Improvements from independent reviews
 
-| Area | Shipped | Deferred to future releases |
-| --- | --- | --- |
-| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-<TAG>.digest`; `.sha256` APK checksums; GitHub release attestation covering the scripts, APK and digest file; from `rufh-v36`, signed build provenance for the image and APK | Cosign image signatures |
-| **Hardened backups** | Stop-first quiesce-verified `0700`/`0600` atomic snapshots, symlink refusal, disk-space checks, opt-in `--keep N` retention | — |
-| **Dependency & install recovery** | Resolved Compose dependency preflight and automatic snapshot restore on startup failure | — |
-| **Non-destructive uninstall** | Clean DB downgrade leaving `rufh-partial/` intact, with opt-in `purge-partials` | DB-preserving default uninstall |
-| **Post-restore media recovery** | Documented reconciliation via Immich's native integrity/untracked-file checks | Custom post-restore media baseline and reporting |
-| **Recovery & security docs** | Split into [DEPLOYMENT.md](rufh/DEPLOYMENT.md), [MIGRATION.md](rufh/MIGRATION.md), and [OVERVIEW.md](rufh/OVERVIEW.md) | Ongoing refinements |
+| Area                                | Shipped                                                                                                                                                                                                              | Deferred to future releases                      |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| **Verified install & supply chain** | Digest-pinned installs via `rufh-server-<TAG>.digest`; `.sha256` APK checksums; GitHub release attestation covering the scripts, APK and digest file; from `rufh-v36`, signed build provenance for the image and APK | Cosign image signatures                          |
+| **Hardened backups**                | Stop-first quiesce-verified `0700`/`0600` atomic snapshots, symlink refusal, disk-space checks, opt-in `--keep N` retention                                                                                          | —                                                |
+| **Dependency & install recovery**   | Resolved Compose dependency preflight and automatic snapshot restore on startup failure                                                                                                                              | —                                                |
+| **Non-destructive uninstall**       | Clean DB downgrade leaving `rufh-partial/` intact, with opt-in `purge-partials`                                                                                                                                      | DB-preserving default uninstall                  |
+| **Post-restore media recovery**     | Documented reconciliation via Immich's native integrity/untracked-file checks                                                                                                                                        | Custom post-restore media baseline and reporting |
+| **Recovery & security docs**        | Split into [DEPLOYMENT.md](rufh/DEPLOYMENT.md), [MIGRATION.md](rufh/MIGRATION.md), and [OVERVIEW.md](rufh/OVERVIEW.md)                                                                                               | Ongoing refinements                              |
 
 ## Licence
 
