@@ -1,11 +1,15 @@
 name: RUFH release
 
-# A tag rufh-v<number> is a release; any other rufh-* tag is a test build. The image is built once under a candidate
-# tag, every check runs on that commit and that image, and only then is the same image published under its release tag.
-# The Android app is built and signed from the same commit, and both go into a draft release that is published by hand.
+# A tag rufh-v<number> is a release; any other rufh-* tag is a test build. On a tag push, the image is built once under
+# a candidate tag, every check runs on that commit and that image, the Android app is built and signed only after those
+# checks pass, build provenance is signed, and both go into a draft release. When the draft release is published by
+# hand, the publish job re-tags that already-tested image digest under its release tag (and moves :release only for a
+# stable non-prerelease tag). If a tag run fails or is cancelled, cleanup removes its candidate image version from GHCR.
 on:
   push:
     tags: ['rufh-*']
+  release:
+    types: [published]
 
 # No workflow-wide token rights; each job asks for what it needs
 permissions: {}
@@ -23,6 +27,7 @@ env:
 jobs:
   build:
     name: Build the candidate image
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -109,12 +114,14 @@ jobs:
 
   server-ci:
     name: Server and web tests
+    if: github.event_name == 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/rufh-ci.yml
 
   app-ci:
     name: App tests
+    if: github.event_name == 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/rufh-app-ci.yml
@@ -122,6 +129,7 @@ jobs:
   migration:
     name: Migration check
     needs: build
+    if: github.event_name == 'push'
     permissions:
       contents: read
       packages: read
@@ -133,6 +141,7 @@ jobs:
   # rejects stale RC install commands and unresolved placeholders before anything is published.
   docs:
     name: Release documentation
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -151,18 +160,43 @@ jobs:
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: python3 .github/scripts/rufh_release_docs.py --tag "$GITHUB_REF_NAME"
 
-  # Runs only when every check above has passed and the app is built and signed. It copies the tested image; nothing is
-  # built again. The provenance is signed here and not in the jobs that build, so that no build step can sign anything.
-  publish:
-    name: Publish the tested image
+  # Runs only when every check above has passed and the app is built and signed. The provenance is signed here and not
+  # in the jobs that build, so that no build step can sign anything. Registry release tags are not moved here; they move
+  # only when the draft GitHub release is published by hand (see the publish job below).
+  attest:
+    name: Attest the tested artifacts
     needs: [build, server-ci, app-ci, migration, apk, docs]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
-      packages: write
+      packages: read
       id-token: write
       attestations: write
     steps:
-      # Before anything is published, so that a release never lacks them. GitHub offers attestations to public
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Confirm the candidate image is still in GHCR before signing provenance or drafting the release (catches a
+      # "re-run failed jobs" attempt after cleanup removed the candidate image from an earlier failed attempt).
+      - name: Verify the candidate image is still in GHCR
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          got=$(docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{.Manifest.Digest}}')
+          if [ "$got" != "$DIGEST" ]; then
+            echo "Candidate image digest is '$got', expected '$DIGEST' (if cleanup removed it after an earlier failure, re-run all jobs)"
+            exit 1
+          fi
+
+      # Before the draft release is created, so that a release never lacks them. GitHub offers attestations to public
       # repositories only. Immich does not use this action; it is pinned to its release commit.
       - name: Attest how the image was built
         if: ${{ !github.event.repository.private }}
@@ -178,37 +212,12 @@ jobs:
           subject-name: ${{ needs.apk.outputs.name }}
           subject-digest: sha256:${{ needs.apk.outputs.sha256 }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish the tested image under its release tag
-        env:
-          DIGEST: ${{ needs.build.outputs.digest }}
-        run: |
-          image="$REGISTRY/${GITHUB_REPOSITORY,,}-server"
-          tags=("$GITHUB_REF_NAME")
-          # Only a release tag moves :release, so a test build never replaces what a server pulls.
-          case "$GITHUB_REF_NAME" in rufh-v*) tags+=(release) ;; esac
-          for tag in "${tags[@]}"; do
-            docker buildx imagetools create --prefer-index=false -t "$image:$tag" "$image@$DIGEST"
-            got=$(docker buildx imagetools inspect "$image:$tag" --format '{{.Manifest.Digest}}')
-            if [ "$got" != "$DIGEST" ]; then
-              echo "$tag is $got, but $DIGEST was tested"
-              exit 1
-            fi
-          done
-
-  # The Android app, built once from this commit and signed with the fork's release key. A test build needs the key
-  # too, so that it goes through the same steps as a release.
+  # The Android app, built once from this commit and signed with the fork's release key only after every test gate passes.
+  # A test build needs the key too, so that it goes through the same steps as a release.
   apk:
     name: Build and sign the Android app
+    needs: [server-ci, app-ci, migration, docs]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -312,10 +321,12 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  # A draft release with the tested image, the APK and the notes from rufh/RELEASE-NOTES.md. It is published by hand.
+  # A draft release with the tested image digest, the APK and the notes from rufh/RELEASE-NOTES.md. It is published by
+  # hand; publishing it triggers the publish job below to push the release tags in GHCR.
   release:
     name: Draft the release
-    needs: [build, publish, apk, docs]
+    needs: [build, attest, apk, docs]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -388,3 +399,192 @@ jobs:
           case "$GITHUB_REF_NAME" in rufh-v*) ;; *) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${flags[@]}" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
+
+  # Remove this run's candidate-<run_id> GHCR image version when a release gate run fails or is cancelled.
+  # Never deletes a version that carries any tag other than its own candidate tag.
+  cleanup:
+    name: Remove failed candidate image
+    needs: [build, server-ci, app-ci, migration, docs, apk, attest, release]
+    if: github.event_name == 'push' && (failure() || cancelled())
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Delete this run's candidate image version from GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CANDIDATE" =~ ^candidate-[0-9]+$ ]] || [ "$CANDIDATE" != "candidate-${GITHUB_RUN_ID}" ]; then
+            echo "Refusing to delete unexpected candidate tag: '$CANDIDATE'"
+            exit 1
+          fi
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          pkg="${repo_name,,}-server"
+          if [ "$OWNER_TYPE" = "Organization" ]; then
+            base="orgs/${OWNER}/packages/container/${pkg}/versions"
+          else
+            base="users/${OWNER}/packages/container/${pkg}/versions"
+          fi
+          if ! raw=$(gh api --paginate --slurp -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${base}?per_page=100" 2>&1); then
+            if [ -z "$DIGEST" ]; then
+              echo "No candidate digest was produced and package listing failed; nothing to clean up: $raw"
+              exit 0
+            fi
+            echo "Failed to list GHCR versions for ${pkg}: $raw" >&2
+            exit 1
+          fi
+          matches=$(jq -c --arg tag "$CANDIDATE" '
+            [ flatten(1)[]
+              | select((.metadata.container.tags // []) | index($tag) != null)
+              | { id, name, tags: (.metadata.container.tags // []) }
+            ]
+          ' <<< "$raw")
+          count=$(jq 'length' <<< "$matches")
+          if [ "$count" -eq 0 ]; then
+            echo "No GHCR version carries tag $CANDIDATE; nothing to delete."
+            exit 0
+          fi
+          while IFS= read -r entry; do
+            id=$(jq -r '.id' <<< "$entry")
+            name=$(jq -r '.name' <<< "$entry")
+            only_candidate=$(jq -r --arg tag "$CANDIDATE" '(.tags | length == 1) and (.tags[0] == $tag)' <<< "$entry")
+            if [ "$only_candidate" != "true" ]; then
+              echo "Keeping GHCR version $id ($name): carries tags other than $CANDIDATE: $(jq -c '.tags' <<< "$entry")"
+              continue
+            fi
+            if [ -n "$DIGEST" ] && [ "$name" != "$DIGEST" ]; then
+              echo "Refusing to delete GHCR version $id ($name): digest does not match this run's $DIGEST" >&2
+              exit 1
+            fi
+            gh api --method DELETE -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${base}/${id}"
+            echo "Deleted GHCR candidate version $id ($name, tag $CANDIDATE)"
+          done < <(jq -c '.[]' <<< "$matches")
+
+  # Runs only when the owner publishes a draft release by hand. Re-tags the already-tested image digest recorded in the
+  # release's rufh-server-<tag>.digest asset without rebuilding anything. Pre-releases never move :release.
+  publish:
+    name: Publish the tested image
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'rufh-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check the tag name and read the recorded digest
+        id: digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^rufh-[A-Za-z0-9._-]+$ ]]; then
+            echo "Unexpected release tag name: '$TAG'"
+            exit 1
+          fi
+          if [[ "$TAG" == rufh-v* && ! "$TAG" =~ ^rufh-v[0-9]+$ ]]; then
+            echo "$TAG is not a release tag (rufh-v<number>); name a test build rufh-<name>, without the v"
+            exit 1
+          fi
+          asset="rufh-server-${TAG}.digest"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output digest.txt
+          if [ ! -s digest.txt ] || [ "$(wc -l < digest.txt)" -ne 1 ]; then
+            echo "Digest asset $asset must be a single non-empty line"
+            exit 1
+          fi
+          expected_image="$REGISTRY/${GITHUB_REPOSITORY,,}-server"
+          ref=$(tr -d '\r\n' < digest.txt)
+          ref_image=${ref%@*}
+          digest=${ref#*@}
+          if [ "$ref_image" != "$expected_image" ] || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Digest asset $asset does not name $expected_image@sha256:<64-hex>: '$ref'"
+            exit 1
+          fi
+          tag_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq '.sha')
+          if [[ ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not resolve commit SHA for tag $TAG: '$tag_sha'"
+            exit 1
+          fi
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "Tag $TAG points to $tag_sha, which does not match workflow commit $GITHUB_SHA"
+            exit 1
+          fi
+          {
+            echo "image=$expected_image"
+            echo "digest=$digest"
+            echo "tag_sha=$tag_sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the tested image and push its release tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.repository_owner }}
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          IMAGE: ${{ steps.digest.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          TAG_SHA: ${{ steps.digest.outputs.tag_sha }}
+        run: |
+          set -euo pipefail
+          got=$(docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{.Manifest.Digest}}')
+          if [ "$got" != "$DIGEST" ]; then
+            echo "Registry manifest digest for $IMAGE@$DIGEST is '$got', expected '$DIGEST'"
+            exit 1
+          fi
+
+          # Confirm the image config itself names this tag and commit before moving any registry tag.
+          manifest=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST")
+          config_digest=$(jq -r '.config.digest // empty' <<< "$manifest")
+          if [[ ! "$config_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Image manifest for $IMAGE@$DIGEST has no valid config digest: '$config_digest'"
+            exit 1
+          fi
+          repo_lower="${GITHUB_REPOSITORY,,}"
+          token=$(printf 'user = "%s:%s"\n' "$REGISTRY_USER" "$GH_TOKEN" \
+            | curl -fsSL -K - "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${repo_lower}-server:pull" \
+            | jq -r '.token // empty')
+          if [ -z "$token" ]; then
+            echo "Could not obtain a registry pull token for $IMAGE"
+            exit 1
+          fi
+          printf 'oauth2-bearer = "%s"\n' "$token" \
+            | curl -fsSL -K - -o config.json "https://${REGISTRY}/v2/${repo_lower}-server/blobs/${config_digest}"
+          config_actual="sha256:$(sha256sum config.json | awk '{print $1}')"
+          if [ "$config_actual" != "$config_digest" ]; then
+            echo "Downloaded image config digest is $config_actual, expected $config_digest"
+            exit 1
+          fi
+          version_label=$(jq -r '.config.Labels["org.opencontainers.image.version"] // empty' config.json)
+          revision_label=$(jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' config.json)
+          if [ "$version_label" != "$TAG" ] || [ "$revision_label" != "$TAG_SHA" ]; then
+            echo "Image $IMAGE@$DIGEST labels (version='$version_label', revision='$revision_label') do not match tag '$TAG' at $TAG_SHA"
+            exit 1
+          fi
+
+          tags=("$TAG")
+          # Only a stable release tag (not marked as a pre-release) moves :release, so a test build or pre-release
+          # never replaces what a server pulls.
+          if [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] && [ "$PRERELEASE" = "false" ]; then
+            tags+=(release)
+          fi
+          for tag in "${tags[@]}"; do
+            docker buildx imagetools create --prefer-index=false -t "$IMAGE:$tag" "$IMAGE@$DIGEST"
+            got=$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')
+            if [ "$got" != "$DIGEST" ]; then
+              echo "$tag is $got, but $DIGEST was tested"
+              exit 1
+            fi
+          done

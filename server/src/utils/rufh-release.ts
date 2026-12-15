@@ -109,6 +109,10 @@ export const checkRufhRelease = async (
   logger: LoggingRepository,
   channel: ReleaseChannel,
 ): Promise<void> => {
+  if (process.env.RUFH_RELEASE_CHECK === 'false') {
+    return;
+  }
+
   const serverRelease = configRepository.getEnv().buildMetadata.sourceRef;
   if (!serverRelease || !parseTag(serverRelease)) {
     return;

@@ -1,5 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { sql, type Insertable, type Kysely, type SqlBool } from 'kysely';
+import { sql, type Insertable, type Kysely, type SqlBool, type Transaction } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetMetadataKey, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
@@ -391,12 +391,16 @@ export class AssetUploadRepository {
       if (!deleted) {
         return;
       }
-      await tx
-        .updateTable('user')
-        .set({ quotaUsageInBytes: sql`greatest("quotaUsageInBytes" - ${deleted.size}, 0)` })
-        .where('id', '=', ownerId)
-        .execute();
+      await this.releaseQuota(deleted.size, ownerId, tx);
     });
+  }
+
+  async releaseQuota(size: number, ownerId: string, db: Kysely<DB> | Transaction<DB> = this.kysely): Promise<void> {
+    await db
+      .updateTable('user')
+      .set({ quotaUsageInBytes: sql`greatest("quotaUsageInBytes" - ${size}, 0)` })
+      .where('id', '=', ownerId)
+      .execute();
   }
 
   // Points the upload at the new place of its file (see AssetUploadBootstrapService).
@@ -500,8 +504,8 @@ export class AssetUploadRepository {
       .executeTakeFirst();
   }
 
-  // Iterates every unfinished upload at startup. The startup pass uses it to seed the partial-bytes gauge and to queue
-  // the finalise job for a file that is already whole.
+  // Iterates every unfinished upload at startup. The startup pass uses it to queue the finalise job for a file that is
+  // already whole.
   @GenerateSql({ params: [], stream: true })
   streamAll() {
     return this.db.selectFrom('rufh.asset_upload as asset_upload').select(['id', 'ownerId']).stream();
@@ -633,6 +637,11 @@ export class AssetUploadRepository {
             WHERE NOT ("id" = ANY(${exceptIds}::uuid[]))`.execute(tx);
           if (rows[0].count > 0) {
             return false;
+          }
+          // Only the skipped uploads are left: their files stay, but their reserved storage is given back.
+          const skipped = await tx.selectFrom('rufh.asset_upload').select(['ownerId', 'size']).execute();
+          for (const { ownerId, size } of skipped) {
+            await this.releaseQuota(size, ownerId, tx);
           }
         }
         const otherObjects = await getOtherRufhObjects(tx);

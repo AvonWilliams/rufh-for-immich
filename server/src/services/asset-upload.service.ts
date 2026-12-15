@@ -76,7 +76,7 @@ type CompletionData = {
   ownerId: string;
   // Only the id and the album are used; a job has those from the stored link, not from a request.
   sharedLink?: Pick<AuthSharedLink, 'id' | 'albumId'>;
-  // The declared length, so the partial-bytes gauge can be released on completion.
+  // The declared length, included in the completion log.
   size: number;
 };
 
@@ -219,6 +219,7 @@ export class AssetUploadService {
 
       if (isResumable) {
         this.sendInterimResponse(
+          req,
           res,
           location,
           version,
@@ -232,7 +233,7 @@ export class AssetUploadService {
     }
 
     if (isResumable) {
-      this.sendInterimResponse(res, location, version, this.getUploadLimits(backup));
+      this.sendInterimResponse(req, res, location, version, this.getUploadLimits(backup));
     }
 
     // The id of a new upload exists only after onStart, so this request cannot be put on the list before its first
@@ -868,14 +869,12 @@ export class AssetUploadService {
         if (result === 'too-many-unfinished-uploads') {
           return 'too-many-unfinished-uploads';
         }
-        // The upload now holds its declared bytes.
-        this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', uploadLength);
         // A new reservation exists now, so count the start. The duplicate paths above return before this line and
         // are not counted.
         this.telemetryRepository.api.addToCounter('immich.uploads.started', 1);
-        // The number of open reservations is not exported as a gauge: the API and microservices workers hold their
-        // own registry, so a start lands in one and a job-driven completion or cleanup in the other, and a
-        // per-process up/down gauge drifts. The operator reads `SELECT count(*) FROM rufh.asset_upload` instead.
+        // Open-upload counts and reserved bytes are not exported as gauges: API and microservices workers hold their
+        // own registries, so starts and job-driven completions land in different processes. Read `count(*)` and
+        // `sum(size)` from `rufh.asset_upload` for the current totals.
         return { id: assetId, path, isDuplicate: false, isComplete: false };
       } catch (error: any) {
         if (error instanceof BadRequestException) {
@@ -1005,9 +1004,6 @@ export class AssetUploadService {
       return false;
     }
 
-    // Release the declared bytes now that the row is gone. Placed after the false returns above so a duplicate or
-    // already-completed path does not double-decrement.
-    this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -size);
     // The upload became an asset, so count the completion. The false returns above do not count.
     this.telemetryRepository.api.addToCounter('immich.uploads.completed', 1);
     // The upload became an asset; its kept mismatch, if any, is forgotten.
@@ -1073,12 +1069,6 @@ export class AssetUploadService {
   // is released by `remove`.
   async onCancel(assetId: string, path: string, ownerId: string): Promise<void> {
     this.logger.log(`Cancelling upload for asset userId=${ownerId}`, assetId);
-    // Release the declared bytes from the partial-bytes gauge before the row is removed. The row still exists here
-    // — every caller holds the upload lock — so its size is read once and subtracted.
-    const upload = await this.assetUploadRepository.get(assetId, ownerId);
-    if (upload) {
-      this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', -upload.size);
-    }
     await withRetry(() => this.storageRepository.unlink(path));
     await withRetry(() => this.assetUploadRepository.remove(assetId, ownerId));
     // The upload is gone.
@@ -1251,8 +1241,18 @@ export class AssetUploadService {
     return guard;
   }
 
-  private sendInterimResponse({ socket }: Response, location: string, interopVersion: number, limits: string): void {
-    if (socket && !socket.destroyed) {
+  private sendInterimResponse(
+    req: Readable,
+    { socket }: Response,
+    location: string,
+    interopVersion: number,
+    limits: string,
+  ): void {
+    const { httpVersionMajor = 0, httpVersionMinor = 0 } = req as Readable & {
+      httpVersionMajor?: number;
+      httpVersionMinor?: number;
+    };
+    if ((httpVersionMajor > 1 || (httpVersionMajor === 1 && httpVersionMinor >= 1)) && socket && !socket.destroyed) {
       // Express doesn't understand interim responses, so write directly to socket
       socket.write(
         'HTTP/1.1 104 Upload Resumption Supported\r\n' +

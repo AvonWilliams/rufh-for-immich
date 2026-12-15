@@ -61,7 +61,7 @@ These automated checks run against the exact source commit intended for release:
 | **1.6 End-to-end upload tests** | Starts a real server and runs **59 HTTP upload tests**: creation, initial transfer, resuming interrupted transfers, checksum-mismatch recovery, truncation, cancellation, status, adversarial callers, shared-link uploads, and standard Immich routes. | **PASS:** all 59 tests pass. **FAIL:** any failure (prints server log for diagnosis). |
 | **1.7 Code separation figures** | Recounts [SEPARATION.md](SEPARATION.md) tables and `README.md`'s "Code separation" rounded figures from the upstream base tag to the commit under test. | **PASS:** report tables match exactly and README figures stay within tolerance. **FAIL:** drift detected (rewrite report with `python3 .github/scripts/rufh-separation-figures.py --write <base>`; update README by hand). |
 | **1.8 Migration documentation** | `.github/scripts/rufh-migration-docs.py` verifies `rufh/MIGRATION.md` exists, is substantial, keeps all 7 required sections and required terms (six app/server combinations, server-side unfinished uploads vs Android local upload queue, `rufh-partial`, no DB downgrade without compatible backup, switching image is not uninstalling), README and release notes link to it, and the tag/RC series is covered. | **PASS:** every section, term, link, and release tag/series check passes. **FAIL:** blocks release. |
-| **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040323`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
+| **1.9 Release documentation consistency** | `.github/scripts/rufh_release_docs.py` (with its own unit tests in `test_rufh_release_docs.py`) verifies release-note `MIGRATION.md` links use absolute `/blob/<tag>/rufh/MIGRATION.md` URLs, relative links and heading anchors resolve, current install commands match the release tag or `{{TAG}}`, placeholders stay within the 7 allowed workflow tokens, all four release docs (`README.md`, `CHANGELOG.md`, `MIGRATION.md`, `RELEASE-NOTES.md`) agree on tag and Immich base (`v3.4.2`), and `CHANGELOG.md`, `MIGRATION.md`, and `RELEASE-NOTES.md` name the app build (`3040325`). | **PASS:** zero errors across tree and rendered release body. **FAIL:** any broken link, stale command, unknown placeholder, or metadata mismatch. |
 | **1.10 Deployment script CI guardrails** | Validates `rufh/rufh-setup.sh`, `rufh/revert-to-immich.sh`, and workflow YAML with `shellcheck -S warning`, `bash -n`, YAML lint, and **87 unit tests** in `.github/scripts/test-rufh-setup.sh` (argument parsing, digest parsing/pinning, dependency guard, symlink/permission checks, quiesce-abort handling, `purge-partials` ownership protection, `status` timestamp snapshot ordering, `--keep` retention, download prompts, restore into emptied schemas, waiting for slow migrations, override-file and version warnings, restart after a failed dump, isolated helper containers, a digest file that names another image, an upload that starts during `purge-partials`). | **PASS:** zero shellcheck/syntax/YAML errors and 87/87 unit tests pass. **FAIL:** any warning, syntax error, or test failure. |
 | **1.11 Web application** | Runs Immich's web formatting, lint, type checks and unit tests, including the RUFH release notice's. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
 
@@ -193,20 +193,30 @@ checks (section 4.1).
 
 ### 3.6 Automated release gate
 
-The release workflow:
+The release workflow runs in two phases.
 
-1. Builds the server image.
-2. Runs the server and web tests.
-3. Runs the Android tests.
-4. Runs the migration and way-back checks against that image.
-5. Builds the Android APK from the same commit, signs it with the fork's release key and checks the signing
-   certificate.
-6. Only after all of the above pass, signs the build provenance of the image and the APK and publishes the image.
-7. Verifies that the published image digest matches the tested image.
-8. Prepares a draft release with `rufh-server-<TAG>.digest`, the APK, its SHA-256, the two setup scripts and the release
-   notes, which name the image. The release is published by hand.
+On a tag push (`rufh-*`), the gate:
 
-A failed check prevents publication.
+1. Builds the server image once and pushes it to GHCR only under a temporary `candidate-<run_id>` tag.
+2. Runs the server and web tests, the Android tests, the release documentation checks, and the migration and way-back
+   checks against that candidate image.
+3. Only after all of those checks pass, builds the Android APK from the same commit, signs it with the fork's release
+   key, and checks the signing certificate and APK artifact.
+4. Verifies the candidate image digest is still in GHCR, signs the build provenance of the image and the APK, and
+   prepares a draft release with `rufh-server-<TAG>.digest`, the APK, its SHA-256, the two setup scripts, and the
+   release notes. No `:<TAG>` or `:release` registry tag moves during the gate run.
+5. If any gate job fails or the run is cancelled, deletes that run's `candidate-<run_id>` image version from GHCR,
+   refusing to delete any version that carries another tag.
+
+Only when the maintainer publishes the draft release by hand (`release: [published]`) does a separate publish job:
+
+6. Read `rufh-server-<TAG>.digest` from the published release, verify that the image's manifest digest and OCI
+   tag/commit labels match the tagged commit, and re-tag that already-tested image digest without rebuilding — pushing
+   `:<TAG>` for every release, and moving `:release` only for a stable `rufh-v<N>` release that is not marked as a
+   pre-release.
+7. Verify that every pushed registry tag resolves to the exact tested digest.
+
+A failed check prevents APK signing and publication, and removes the failed candidate image.
 
 The image that users receive is therefore the same image that passed the automated release verification.
 

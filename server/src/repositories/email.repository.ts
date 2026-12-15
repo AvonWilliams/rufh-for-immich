@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { createTransport } from 'nodemailer';
 import React, { createElement } from 'react';
 import { render } from 'react-email';
@@ -71,7 +73,7 @@ export interface AlbumUpdateEmailProps extends BaseEmailProps {
   cid?: string;
 }
 
-export type EmailRenderRequest =
+export type EmailRenderRequest = { preview?: boolean } & (
   | {
       template: EmailTemplate.TEST_EMAIL;
       data: TestEmailProps;
@@ -91,12 +93,16 @@ export type EmailRenderRequest =
       template: EmailTemplate.ALBUM_UPDATE;
       data: AlbumUpdateEmailProps;
       customTemplate: string;
-    };
+    }
+);
 
 export type SendEmailResponse = {
   messageId: string;
   response: any;
 };
+
+const emailLogoPath = fileURLToPath(new URL('../../assets/email-logo.png', import.meta.url));
+const emailLogoCid = 'rufh-email-logo';
 
 @Injectable()
 export class EmailRepository {
@@ -115,7 +121,12 @@ export class EmailRepository {
 
   async renderEmail(request: EmailRenderRequest): Promise<{ html: string; text: string }> {
     const component = this.render(request);
-    const html = await render(component, { pretty: false });
+    let html = await render(component, { pretty: false });
+    if (request.preview) {
+      const logo = await readFile(emailLogoPath);
+      const logoDataUri = `data:image/png;base64,${logo.toString('base64')}`;
+      html = html.replace(`cid:${emailLogoCid}`, () => logoDataUri);
+    }
     const text = await render(component, { plainText: true });
     return { html, text };
   }
@@ -124,11 +135,14 @@ export class EmailRepository {
     this.logger.debug(`Sending email to ${to} with subject: ${subject}`);
     const transport = this.createTransport(smtp);
 
-    const attachments = imageAttachments?.map((attachment) => ({
-      filename: attachment.filename,
-      path: attachment.path,
-      cid: attachment.cid,
-    }));
+    const attachments = [
+      { filename: 'email-logo.png', path: emailLogoPath, cid: emailLogoCid },
+      ...(imageAttachments?.map((attachment) => ({
+        filename: attachment.filename,
+        path: attachment.path,
+        cid: attachment.cid,
+      })) ?? []),
+    ];
 
     try {
       return transport.sendMail({ to, from, subject, html, text, attachments });

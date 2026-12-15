@@ -11,7 +11,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, safer setup scripts, less in the upload log, web checks in the release gate |
+| [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, image tags that move only when a release is published, safer setup scripts, less in the upload log, the email logo inside the email |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
@@ -21,14 +21,16 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 ## `rufh-v36`, on Immich v3.4.2
 
 Follows `rufh-v35`. The web and phone apps change only their name and icon. The `rufh` database schema and the upload
-protocol are unchanged, and the server changes only what it logs when an upload starts and the logo in its emails.
+protocol are unchanged. The server changes what it logs when an upload starts, the logo in its emails, and the small
+fixes below.
 Android app build `3040325`.
 
 - **Signed build provenance:** the release workflow signs how the server image and the APK were built: the workflow, the
   commit and the run. [DEPLOYMENT.md](DEPLOYMENT.md#digest-pinning-and-artifact-verification) shows how to check it.
 - **Isolated helper containers:** `rufh-setup.sh` starts a downloaded image briefly to read its version. That container
   now has no network, no writable disk and no privileges. The containers that look at or delete partial files in the
-  media folder have no network.
+  media folder have no network, no writable disk apart from the media folder, and no privileges, except that the one
+  that deletes may remove files it does not own.
 - **`revert-to-immich.sh` keeps sidecar files** that a photo uses, as `purge-partials` and `rufh-purge` already did. No
   real case is known; it needs an unfinished upload's record that names the sidecar.
 - **`purge-partials` is safe while an upload starts:** it could delete the partial file of an upload that started in the
@@ -43,14 +45,37 @@ Android app build `3040325`.
   showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon. The icon
   that turns on the login page, or while the app loads something, has no letters. The logo files in `design/` are the
   new ones too.
-- **The logo in emails is the fork's:** the server's emails showed Immich's, loaded from `immich.app`. They now load the
-  fork's from this project's website.
+- **The logo in emails is the fork's, inside the email:** the server's emails showed Immich's, loaded from `immich.app`.
+  They now carry the fork's as an attachment that the email shows, so mail apps load no image from any website for it.
+  The template preview in the admin settings still shows it.
 - **The app icon fits round icons:** phones with round icons cut off the letters, and so did the round picture in the
   app's account window when nobody is logged in.
 - **The app is called RUFH Immich on the phone**, no longer Immich, so it is easier to tell from the official app: under
   the icon, in the share menu, in the widget list and in the recent apps list. The app ID is the same, so the update
   installs over the existing app. The web app is called RUFH for Immich in the browser tab and RUFH Immich when installed.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
+- **Image tags move when the release is published:** the release workflow pushed `:rufh-vN` and moved `:release` as soon
+  as its checks passed, while the release was still a draft. It now does that only when the release is published by
+  hand, after checking that the image it names is the one the checks ran on, built from the tagged commit. A test build
+  that fails or is cancelled deletes its `candidate-<run>` image, and the APK is signed only after every test has passed.
+- **`install --tag` checks the digest file:** with the GitHub CLI 2.81 or newer, signed in, it checks the downloaded file
+  with GitHub and stops if the check fails. Without it, it warns that the file is unverified and goes on.
+- **`downgrade --yes` no longer upgrades the database on its own:** when the standard image is a newer Immich than the
+  database, it stops unless `--allow-upgrade` is given. Without `--yes`, it asks.
+- **A message you can follow** when `COMPOSE_FILE` leaves out the override file on a first install.
+- **The fork's release check can be turned off on its own:** `RUFH_RELEASE_CHECK=false` in the server's environment stops
+  the daily request to GitHub; Immich's own version check is unchanged.
+- **`rufh-purge` gives back reserved storage** of the uploads it leaves alone (a file outside the fork's folders, or one
+  a photo uses), and it and `rufh-doctor` end with an error code when they fail.
+- **Fallback uploads are counted only once logged in:** a standard upload marked as a fallback was logged and counted
+  before Immich checked the login, so anyone could add lines to the log.
+- **No `104` response to HTTP/1.0:** the server sends the upload's early response only to HTTP/1.1 and newer.
+- **Bounded memory, one metric fewer:** the server keeps the uploads whose checksum failed for at most 10,000 uploads. The
+  `immich.uploads.partial_bytes` metric is gone: each worker process counted its own part, so it drifted. `SELECT
+  sum(size) FROM rufh.asset_upload` gives the reserved bytes.
+- **The docs say what the fork writes into Immich's tables:** their structure is unchanged, but the fork writes storage
+  reservations to `user` and its settings to `system_metadata`. A database user named `rufh` keeps its search path after
+  a removal; [MIGRATION.md](MIGRATION.md#data-preservation-and-loss) shows how to reset it.
 
 ## `rufh-v35`, on Immich v3.4.2
 

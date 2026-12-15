@@ -22,7 +22,7 @@ import {
 // A crash during the final re-hash leaves a complete file that only the 72 h cleanup would finish, so a file already at
 // its stored Upload-Length is queued to the finalise job; a file longer than that is cut to it first. An unfinished
 // file is left at its size: a tail that never reached the disk is found by the checksum at completion, and the client's
-// checksum-mismatch recovery rolls back and re-sends it. It also seeds the partial-bytes gauge. Runs before the server
+// checksum-mismatch recovery rolls back and re-sends it. Runs before the server
 // serves requests (the AppBootstrap event is awaited in onModuleInit), and only on the API worker, which owns the
 // upload routes. Standard clients are unaffected: only `asset_upload` rows are read, never legacy partials.
 
@@ -43,14 +43,8 @@ export class AssetUploadBootstrapService {
   async checkPartialUploads(): Promise<void> {
     await this.moveFinishedFiles();
     const jobs: JobItem[] = [];
-    // Seeds the partial-bytes gauge from the rows found here. The gauge is a running up/down counter that starts at
-    // zero after a restart; adding the current sum makes it correct immediately, before any upload starts or completes.
-    let partialBytes = 0;
     const uploads = this.assetUploadRepository.streamAll();
     for await (const upload of uploads) {
-      // A row that could not be counted under the lock but still exists holds its bytes and is taken off the gauge when
-      // it completes or is cancelled, so it is counted after a re-read, once.
-      let counted = false;
       // One row that cannot be locked, stat'ed or cut must not abort AppBootstrap, which would exit the whole
       // process and crash-loop on restart. Log it, skip it, and leave it for the cleanup.
       try {
@@ -61,8 +55,6 @@ export class AssetUploadBootstrapService {
           if (!record) {
             return;
           }
-          partialBytes += record.size;
-          counted = true;
           const path = await this.moveToPartialFolder(upload.id, upload.ownerId, record.path);
           let size: number;
           try {
@@ -90,17 +82,9 @@ export class AssetUploadBootstrapService {
           jobs.push({ name: JobName.PartialAssetFinalise, data: { id: upload.id, ownerId: upload.ownerId } });
         });
       } catch (error: any) {
-        if (!counted) {
-          const current = await this.assetUploadRepository.get(upload.id, upload.ownerId).catch((readError: Error) => {
-            this.logger.error(`Could not count partial upload ${upload.id} in the gauge: ${readError.message}`);
-            return null;
-          });
-          partialBytes += current?.size ?? 0;
-        }
         this.logger.error(`Failed to check partial upload ${upload.id}: ${error.message}`);
       }
     }
-    this.telemetryRepository.api.addToGauge('immich.uploads.partial_bytes', partialBytes);
     await this.jobRepository.queueAll(jobs);
   }
 

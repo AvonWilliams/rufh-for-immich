@@ -41,6 +41,7 @@ export class RufhDoctorCommand extends CommandRunner {
     } catch (error) {
       console.error(error);
       console.error('Unable to report the fork state');
+      process.exitCode = 1;
     }
   }
 }
@@ -91,6 +92,7 @@ export class RufhPurgeCommand extends CommandRunner {
     } catch (error) {
       console.error(error);
       console.error('Unable to purge the fork state');
+      process.exitCode = 1;
     }
   }
 }

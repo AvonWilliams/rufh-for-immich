@@ -165,7 +165,7 @@ jobs:
       - name: Check that the OpenAPI spec and the SDK are regenerated
         run: |
           (cd server && node ./dist/bin/sync-open-api.js)
-          npx -y oazapfts@7.5.0 --optimistic --argumentStyle=object --useEnumType --allSchemas open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
+          mise exec -- oazapfts --optimistic --argumentStyle=object --useEnumType --allSchemas open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
           git diff --exit-code -- open-api/immich-openapi-specs.json packages/sdk/src/fetch-client.ts
 
       # The server reads its geodata from IMMICH_BUILD_DATA at bootstrap and

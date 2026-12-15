@@ -91,4 +91,33 @@ describe(EmailRepository.name, () => {
       expect(result.text).toContain('Holiday');
     });
   });
+
+  describe('sendEmail', () => {
+    it('attaches the inline logo referenced by rendered email HTML', async () => {
+      const sendMail = vi.fn().mockResolvedValue({ messageId: 'message-id', response: 'ok' });
+      vi.spyOn(sut as any, 'createTransport').mockReturnValue({ sendMail, close: vi.fn() });
+
+      await sut.sendEmail({
+        to: 'test@example.com',
+        from: 'test@example.com',
+        subject: 'Test',
+        html: '<img src="cid:rufh-email-logo">',
+        text: 'Test',
+        smtp: { host: 'localhost' },
+      });
+
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          html: '<img src="cid:rufh-email-logo">',
+          attachments: [
+            expect.objectContaining({
+              filename: 'email-logo.png',
+              cid: 'rufh-email-logo',
+              path: expect.stringContaining('email-logo.png'),
+            }),
+          ],
+        }),
+      );
+    });
+  });
 });

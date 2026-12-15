@@ -347,7 +347,7 @@ describe(AssetUploadBootstrapService.name, () => {
       ]);
     });
 
-    it('should seed the partial-bytes gauge from the stored upload lengths', async () => {
+    it('should leave partial-byte totals to the asset_upload table instead of a process-local gauge', async () => {
       const first = row();
       const second = row();
       const firstPath = partialPath(first);
@@ -360,12 +360,13 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
-    // A row that cannot be locked still holds its bytes. When it later completes or is cancelled, its size is taken
-    // off the gauge, so it must have been counted here.
-    it('should seed the gauge with a row whose upload lock cannot be taken', async () => {
+    it('should continue past a row whose upload lock cannot be taken', async () => {
       const locked = row();
       const other = row();
       streamRows(mocks, [locked, other]);
@@ -377,7 +378,10 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 5 * MIB);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
     it('should not seed the gauge with a row that is gone after its lock wait failed', async () => {
@@ -388,7 +392,10 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 0);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
     it('should log a row that cannot be read again after its lock wait failed', async () => {
@@ -399,10 +406,11 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await expect(sut.checkPartialUploads()).resolves.toBeUndefined();
 
-      expect(mocks.logger.error).toHaveBeenCalledWith(
-        `Could not count partial upload ${upload.id} in the gauge: connection terminated`,
+      expect(mocks.logger.error).toHaveBeenCalledWith(`Failed to check partial upload ${upload.id}: lock timeout`);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
       );
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 0);
     });
 
     it('should count a row once when its file cannot be read after it was counted', async () => {
@@ -413,7 +421,10 @@ describe(AssetUploadBootstrapService.name, () => {
 
       await sut.checkPartialUploads();
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 2 * MIB);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
     it('should count and log a cut to the stored size', async () => {

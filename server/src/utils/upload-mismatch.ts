@@ -6,10 +6,11 @@
 // complete" is bounded too: past the limit the upload is removed, as without recovery.
 // In memory, per process: each process hashes a given file state at most once, and a restart costs one more hash.
 // The map holds one entry per upload that had a mismatch; the entry goes when the upload completes, is cancelled or is
-// cleaned up.
+// cleaned up. A fixed cap also bounds entries left behind when cleanup runs in another process.
 
 // The client's recovery ladder needs at most 8 kept mismatches; the limit is twice that. The value is provisional.
 export const UPLOAD_MAX_KEPT_MISMATCHES = 16;
+export const UPLOAD_MAX_TRACKED_MISMATCHES = 10_000;
 
 type Mismatch = { size?: number; count: number };
 
@@ -18,7 +19,16 @@ export class UploadMismatches {
 
   // the file of the upload, at this size, failed its checksum; returns how many kept mismatches it has had
   record(id: string, size: number): number {
-    const count = (this.uploads.get(id)?.count ?? 0) + 1;
+    const previous = this.uploads.get(id);
+    const count = (previous?.count ?? 0) + 1;
+    if (previous) {
+      this.uploads.delete(id);
+    } else if (this.uploads.size >= UPLOAD_MAX_TRACKED_MISMATCHES) {
+      const oldest = this.uploads.keys().next().value;
+      if (oldest) {
+        this.uploads.delete(oldest);
+      }
+    }
     this.uploads.set(id, { size, count });
     return count;
   }

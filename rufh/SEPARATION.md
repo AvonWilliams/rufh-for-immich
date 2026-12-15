@@ -130,7 +130,7 @@ files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.2
 | [`src/utils/upload-abort.ts`](../server/src/utils/upload-abort.ts)                                                       | 36    | Aborts the previous request on the same upload.                                                                     |
 | [`src/utils/upload-app.ts`](../server/src/utils/upload-app.ts)                                                           | 34    | The upload's Express setup: exposed headers and the fallback counter.                                               |
 | [`src/repositories/upload-telemetry.repository.ts`](../server/src/repositories/upload-telemetry.repository.ts)           | 24    | The upload failure counter, with its reason.                                                                        |
-| [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting standard-upload fallbacks.                                                                      |
+| [`src/utils/upload-fallback.ts`](../server/src/utils/upload-fallback.ts)                                                 | 21    | Middleware counting finished standard-upload fallbacks, excluding authentication failures.                            |
 | [`src/utils/upload-database.ts`](../server/src/utils/upload-database.ts)                                                 | 14    | Which database errors of the upload's queries are expected.                                                         |
 | [`src/utils/rufh-release.ts`](../server/src/utils/rufh-release.ts)                                                       | 145   | The daily release check: the fork's latest release on Immich's channel, compared by release number, announced.      |
 | [`src/services/rufh-release.service.ts`](../server/src/services/rufh-release.service.ts)                                 | 25    | Sends a still-newer fork release to each client that connects.                                                      |
@@ -155,16 +155,16 @@ Immich's test factories without changing them.
 
 </details>
 
-### Immich files changed (17 source, 5 tests, 2 generated/config)
+### Immich files changed (19 source, 6 tests, 2 generated/config)
 
 Most edits are small registration lines, config/job entries, quota queries, and the migration/version-check hooks.
 Immich's `server/Dockerfile` is unchanged; the release builds Immich's image first and adds [`rufh/Dockerfile`](Dockerfile)
 on top.
 
 <details>
-<summary>Server changed Immich files (24 files)</summary>
+<summary>Server changed Immich files (27 files)</summary>
 
-#### Source (17)
+#### Source (19)
 
 | File                                                                                             | +/−    | Why it changes                                                                                     |
 | ------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------------------------------------------------------- |
@@ -184,9 +184,11 @@ on top.
 | [`src/controllers/index.ts`](../server/src/controllers/index.ts)                                 | +2     | Registers the upload controller.                                                                   |
 | [`src/repositories/websocket.repository.ts`](../server/src/repositories/websocket.repository.ts) | +4     | Sends an aborted-upload event and a newer fork release to connected clients.                       |
 | [`src/services/version.service.ts`](../server/src/services/version.service.ts)                   | +10/−0 | Its version check also looks for the fork's releases, on Immich's release channel.                 |
-| [`src/emails/components/immich.layout.tsx`](../server/src/emails/components/immich.layout.tsx)   | +2/−2  | The fork's logo at the top of the emails, loaded from the project's website.                       |
+| [`src/emails/components/immich.layout.tsx`](../server/src/emails/components/immich.layout.tsx)   | +1/−5  | Shows the fork's logo, sent inside the email.                                                      |
+| [`src/repositories/email.repository.ts`](../server/src/repositories/email.repository.ts)         | +22/−8 | Attaches the logo to every email; a template preview shows it inline.                              |
+| [`src/services/notification-admin.service.ts`](../server/src/services/notification-admin.service.ts) | +3     | Marks the template previews, so they show the logo in the browser.                                 |
 
-#### Tests (5)
+#### Tests (6)
 
 | File                                                                                                 | +/−    | Why it changes                                                              |
 | ---------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------- |
@@ -194,14 +196,15 @@ on top.
 | [`src/services/system-config.service.spec.ts`](../server/src/services/system-config.service.spec.ts) | +8     | New configuration defaults.                                                 |
 | [`src/controllers/index.spec.ts`](../server/src/controllers/index.spec.ts)                           | +7     | The route ledger gains the shared-link upload routes.                       |
 | [`src/services/queue.service.spec.ts`](../server/src/services/queue.service.spec.ts)                 | +2     | The nightly cleanup in the expected job list.                               |
-| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +17/−0 | Neither release check stops the other when it fails.                        |
+| [`src/services/version.service.spec.ts`](../server/src/services/version.service.spec.ts)             | +38/−0 | Each release check runs without the other; the fork's can be turned off.    |
+| [`src/repositories/email.repository.spec.ts`](../server/src/repositories/email.repository.spec.ts)   | +29    | The logo is attached to each email that is sent.                            |
 
 #### Generated and config (2)
 
 | File                                                                           | +/− | Kind      | Why it changes                             |
 | ------------------------------------------------------------------------------ | --- | --------- | ------------------------------------------ |
 | [`src/queries/user.repository.sql`](../server/src/queries/user.repository.sql) | +7  | generated | Regenerated after the quota query changed. |
-| [`package.json`](../server/package.json)                                       | +1  | config    | One dependency, `structured-headers`.      |
+| [`package.json`](../server/package.json)                                       | +2  | config    | `structured-headers`; ships the email logo. |
 
 </details>
 

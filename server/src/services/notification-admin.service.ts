@@ -72,6 +72,7 @@ export class NotificationAdminService extends BaseService {
             password: 'thisIsAPassword123',
           },
           customTemplate: customTemplate || templates.email.welcomeTemplate,
+          preview: true,
         });
 
         templateResponse = _welcomeHtml;
@@ -88,6 +89,7 @@ export class NotificationAdminService extends BaseService {
             cid: undefined,
           },
           customTemplate: customTemplate || templates.email.albumInviteTemplate,
+          preview: true,
         });
         templateResponse = _updateAlbumHtml;
         break;
@@ -105,6 +107,7 @@ export class NotificationAdminService extends BaseService {
             cid: undefined,
           },
           customTemplate: customTemplate || templates.email.albumInviteTemplate,
+          preview: true,
         });
         templateResponse = html;
         break;

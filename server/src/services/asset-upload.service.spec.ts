@@ -60,6 +60,7 @@ const newWriteStream = () => {
 };
 const newRequest = (data?: string) => {
   const req = new PassThrough();
+  Object.assign(req, { httpVersionMajor: 1, httpVersionMinor: 1 });
   req.end(data);
   return req;
 };
@@ -1007,6 +1008,17 @@ describe(AssetUploadService.name, () => {
       });
 
       expect(mocks.assetUpload.create).toHaveBeenCalledWith(expect.objectContaining({ size: UPLOAD_MAX_SIZE }));
+    });
+
+    it('should skip the interim response for an HTTP/1.0 request', async () => {
+      const req = newRequest(data) as any;
+      req.httpVersionMinor = 0;
+      const res = createRes();
+      res.socket = { destroyed: false, write: vitest.fn() };
+
+      await sut.startUpload(authStub.user1, req, res, startDto);
+
+      expect(res.socket.write).not.toHaveBeenCalled();
     });
 
     // a guest that collides with an upload its link did not start is refused without an address
@@ -3752,15 +3764,13 @@ describe(AssetUploadService.name, () => {
     });
   });
 
-  // Telemetry for the resumable-upload lifecycle. The partial-bytes gauge is an up/down counter seeded at bootstrap
-  // (asset-upload-bootstrap.service.spec.ts) and adjusted here: +on start, -on completion and -on cancel. The
-  // counters cover resumes, checksum mismatches and the bootstrap cuts to the stored size.
+  // Lifecycle counters are process-local. Operators can read current partial bytes from rufh.asset_upload.
   describe('upload telemetry', () => {
     const assetId = factory.uuid();
     const path = `/upload/${assetId}/file.jpg`;
     const fileModifiedAt = new Date('2025-01-01T12:00:00Z');
 
-    it('should add the declared bytes to the partial-bytes gauge when an upload starts', async () => {
+    it('should not export a process-local partial-bytes gauge when an upload starts', async () => {
       mocks.crypto.randomUUID.mockReturnValue(assetId);
 
       await sut.onStart(authStub.user1, {
@@ -3769,21 +3779,30 @@ describe(AssetUploadService.name, () => {
         uploadLength: 2048,
       } as any);
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', 2048);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
-    it('should release the declared bytes from the partial-bytes gauge when an upload completes', async () => {
+    it('should not export a process-local partial-bytes gauge when an upload completes', async () => {
       await sut.onComplete({ id: assetId, path, fileModifiedAt, ownerId: authStub.user1.user.id, size: 1024 });
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', -1024);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
-    it('should release the stored bytes from the partial-bytes gauge when an upload is cancelled', async () => {
+    it('should not export a process-local partial-bytes gauge when an upload is cancelled', async () => {
       mocks.assetUpload.get.mockResolvedValue(newUpload()); // size 100
 
       await sut.onCancel(assetId, path, authStub.user1.user.id);
 
-      expect(mocks.telemetry.api.addToGauge).toHaveBeenCalledWith('immich.uploads.partial_bytes', -100);
+      expect(mocks.telemetry.api.addToGauge).not.toHaveBeenCalledWith(
+        'immich.uploads.partial_bytes',
+        expect.any(Number),
+      );
     });
 
     it('should count a resume when a PATCH writes data', async () => {

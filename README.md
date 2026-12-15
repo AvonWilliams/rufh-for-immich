@@ -56,8 +56,9 @@ Read the code, scripts, release workflow and tests, not just the README. Treat t
   reverse-proxy caps (such as Cloudflare Tunnel's 100 MB request limit).
 - **Zero disruption to existing clients:** Official Immich apps, the web UI, and the CLI keep using `/api/assets`
   unchanged into the same library.
-- **Isolated & reversible:** Upload state lives in a separate `rufh` PostgreSQL schema without altering Immich's own
-  tables or migrations, and `./rufh-setup.sh downgrade` returns cleanly to standard Immich.
+- **Isolated & reversible:** Upload state lives in a separate `rufh` PostgreSQL schema without changing the structure
+  of Immich's tables or its migrations (the fork only writes quota reservations and its settings into them), and
+  `./rufh-setup.sh downgrade` returns cleanly to standard Immich.
 - **Hardened Docker Compose wrapper:** `rufh-setup.sh` verifies dependencies, pins the server image by `@sha256`
   digest, stops non-DB services and checks zero active DB clients before snapshotting, and auto-restores on startup
   failure.
@@ -84,9 +85,10 @@ curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/ru
 curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/revert-to-immich.sh
 ```
 
-**Optional:** before you run them, check that the scripts, and the file that names the server image, are the ones
-published with this release. This needs the [GitHub CLI](https://cli.github.com) 2.81 or newer (some Linux distributions
-package an older one):
+**Optional:** with `--tag`, the install script checks the file that names the server image for you when the
+[GitHub CLI](https://cli.github.com) 2.81 or newer is installed and signed in, and stops if the check fails; without it,
+it warns and goes on. To check the scripts too, before you run them, use the GitHub CLI 2.81 or newer (some Linux
+distributions package an older one):
 
 ```sh
 curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-server-rufh-v36.digest
@@ -175,7 +177,8 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 
 ## Code separation
 
-Fork logic lives in its own files and `rufh` PostgreSQL schema so Immich's tables and migrations stay untouched. Of
+Fork logic lives in its own files and `rufh` PostgreSQL schema, so the structure of Immich's tables and its migrations
+stay as they are; the fork only writes quota reservations to `user` and its settings to `system_metadata`. Of
 Immich's own source files, about 40 change (registration lines, hooks, quota queries, the app's name and logo, and the
 Android upload router). About 96% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
 generated files, configuration, and documentation, about 180 of Immich's files change and about 175 files are new. See

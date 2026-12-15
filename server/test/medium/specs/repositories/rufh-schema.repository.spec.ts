@@ -163,9 +163,16 @@ describe('fork schema layout', () => {
     );
 
     const { rows: kept } = await sql<{ id: string }>`SELECT "id" FROM "rufh"."asset_upload"`.execute(db);
+    await db.updateTable('user').set({ quotaUsageInBytes: 1234 }).where('id', '=', ownerId).execute();
     await expect(repository.dropRufhSchema([])).resolves.toBe(false);
     expect(await exists(db, 'rufh.asset_upload')).toBe(true);
+    await expect(
+      db.selectFrom('user').select('quotaUsageInBytes').where('id', '=', ownerId).executeTakeFirst(),
+    ).resolves.toEqual({ quotaUsageInBytes: 1234 });
     await expect(repository.dropRufhSchema(kept.map(({ id }) => id))).resolves.toBe(true);
+    await expect(
+      db.selectFrom('user').select('quotaUsageInBytes').where('id', '=', ownerId).executeTakeFirst(),
+    ).resolves.toEqual({ quotaUsageInBytes: 0 });
     expect(await exists(db, 'rufh.asset_upload')).toBe(false);
     await expect(repository.dropRufhSchema([])).resolves.toBe(true);
     await expect(repository.getRufhState()).resolves.toEqual(

@@ -126,6 +126,27 @@ describe(VersionService.name, () => {
       expect(mocks.websocket.clientBroadcast).toHaveBeenCalled();
     });
 
+    it('should keep Immich version checks on when the RUFH release check is disabled', async () => {
+      const previous = process.env.RUFH_RELEASE_CHECK;
+      process.env.RUFH_RELEASE_CHECK = 'false';
+      mocks.config.getEnv.mockReturnValue(mockEnvData({ buildMetadata: { sourceRef: 'rufh-v31' } }));
+      const fetch = vitest.spyOn(globalThis, 'fetch');
+      mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v3.0.0'));
+
+      try {
+        await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);
+      } finally {
+        if (previous === undefined) {
+          delete process.env.RUFH_RELEASE_CHECK;
+        } else {
+          process.env.RUFH_RELEASE_CHECK = previous;
+        }
+      }
+
+      expect(fetch).not.toHaveBeenCalled();
+      expect(mocks.serverInfo.getLatestRelease).toHaveBeenCalled();
+    });
+
     it('should not notify if the version is equal', async () => {
       mocks.serverInfo.getLatestRelease.mockResolvedValue(mockVersionResponse('v3.0.0'));
       await expect(sut.handleVersionCheck()).resolves.toEqual(JobStatus.Success);

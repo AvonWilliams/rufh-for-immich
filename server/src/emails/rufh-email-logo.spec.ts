@@ -20,7 +20,17 @@ describe('the logo in emails', () => {
 
     const { html } = await new EmailRepository(logger).renderEmail(request);
 
-    expect(html).toContain('src="https://avonwilliams.github.io/rufh-for-immich/assets/email-logo.png"');
+    expect(html).toContain('<img alt="RUFH for Immich" src="cid:rufh-email-logo"');
+    expect(html).not.toContain('avonwilliams.github.io');
     expect(html).not.toContain('immich-logo');
+  });
+
+  it('uses an inline image in the browser preview', async () => {
+    // eslint-disable-next-line no-sparse-arrays
+    const logger = automock(LoggingRepository, { args: [, { getEnv: () => ({}) }], strict: false });
+
+    const { html } = await new EmailRepository(logger).renderEmail({ ...requests[0], preview: true });
+
+    expect(html).toMatch(/src="data:image\/png;base64,[^"]+"/);
   });
 });

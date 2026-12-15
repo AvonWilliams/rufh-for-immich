@@ -9,6 +9,7 @@
   "files": [
     "bin",
     "dist",
+    "assets",
     "helmet.json"
   ],
   "scripts": {

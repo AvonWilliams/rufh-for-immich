@@ -21,6 +21,7 @@
 #   --keep N               after a successful backup, install or downgrade, delete all but the newest N snapshots; the
 #                          newest snapshot from before RUFH is always kept (default: delete nothing)
 #   --yes                  non-interactive; skip confirmation prompts
+#   --allow-upgrade        allow downgrade to a newer stock Immich that upgrades the database
 #   --compose-dir DIR      directory with compose file and .env (default: $PWD)
 #   --server-service NAME  server Compose service name (default: immich-server)
 #   --db-service NAME      database Compose service name (default: database)
@@ -35,7 +36,7 @@ MARKER='# rufh-setup:'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 PINNED_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
 
-ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' KEEP='' YES=0
+ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' KEEP='' YES=0 ALLOW_UPGRADE=0
 DIR=$PWD SERVER_SVC=immich-server DB_SVC=database
 MAIN='' OVERRIDE='' ENV_FILE='' BACKUPS_DIR='' LOCK_FILE='' IN_PROGRESS_FILE=''
 DB_USER=postgres DB_NAME=immich DB_CONTAINER='' RUNNING_VERSION=''
@@ -78,6 +79,7 @@ while [ $# -gt 0 ]; do
     --backup) [ $# -ge 2 ] || die "--backup requires a value"; BACKUP_PATH=$2; shift ;;
     --keep) [ $# -ge 2 ] || die "--keep requires a value"; KEEP=$2; shift ;;
     --yes) YES=1 ;;
+    --allow-upgrade) ALLOW_UPGRADE=1 ;;
     --compose-dir) [ $# -ge 2 ] || die "--compose-dir requires a value"; DIR=$2; shift ;;
     --server-service) [ $# -ge 2 ] || die "--server-service requires a value"; SERVER_SVC=$2; shift ;;
     --db-service) [ $# -ge 2 ] || die "--db-service requires a value"; DB_SVC=$2; shift ;;
@@ -356,9 +358,25 @@ resolve_and_verify_target_image() {
       read -r -p "Fork release tag to install (for example rufh-v36): " TAG < /dev/tty
     fi
     [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give --tag rufh-v<N>, --digest, --digest-file, or --image"
-    local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw
+    local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw digest_dir digest_file gh_version gh_output release_repo
     say "Fetching digest from $url"
-    raw=$(curl -fsSL "$url") || die "failed to download digest file from $url"
+    digest_dir=$(mktemp -d) || die "could not create temporary digest directory"
+    register_tmp "$digest_dir"
+    digest_file=$digest_dir/rufh-server-$TAG.digest
+    curl -fsSL "$url" -o "$digest_file" || die "failed to download digest file from $url"
+    raw=$(cat "$digest_file")
+    # A gh that is new enough and signed in must verify the file: any failure stops the install. Without one, the
+    # install goes on with a warning, as before.
+    release_repo=${RELEASE_BASE_URL#https://github.com/}; release_repo=${release_repo%/releases/download}
+    gh_version=$(gh --version 2>/dev/null | head -1 | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)
+    if [ -n "$gh_version" ] && [ "$(printf '%s\n%s\n' 2.81.0 "$gh_version" | sort -V | head -1)" = 2.81.0 ] \
+      && gh auth status >/dev/null 2>&1; then
+      gh_output=$(gh release verify-asset "$TAG" "$digest_file" -R "$release_repo" 2>&1) \
+        || die "GitHub could not verify $TAG's server digest file, so it is not used: $gh_output"
+      say "Verified the release attestation of $TAG's server digest file."
+    else
+      warn "the digest file of $TAG is unverified: this needs GitHub CLI 2.81 or newer, signed in. To check it by hand, follow the Optional step in README.md, then install with --digest-file. Continuing."
+    fi
     TARGET_IMAGE=$(parse_digest_spec "$raw")
     [ "${TARGET_IMAGE%@*}" = "$REPOSITORY" ] || die "the digest file of $TAG names another image: $TARGET_IMAGE (expected $REPOSITORY)"
   fi
@@ -600,7 +618,9 @@ restore_from_snapshot() {
 
 in_media() {
   local upload_loc=$1 mode=$2 script=$3; shift 3
-  docker run --rm --network none -v "$upload_loc:/media$mode" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
+  local caps=()
+  [ "$mode" = :ro ] || caps+=(--cap-add DAC_OVERRIDE)
+  docker run --rm --network none --read-only --cap-drop ALL "${caps[@]}" --security-opt no-new-privileges -v "$upload_loc:/media$mode" --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' "$DB_CONTAINER")" -c "$script" _ "$@"
 }
 
 list_partial_files() {
@@ -741,8 +761,10 @@ check_override_is_read() {
       || die "$name exists, and Compose reads only one override file: move its settings into $(basename "$MAIN") first"
   done
   files=${COMPOSE_FILE:-$(env_value COMPOSE_FILE)}
-  [ -z "$files" ] || [[ "$files" == *"$(basename "$OVERRIDE")"* ]] \
-    || die "COMPOSE_FILE is set to $files, so Compose would not read $(basename "$OVERRIDE"): add it to COMPOSE_FILE, or unset COMPOSE_FILE"
+  [ -z "$files" ] || [[ "$files" == *"$(basename "$OVERRIDE")"* ]] || {
+    [ -f "$OVERRIDE" ] && die "COMPOSE_FILE is set to $files, so Compose would not read $(basename "$OVERRIDE"): add it to COMPOSE_FILE"
+    die "COMPOSE_FILE is set to $files, so Compose would not read $(basename "$OVERRIDE"), which the install writes: unset COMPOSE_FILE (in the shell and in .env) for the install, then add $(basename "$OVERRIDE") to it"
+  }
 }
 
 cmd_install() {
@@ -813,6 +835,11 @@ cmd_downgrade() {
 
   if [ -n "$base" ] && version_gt "$stock_ver" "$base"; then
     warn "$stock is Immich $stock_ver, newer than your $base: this also upgrades the database, which only a snapshot undoes. To stay on $base, set IMMICH_VERSION=v${base#v} in .env first."
+    if [ "$YES" = 1 ]; then
+      [ "$ALLOW_UPGRADE" = 1 ] || die "refusing database upgrade with --yes; pass --allow-upgrade to proceed"
+    else
+      confirm "Upgrade the database to Immich $stock_ver? This cannot be undone except by restoring a snapshot."
+    fi
   fi
 
   mount=$(media_mount || true)

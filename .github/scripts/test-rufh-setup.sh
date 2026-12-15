@@ -14,9 +14,23 @@ PASS=0 FAIL=0
 
 cat > "$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "${STUB_CURL_BODY:-}"
+out=''; while [ $# -gt 0 ]; do [ "$1" != -o ] || { out=$2; shift; }; shift; done
+if [ -n "$out" ]; then printf '%s\n' "${STUB_CURL_BODY:-}" > "$out"; else printf '%s\n' "${STUB_CURL_BODY:-}"; fi
 EOF
 chmod +x "$BIN/curl"
+
+cat > "$BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then
+  [ "${STUB_GH_VERSION:-}" ] || exit 127
+  echo "gh version $STUB_GH_VERSION (test)"
+  exit 0
+fi
+printf '%s\n' "$*" >> "${STUB_STATE:?}/gh.log"
+if [ "${1:-} ${2:-}" = "auth status" ]; then [ "${STUB_GH_AUTH:-yes}" = yes ]; exit; fi
+if [ "${STUB_GH_VERIFY:-ok}" = invalid ]; then echo "no attestations found for this asset" >&2; exit 1; fi
+EOF
+chmod +x "$BIN/gh"
 
 cat > "$BIN/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -173,7 +187,7 @@ assert_ok() { local name=$1; shift; if "$@" >"$TMP/out" 2>&1; then PASS=$((PASS+
 assert_fail() {
   local name=$1 pat=$2; shift 2
   if "$@" >"$TMP/out" 2>&1; then FAIL=$((FAIL+1)); echo "FAIL (expected failure): $name"; cat "$TMP/out"
-  elif grep -Eq "$pat" "$TMP/out"; then PASS=$((PASS+1)); echo "PASS: $name"
+  elif grep -Eq -- "$pat" "$TMP/out"; then PASS=$((PASS+1)); echo "PASS: $name"
   else FAIL=$((FAIL+1)); echo "FAIL (missing /$pat/): $name"; cat "$TMP/out"; fi
 }
 
@@ -193,6 +207,13 @@ printf '%s\n' "$DIGEST" > "$d/rufh.digest"
 assert_ok "2b: --digest-file accepted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --digest-file "$d/rufh.digest"
 assert_ok "2c: --digest accepted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
 assert_ok "2d: --tag downloads digest via curl" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+assert_ok "2d1: missing gh warns and permits tag install" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+said "2d1: unverified warning explains manual verification" "unverified.*Optional step"
+assert_ok "2d2: gh verifies the downloaded digest asset" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" STUB_GH_VERSION=2.81.0 "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+assert_fail "2d3: a failed check stops the install" "could not verify" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" STUB_GH_VERSION=2.81.0 STUB_GH_VERIFY=invalid "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+assert_ok "2d4: gh not signed in warns and continues" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" STUB_GH_VERSION=2.81.0 STUB_GH_AUTH=no "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
+said "2d5: and says the file is unverified" "unverified"
+assert_ok "2d6: gh older than 2.81 is not used" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_CURL_BODY="$PINNED" STUB_GH_VERSION=2.80.9 STUB_GH_VERIFY=invalid "$SETUP" install --yes --compose-dir "$d" --tag rufh-v34
 assert_fail "2e: RepoDigest mismatch refused" "RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_BAD_DIGEST=1 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
 assert_ok "2f: tag+digest ref normalized in RepoDigests" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_REPO_DIGEST="$PINNED" "$SETUP" install --yes --compose-dir "$d" --image "ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v34@$DIGEST"
 d2r=$(mkcase t2repo)
@@ -205,7 +226,7 @@ for f in docker-compose.override.yaml compose.override.yml; do
   assert_fail "2h: $f refused, as Compose reads one override only" "$f" env STUB_STATE="$d2n/state" STUB_MEDIA_DIR="$d2n/library" "$SETUP" install --yes --compose-dir "$d2n" --digest "$DIGEST"
 done
 d2c=$(mkcase t2file); echo 'COMPOSE_FILE=docker-compose.yml:gpu.yml' >> "$d2c/.env"
-assert_fail "2i: COMPOSE_FILE without the override refused" "COMPOSE_FILE" env STUB_STATE="$d2c/state" STUB_MEDIA_DIR="$d2c/library" "$SETUP" install --yes --compose-dir "$d2c" --digest "$DIGEST"
+assert_fail "2i: COMPOSE_FILE without the override refused" "unset COMPOSE_FILE .*for the install" env STUB_STATE="$d2c/state" STUB_MEDIA_DIR="$d2c/library" "$SETUP" install --yes --compose-dir "$d2c" --digest "$DIGEST"
 assert_ok "2j: nothing stopped by these refusals" bash -c '! grep -qs "compose stop" "'"$d2n/state/calls.log"'" "'"$d2c/state/calls.log"'"'
 
 # 3. Version guards: install running > fork base refused; downgrade stock < base refused
@@ -214,8 +235,10 @@ assert_fail "3a: install refuses running > fork base" "newer than fork base" env
 assert_fail "3b: downgrade refuses stock < base" "older than database/fork base" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_DB_VER=2.6.0 STUB_STOCK_VER=2.5.6 "$SETUP" downgrade --yes --compose-dir "$d"
 assert_ok "3c: install over an older Immich" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.4.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
 said "3d: warns that it is not supported" "WARN: Immich 2.4.0 is older than 2.5.6"
-assert_ok "3e: downgrade to a newer standard Immich" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_VER=2.6.0 "$SETUP" downgrade --yes --compose-dir "$d"
+assert_ok "3e: downgrade to a newer standard Immich" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_VER=2.6.0 "$SETUP" downgrade --yes --allow-upgrade --compose-dir "$d"
 said "3f: warns that it upgrades the database" "WARN: .*2.6.0.*IMMICH_VERSION=v2.5.6"
+assert_fail "3f1: --yes refuses a newer stock database upgrade without opt-in" "--allow-upgrade" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_VER=2.6.0 "$SETUP" downgrade --yes --compose-dir "$d"
+assert_ok "3f2: --allow-upgrade permits a newer stock database upgrade" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_VER=2.6.0 "$SETUP" downgrade --yes --allow-upgrade --compose-dir "$d"
 d3n=$(mkcase t3noscript); cp "$SETUP" "$d3n/"
 assert_fail "3g: downgrade needs the revert script before it stops anything" "revert-to-immich.sh" env STUB_STATE="$d3n/state" STUB_MEDIA_DIR="$d3n/library" "$d3n/rufh-setup.sh" downgrade --yes --compose-dir "$d3n"
 assert_ok "3h: nothing stopped" bash -c '! grep -qs "compose stop" "'"$d3n/state/calls.log"'"'

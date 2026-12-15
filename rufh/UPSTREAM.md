@@ -82,9 +82,10 @@ application sends version 6, the version recent iOS releases use for their own r
 later version number.
 
 These parts are used as the draft defines them: the `Upload-Draft-Interop-Version`, `Upload-Complete`, `Upload-Offset`,
-`Upload-Length` and `Upload-Limit` header fields; the 104 interim response that gives the upload's location; appends by
-`PATCH` with `application/partial-upload`; reading the offset with `HEAD`; cancelling with `DELETE`; and the draft's two
-problem types, for a mismatching offset and for inconsistent lengths.
+`Upload-Length` and `Upload-Limit` header fields; the HTTP/1.1-or-newer 104 interim response that gives the upload's
+location; appends by `PATCH` with `application/partial-upload`; reading the offset with `HEAD`; cancelling with
+`DELETE`; and the draft's two problem types, for a mismatching offset and for inconsistent lengths. HTTP/1.0 requests
+skip the 104 response.
 
 Two things are Immich's own:
 

@@ -4,6 +4,9 @@ This is the day-to-day operational guide for server administrators running Immic
 install, back up, upgrade, restore, or remove RUFH for Immich. It expands the quick start in [README.md](../README.md)
 with every subcommand, flag, pre-flight check, reverse-proxy rule, and recovery limit in one place.
 
+To disable only RUFH's daily release check, set `RUFH_RELEASE_CHECK=false` in the server container's environment.
+Immich's **Administration → Settings → Version check** still controls both Immich's and RUFH's release checks.
+
 RUFH is designed to wrap an existing Docker Compose stack conservatively. `rufh/rufh-setup.sh` never edits your
 `docker-compose.yml` (or `compose.yaml`) or `.env`; it manages a sibling Compose override file, pins the server image
 by `@sha256` digest, stops all non-database services and confirms zero active PostgreSQL clients before writing any
@@ -60,6 +63,7 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 | `--backup PATH` | Snapshot directory (or `database.dump` inside it) for `restore` |
 | `--keep N` | After a successful `backup`, `install` or `downgrade`, deletes all but the newest `N` snapshots. The newest snapshot from before RUFH is always kept, because it can be the only way back to an older Immich. Without it, nothing is deleted |
 | `--yes` | Non-interactive; skips confirmation prompts |
+| `--allow-upgrade` | With `downgrade`, allow a newer stock Immich image to upgrade the database. Interactive runs ask explicitly; with `--yes`, this flag is required |
 | `--compose-dir DIR` | Compose directory (default: `$PWD`) |
 | `--server-service NAME` / `--db-service NAME` | Override default service names (`immich-server`, `database`) |
 
@@ -75,6 +79,8 @@ until the second prompt. Before stopping any service, `rufh-setup.sh` verifies:
   older standard Immich, which is not supported, it warns and asks again.
 - An existing override file not written by `rufh-setup.sh` is never overwritten or removed. `install` also refuses when
   Compose would not read the script's override: because another override file exists, or `COMPOSE_FILE` leaves it out.
+  For a first install with `COMPOSE_FILE` set, unset it for the install; afterward, add the generated override to
+  `COMPOSE_FILE` if you need to keep using that variable.
 - **Light dependency guard** (compares resolved Compose service images against the fork base):
   - **PostgreSQL:** `< 14` is refused; `14` is the tested baseline; `15–17` (and other majors `!= 14`) print a warning
     and continue; unknown tags warn.
@@ -117,6 +123,9 @@ backup that keeps the last seven: `./rufh-setup.sh backup --yes --keep 7`.
 release, refuses it if it names any image but RUFH's own, pulls `<repo>@sha256:...`, verifies the digest appears in local
 `RepoDigests`, records the local image ID, confirms the image is a RUFH build, and after startup confirms the running
 container's `.Image` ID matches.
+When the GitHub CLI 2.81 or newer is installed and signed in, the script first checks the downloaded file with
+`gh release verify-asset` and stops if the check fails. Without it, the script warns that the file is unverified and
+goes on; to check it by hand, follow the README's Optional step and install with `--digest-file`.
 
 The Android release publishes a plain `<apk>.sha256` checksum next to the APK.
 
@@ -128,15 +137,17 @@ server `.digest` file and, from `rufh-v35`, `rufh-setup.sh` and `revert-to-immic
 covered through the `.digest` file, which names the exact image that `install --tag` pins.
 
 **How it was built.** From `rufh-v36`, the release workflow also signs a build provenance attestation for the server image
-and the APK. It names the workflow, the commit and the run that built them. With the GitHub CLI 2.81 or newer, signed in:
+and the APK. It names the workflow, the commit and the run that built them. Registry release tags (`:<TAG>`, and
+`:release` for stable non-prerelease tags) are re-tagged from the digest recorded in `rufh-server-<TAG>.digest` only
+when the GitHub release is published, not while it is a draft. With the GitHub CLI 2.81 or newer, signed in:
 
 ```sh
 gh attestation verify "oci://$(cat rufh-server-<TAG>.digest)" -R AvonWilliams/rufh-for-immich
 gh attestation verify <APK> -R AvonWilliams/rufh-for-immich
 ```
 
-**What is not attested.** The image in the registry carries no cosign signature, `rufh-v35` and older have no build
-provenance, and `rufh-setup.sh` does not run `gh` for you.
+**What is not attested.** The image in the registry carries no cosign signature, and `rufh-v35` and older have no build
+provenance.
 
 ## Automatic failure recovery and manual restore
 
@@ -212,11 +223,12 @@ for full manual procedures.
    before changing images.
 2. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
    images match that base release.
-3. Set the server image to the release's digest (from `rufh-server-rufh-v36.digest`) or exact release tag `rufh-v36`.
-   Never use `:release`, which moves across upstream Immich versions:
+3. Set the server image to the line in `rufh-server-rufh-v36.digest`, which names the image by digest (check that file
+   first, see [Digest pinning and artifact verification](#digest-pinning-and-artifact-verification)). A tag such as
+   `:rufh-v36` can be moved; never use `:release`, which moves across upstream Immich versions:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v36
+   image: ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64 hex digits, as in rufh-server-rufh-v36.digest>
    ```
 
 4. With the old server stopped, pull and restart the stack: `docker compose pull && docker compose up -d`. Never point

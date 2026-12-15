@@ -19,8 +19,8 @@ work from `immich-app/immich#22385`; this fork brings it onto Immich releases, h
 
 ## What changed in `{{TAG}}` (since `rufh-v35`)
 
-The `rufh` database schema and the upload protocol are unchanged. The server changes only what it logs when an upload
-starts and the logo in its emails.
+The `rufh` database schema and the upload protocol are unchanged. The server changes what it logs when an upload starts,
+the logo in its emails, and a few small fixes below.
 
 ### A name and a logo of its own
 
@@ -31,8 +31,8 @@ starts and the logo in its emails.
   flower in the app, on the home screen, in notifications, on the loading screens and in the web app. Dark themes get a
   version with lighter letters.
 - **The app icon fits round icons:** phones with round icons cut off the letters.
-- **The logo in emails is the fork's:** mail apps now load it from this project's website, `avonwilliams.github.io`,
-  instead of `immich.app`.
+- **The logo in emails is the fork's, inside the email:** mail apps no longer load it from a website (Immich loads its
+  own from `immich.app`).
 
 ### Privacy and build checks
 
@@ -43,13 +43,24 @@ starts and the logo in its emails.
   [DEPLOYMENT.md](https://github.com/AvonWilliams/rufh-for-immich/blob/{{TAG}}/rufh/DEPLOYMENT.md#digest-pinning-and-artifact-verification)
   shows how to check it.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
+- **Image tags move when the release is published:** `:{{TAG}}` and `:release` move only when this release is published
+  by hand, to the image the checks ran on. The APK is signed only after every test has passed.
+- **The fork's release check can be turned off on its own:** set `RUFH_RELEASE_CHECK=false` in the server's environment.
+- **Fallback uploads are counted only once logged in**, so a request without a login no longer writes to the log.
 
 ### Safer setup and cleanup scripts
 
 - **Isolated helper containers:** `rufh-setup.sh` starts a downloaded image briefly to read its version. That container
   now has no network, no writable disk and no privileges. The containers that look at or delete partial files in the
-  media folder have no network.
+  media folder have no network, no writable disk apart from the media folder, and no privileges, except that the one
+  that deletes may remove files it does not own.
 - **`install --tag` accepts only RUFH's own image:** it refuses a downloaded digest file that names another repository.
+- **`install --tag` checks the digest file:** with the GitHub CLI 2.81 or newer, signed in, it checks the file with
+  GitHub and stops if the check fails; without it, it warns.
+- **`downgrade --yes` no longer upgrades the database on its own:** if the standard image is a newer Immich, it stops
+  unless you add `--allow-upgrade`.
+- **`rufh-purge` gives back reserved storage** of the uploads it leaves alone, and it and `rufh-doctor` end with an error
+  code when they fail.
 - **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
   not only Immich's.
 - **`purge-partials` is safe while an upload starts:** it could delete the partial file of an upload that started in the

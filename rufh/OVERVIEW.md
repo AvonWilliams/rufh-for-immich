@@ -165,12 +165,15 @@ Once a day, a server image built from a release tag also reads the releases of `
 GitHub's API (`api.github.com`) and compares the latest with its own tag. Immich's release channel setting applies:
 Stable counts `rufh-vN` releases only, Release candidate counts newer `rufh-rcN-k` pre-releases too, and drafts never
 count (`rufh-rcN-k` precedes `rufh-vN`). Administrators see newer fork releases in the web app's sidebar and in RUFH for
-Immich's server information. If one check fails, the other still runs.
+Immich's server information. Set the server environment variable `RUFH_RELEASE_CHECK=false` to disable only this fork
+check. If one check fails, the other still runs.
 
 The RUFH check is a single unauthenticated request (latest release on Stable, or the 30 most recent releases on Release
 candidate) with user agent `rufh-for-immich`. It sends nothing about the server, its users, or their photos; GitHub
 sees only the caller IP and user agent. Immich's settings page and onboarding privacy step name both servers. Turning
-off **Administration → Settings → Version check** disables all requests.
+off **Administration → Settings → Version check** disables both release checks.
+
+Notification emails include the fork logo as an inline image, so mail clients do not fetch it from the project website.
 
 ### Android application
 
@@ -222,10 +225,13 @@ Three automated layers gate every release:
 | Migration and rollback | Upgrade, rollback, DB/file integrity, recovery, standard Immich compatibility, the setup script on a real Docker Compose stack, and its unit tests |
 
 Additional verification layers include private historical-layout checks, artifact leak scans, manual and independent code
-reviews, real-device Android upload tests, production soak monitoring, and experimental iOS Simulator testing. The
-release workflow builds the server image once, runs all automated checks against that commit and image digest, builds
-and signs the APK, verifies the published image digest matches, writes `rufh-server-<TAG>.digest` and `<apk>.sha256`,
-and drafts a GitHub Release for manual publication. See [TESTING.md](TESTING.md) for full pass/fail criteria and logs.
+reviews, real-device Android upload tests, production soak monitoring, and experimental iOS Simulator testing. On a tag
+push, the release workflow builds the server image once under a `candidate-<run_id>` tag, runs all automated checks
+against that commit and image digest (deleting the candidate version on failure or cancellation), builds and signs the
+APK only after those checks pass, signs build provenance, writes `rufh-server-<TAG>.digest` and `<apk>.sha256`, and
+drafts a GitHub Release. Only when that draft is published by hand does a separate job verify the recorded digest and
+OCI labels and re-tag the already-tested image under `:<TAG>` (and `:release` for non-prerelease stable releases). See
+[TESTING.md](TESTING.md) for full pass/fail criteria and logs.
 
 ### Release verification history
 

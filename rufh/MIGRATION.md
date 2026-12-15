@@ -9,7 +9,8 @@ version rules, compatibility matrices, data-preservation guarantees, and recover
 This release (`rufh-v36`) is based on **Immich v3.4.2** (Android app build `3040325`). Its `rufh` database schema and
 upload protocol are unchanged since `rufh-v31`, so moving between `rufh-v31`, `rufh-v32`, `rufh-v34`, `rufh-v35` and
 `rufh-v36` is a server image swap. Evidence recorded on those earlier releases is named as such below.
-Test builds of this release are tagged `rufh-rc36-1`, `rufh-rc36-2` and so on, and follow the same steps.
+Test builds of this release are tagged `rufh-rc36-1`, `rufh-rc36-2` and so on, and follow the same steps, except that
+`--tag` takes release tags only: install a test build with `--digest-file rufh-server-<test tag>.digest`.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
 is known.
@@ -45,7 +46,7 @@ is known.
 | **Server-side unfinished upload** | A row in `rufh.asset_upload` plus its partial file. Not a photo yet; holds disk space and a storage-quota reservation until it completes, is cancelled, is purged, or expires after `backup.upload.maxAgeHours` without activity (72 hours by default). |
 | **Android local upload queue** | The phone's own state: Immich's local asset records and backup state in `immich.sqlite`, plus RUFH's reservations (server upload URL, confirmed offset, checksum) in `immich_rufh.sqlite`. Purging the server does not delete it, and clearing it does not delete photos already on the server or in the phone's gallery. |
 | **The fork's app** | Uses package id `app.alextran.immich.rufh`, the RUFH for Immich icon, and the launcher name RUFH Immich (Immich up to `rufh-v35`). Installs beside the official app. |
-| **`rufh` schema** | The PostgreSQL schema holding the fork's table and migration records (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). Immich's own tables and `kysely_migrations` are untouched, which is why standard Immich can start on a fork database. |
+| **`rufh` schema** | The PostgreSQL schema holding the fork's table and migration records (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). The structure of Immich's own tables and `kysely_migrations` is unchanged (the fork only writes quota reservations to `user` and its settings to `system_metadata`), which is why standard Immich can start on a fork database. |
 | **`rufh-partial`** | The folder under Immich's media location where `rufh-v31` and later keep unfinished upload files, outside the folders Immich's integrity check walks. A finished upload is moved to the path Immich gives an original. |
 | **Legacy layout** | Database layouts of never-published pre-release builds that added four migrations to Immich's own migration list and kept `public.asset_upload`. `rufh-v30` and later do not use it. The server moves it automatically on first start; if only some of the four records exist, it refuses and asks for the last pre-release build to be started once. |
 
@@ -166,7 +167,9 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 `--tag` accepts stable release tags such as `rufh-v36` (or pass `--digest`, `--digest-file`, or a digest-pinned
 `--image`). The script:
 
-- downloads `rufh-server-rufh-v36.digest`, pulls the `@sha256:...` digest, verifies local `RepoDigests` and image ID;
+- downloads `rufh-server-rufh-v36.digest` and, when the GitHub CLI 2.81 or newer is installed and signed in, checks it
+  with `gh release verify-asset` and stops if the check fails (without it, it warns and goes on); then pulls the
+  `@sha256:...` digest and verifies local `RepoDigests` and image ID;
 - refuses if the running Immich is newer than the fork's base, checks disk space and Compose dependencies;
 - warns, confirms, stops all non-DB services, and verifies zero active PostgreSQL client connections (restarting
   services and aborting cleanly without taking a snapshot if any service or client stays connected);
@@ -285,7 +288,10 @@ It verifies the stock image in your main Compose file is at least the database's
 services and verifies zero active PostgreSQL client connections, **only then** takes a stop-first atomic snapshot,
 strips every fork database object via `revert-to-immich.sh --yes --keep-files` (`rufh` schema, legacy layout rows if
 any, fork settings, and release-check record), verifies zero DB residue, moves the override file aside, and starts
-standard Immich (automatically restoring the pre-downgrade snapshot if startup fails).
+standard Immich (automatically restoring the pre-downgrade snapshot if startup fails). If the stock image is newer than
+the database, the script asks for explicit confirmation because Immich will upgrade the database. For non-interactive
+runs, pass `--allow-upgrade` with `--yes`; without it the script refuses before stopping services. A snapshot is the
+only way to undo that upgrade.
 
 Physical files in `rufh-partial` are left on disk (no manifest file is written); the script prints their path, count,
 and total size, notes that standard Immich cannot resume them, and prints the exact cleanup command:
@@ -415,6 +421,7 @@ created on first start. Do not install over an Immich newer than the fork's base
 | Their partial files                                 | `rufh-partial` (or old `upload/`)     | Moved to `rufh-partial`         | Left in place by `downgrade`; deleted safely by `purge-partials` (or by `rufh-purge` / `revert-to-immich.sh`); a photo's file is kept |
 | Storage-quota reservations                          | `rufh.asset_upload.size`              | Preserved                       | Released when the row is removed                                     |
 | Fork settings and release-check record              | `public.system_metadata`              | Preserved                       | Removed by `rufh-purge`, `uninstall` / `revert-to-immich.sh`         |
+| Search path of a database user named `rufh`         | PostgreSQL role setting               | Set to `public, vectors`        | Kept; `ALTER ROLE rufh RESET search_path` removes it                 |
 | Android login, settings, upload queue, reservations | `immich.sqlite`, `immich_rufh.sqlite` | Preserved across server changes | Lost if the app is uninstalled or its data cleared                   |
 | Photos in the phone's gallery                       | The phone                             | Untouched                       | Untouched                                                            |
 
