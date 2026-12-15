@@ -255,7 +255,7 @@ const adminConfig = (overrides: Partial<ResponseOf<'getAdminConfig'>> = {}): Res
     extractEmbedded: false,
     fullsize: { enabled: false, format: ImageFormat.Jpeg, quality: 80, progressive: false },
   },
-  newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable },
+  newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
   nightlyTasks: {
     startTime: '00:00',
     databaseCleanup: true,
