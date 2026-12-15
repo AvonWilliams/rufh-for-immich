@@ -241,6 +241,7 @@ OCI labels and re-tag the already-tested image under `:<TAG>` (and `:release` fo
 | v3.4.2 | `rufh-v32` | Passed | Passed | Passed | [rufh-v32](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v32) |
 | v3.4.2 | `rufh-v34` | Passed ([run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49088495792)) | Passed | Passed, with a deployment & pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) | [rufh-v34](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v34) |
 | v3.4.2 | `rufh-v35` | Passed ([run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49150875905)) | Passed | Passed, with the setup script on Docker Compose (scenario P8) | [rufh-v35](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v35) |
+| v3.4.2 | `rufh-v36` | Passed ([run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49571639715)) | Passed | Passed, plus an independent install, upgrade and rollback test of the release candidate | [rufh-v36](https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v36) |
 
 ## Known limitations
 
