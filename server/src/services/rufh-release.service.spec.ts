@@ -27,7 +27,7 @@ describe(RufhReleaseService.name, () => {
         Promise.resolve(
           key === (RUFH_RELEASE_CHECK_STATE as never)
             ? ({ checkedAt: found.checkedAt, release: found } as any)
-            : ({ newVersionCheck: { enabled: true, channel } } as any),
+            : ({ newVersionCheck: { enabled: true, rufhEnabled: true, channel } } as any),
         ),
       );
 
@@ -77,6 +77,20 @@ describe(RufhReleaseService.name, () => {
         Promise.resolve(
           key === SystemMetadataKey.SystemConfig
             ? ({ newVersionCheck: { enabled: false } } as any)
+            : ({ checkedAt: release.checkedAt, release } as any),
+        ),
+      );
+
+      await sut.onWebsocketConnection({ userId: 'user-1' });
+
+      expect(mocks.websocket.clientSend).not.toHaveBeenCalled();
+    });
+
+    it('should send nothing when the RUFH release check is turned off', async () => {
+      mocks.systemMetadata.get.mockImplementation((key) =>
+        Promise.resolve(
+          key === SystemMetadataKey.SystemConfig
+            ? ({ newVersionCheck: { enabled: true, rufhEnabled: false } } as any)
             : ({ checkedAt: release.checkedAt, release } as any),
         ),
       );

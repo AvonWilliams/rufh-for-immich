@@ -613,7 +613,7 @@ scenario_p5() {
   # The fork's settings, with an unrelated setting beside them: the purge must remove only the fork's. The release
   # check's record is in `system_metadata` too.
   docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
-    VALUES ('system-config', '{\"backup\":{\"upload\":{\"maxAgeHours\":72},\"database\":{\"keep\":true}},\"nightlyTasks\":{\"removeStaleUploads\":true},\"ffmpeg\":{\"crf\":23}}'::jsonb)
+    VALUES ('system-config', '{\"backup\":{\"upload\":{\"maxAgeHours\":72},\"database\":{\"keep\":true}},\"nightlyTasks\":{\"removeStaleUploads\":true},\"newVersionCheck\":{\"rufhEnabled\":true},\"ffmpeg\":{\"crf\":23}}'::jsonb)
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
   docker exec "$DB" psql -U postgres -d immich -q -c "INSERT INTO system_metadata (key, value)
     VALUES ('rufh-release-check-state', '{\"checkedAt\": \"2026-12-08T00:00:00.000Z\"}'::jsonb)
@@ -635,6 +635,7 @@ scenario_p5() {
   docker exec "$DB" psql -U postgres -d immich -At -c "SELECT
     value #> '{backup,upload}' IS NULL
     AND value #> '{nightlyTasks,removeStaleUploads}' IS NULL
+    AND value #> '{newVersionCheck,rufhEnabled}' IS NULL
     AND value #> '{backup,database}' = '{\"keep\": true}'::jsonb
     AND value #> '{ffmpeg,crf}' = '23'::jsonb
     FROM system_metadata WHERE key = 'system-config'" | grep -qx t \

@@ -57,7 +57,8 @@ Read the code, scripts, release workflow and tests, not just the README. Treat t
 - **Zero disruption to existing clients:** Official Immich apps, the web UI, and the CLI keep using `/api/assets`
   unchanged into the same library.
 - **Isolated & reversible:** Upload state lives in a separate `rufh` PostgreSQL schema without changing the structure
-  of Immich's tables or its migrations (the fork only writes quota reservations and its settings into them), and
+  of Immich's tables or its migrations (into them, the fork writes the photos it receives as Immich's own upload does,
+  quota reservations, and its settings), and
   `./rufh-setup.sh downgrade` returns cleanly to standard Immich.
 - **Hardened Docker Compose wrapper:** `rufh-setup.sh` verifies dependencies, pins the server image by `@sha256`
   digest, stops non-DB services and checks zero active DB clients before snapshotting, and auto-restores on startup
@@ -87,7 +88,7 @@ curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/ru
 
 **Optional:** with `--tag`, the install script checks the file that names the server image for you when the
 [GitHub CLI](https://cli.github.com) 2.81 or newer is installed and signed in, and stops if the check fails; without it,
-it warns and goes on. To check the scripts too, before you run them, use the GitHub CLI 2.81 or newer (some Linux
+its list of steps says that the file is used unverified. To check the scripts too, before you run them, use the GitHub CLI 2.81 or newer (some Linux
 distributions package an older one):
 
 ```sh
@@ -107,6 +108,9 @@ Then install:
 chmod +x rufh-setup.sh revert-to-immich.sh
 ./rufh-setup.sh install --tag rufh-v36
 ```
+
+The script lists its steps, then says what each one does and asks before taking it. With `--auto`, it asks once, for the
+whole list.
 
 `rufh-setup.sh` pins the server image by `@sha256` digest via a Compose override (leaving `docker-compose.yml` and
 `.env` untouched), **stops all non-DB services and verifies zero active PostgreSQL client connections — only then
@@ -144,7 +148,8 @@ Latest snapshot:  /path/to/immich/rufh-backups/snapshot-install-<timestamp>
 | `./rufh-setup.sh purge-partials` | Safely delete unowned partial upload files left in `rufh-partial/` |
 
 Run `./rufh-setup.sh` with no arguments for the interactive menu, or see [rufh/DEPLOYMENT.md](rufh/DEPLOYMENT.md) for
-`restore`, all flags, and manual setup. For Android, download the APK and `.sha256` checksum from
+`restore`, all flags, and manual setup. The repository's `docker/` folder holds standard Immich's Compose files,
+unchanged: install the fork with `rufh-setup.sh` as above. For Android, download the APK and `.sha256` checksum from
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) (installs beside the official app; see
 [rufh/DEPLOYMENT.md#android-apk-installation](rufh/DEPLOYMENT.md#android-apk-installation)).
 
@@ -160,7 +165,7 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 | **Supported Immich version** | Only Immich `v3.4.2` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.2` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release. | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
 | **Clients** | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only. | [iOS notes](rufh/OVERVIEW.md#ios-development) |
 | **Reverse proxy** | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers. | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements) |
-| **Downgrade files** | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. | [Rollback](rufh/MIGRATION.md#rollback) |
+| **Downgrade files** | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. Snapshots in `rufh-backups/` and the override, renamed `*.rufh-disabled-<time>`, also stay. | [Rollback](rufh/MIGRATION.md#rollback) |
 
 ## Documentation
 
@@ -178,7 +183,9 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 ## Code separation
 
 Fork logic lives in its own files and `rufh` PostgreSQL schema, so the structure of Immich's tables and its migrations
-stay as they are; the fork only writes quota reservations to `user` and its settings to `system_metadata`. Of
+stay as they are. Into them, the fork writes the photos it receives, as Immich's own upload does, quota reservations to
+`user`, and its settings to `system_metadata`. When it starts, it also moves a finished photo's file out of
+`rufh-partial` if `rufh-v30` or older left it there, and updates that photo's path. Of
 Immich's own source files, about 40 change (registration lines, hooks, quota queries, the app's name and logo, and the
 Android upload router). About 95% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
 generated files, configuration, and documentation, about 180 of Immich's files change and about 175 files are new. See

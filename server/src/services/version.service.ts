@@ -89,7 +89,12 @@ export class VersionService extends BaseService {
 
   @OnEvent({ name: 'ConfigUpdate' })
   async onConfigUpdate({ oldConfig, newConfig }: ArgOf<'ConfigUpdate'>) {
-    if (!oldConfig.newVersionCheck.enabled && newConfig.newVersionCheck.enabled) {
+    if (
+      (!oldConfig.newVersionCheck.enabled && newConfig.newVersionCheck.enabled) ||
+      (newConfig.newVersionCheck.enabled &&
+        !oldConfig.newVersionCheck.rufhEnabled &&
+        newConfig.newVersionCheck.rufhEnabled)
+    ) {
       await this.handleQueueVersionCheck();
     }
   }
@@ -128,6 +133,7 @@ export class VersionService extends BaseService {
         this.websocketRepository,
         this.logger,
         newVersionCheck.channel,
+        newVersionCheck.rufhEnabled,
       );
 
       const { version: releaseVersion, published_at: publishedAt } = await this.serverInfoRepository.getLatestRelease(

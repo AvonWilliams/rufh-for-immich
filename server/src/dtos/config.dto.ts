@@ -4,6 +4,7 @@ import { createZodDto } from 'nestjs-zod';
 import z from 'zod';
 import {
   removeStaleUploadsSchema,
+  rufhReleaseCheckSchema,
   uploadBackupConfigSchema,
   uploadBackupDefaults,
 } from 'src/dtos/upload-config.dto.js';
@@ -392,7 +393,11 @@ const AdminConfigSchemaWithVisibility = z
       })
       .meta({ id: 'AdminConfigImageDto' }),
     newVersionCheck: z
-      .object({ enabled: configBool.describe('Enabled'), channel: ReleaseChannelSchema })
+      .object({
+        enabled: configBool.describe('Enabled'),
+        channel: ReleaseChannelSchema,
+        rufhEnabled: rufhReleaseCheckSchema(configBool),
+      })
       .meta({ id: 'AdminConfigNewVersionCheckDto' }),
     nightlyTasks: z
       .object({
@@ -771,6 +776,7 @@ export const defaults = Object.freeze<SystemConfig>({
   newVersionCheck: {
     enabled: true,
     channel: ReleaseChannel.Stable,
+    rufhEnabled: true,
   },
   nightlyTasks: {
     startTime: '00:00',

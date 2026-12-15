@@ -190,6 +190,7 @@ describe('fork schema layout', () => {
     const config = {
       backup: { upload: { maxAgeHours: 72 }, database: { keep: true } },
       nightlyTasks: { removeStaleUploads: true },
+      newVersionCheck: { enabled: false, rufhEnabled: false },
       ffmpeg: { crf: 23 },
     };
     await sql`INSERT INTO "system_metadata" ("key", "value")
@@ -206,6 +207,7 @@ describe('fork schema layout', () => {
       SELECT "value" FROM "system_metadata" WHERE "key" = 'system-config'`.execute(db);
     expect(rows[0].value).toEqual({
       backup: { database: { keep: true } },
+      newVersionCheck: { enabled: false },
       ffmpeg: { crf: 23 },
     });
     const { rows: state } = await sql<{ count: number }>`

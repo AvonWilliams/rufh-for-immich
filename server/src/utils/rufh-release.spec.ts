@@ -43,13 +43,14 @@ describe('isNewerRufhRelease', () => {
 
 describe('checkRufhRelease', () => {
   let mocks: ServiceMocks;
-  const check = (channel = Stable) =>
+  const check = (channel = Stable, enabled = true) =>
     checkRufhRelease(
       mocks.config as never,
       mocks.systemMetadata as never,
       mocks.websocket as never,
       mocks.logger as never,
       channel,
+      enabled,
     );
 
   beforeEach(() => {
@@ -173,6 +174,15 @@ describe('checkRufhRelease', () => {
     expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
   });
 
+  it('should not contact GitHub when the fork release check is disabled', async () => {
+    const fetch = githubAnswer({ tag_name: 'rufh-v99', draft: false, prerelease: false });
+
+    await check(Stable, false);
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
+  });
+
   it.each([
     [23, false],
     [25, true],
@@ -185,12 +195,23 @@ describe('checkRufhRelease', () => {
     expect(fetch).toHaveBeenCalledTimes(looks ? 1 : 0);
   });
 
-  it('should only log a warning when GitHub does not answer, and look again at the next check', async () => {
+  it('should only log a warning when GitHub does not answer, and wait a day as after a check that worked', async () => {
+    const release = {
+      checkedAt: '2026-12-01T00:00:00.000Z',
+      serverRelease: 'rufh-rc31-5',
+      releaseTag: 'rufh-v31',
+      releaseName: 'rufh-v31',
+      releaseUrl: 'https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v31',
+    };
+    mocks.systemMetadata.get.mockResolvedValue({ checkedAt: '2026-12-01T00:00:00.000Z', release } as never);
     githubAnswer({ message: 'rate limited' }, 403);
 
     await expect(check()).resolves.toBeUndefined();
     expect(mocks.logger.warn).toHaveBeenCalled();
-    expect(mocks.systemMetadata.set).not.toHaveBeenCalled();
+    expect(mocks.systemMetadata.set).toHaveBeenCalledWith(RUFH_RELEASE_CHECK_STATE, {
+      checkedAt: expect.not.stringMatching(/^2026-12-01/),
+      release,
+    });
     expect(mocks.websocket.clientBroadcast).not.toHaveBeenCalled();
   });
 });

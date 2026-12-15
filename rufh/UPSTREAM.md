@@ -249,8 +249,8 @@ immich-admin rufh-purge --yes
 ```
 
 Removes unfinished uploads, their files, the folders of `rufh-partial` left empty, the RUFH database schema and the
-fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads` and the release-check record) from Immich's stored
-system configuration. A file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and
+fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`, `newVersionCheck.rufhEnabled` and the release-check
+record) from Immich's stored system configuration. A file recorded outside that folder and Immich's upload folder, or one a photo uses, is listed and
 left untouched. A photo that a server older than this layout (`rufh-v30` or earlier) completed after a rollback keeps its
 original in `rufh-partial`; the next start of this layout moves it into Immich's upload folder.
 
@@ -279,7 +279,7 @@ disables the override, starts standard Immich, and leaves physical `rufh-partial
 image. When run directly without `--keep-files`, it removes unfinished uploads, their partial files and the folders of
 `rufh-partial` left empty, the `rufh` schema and, on databases from early pre-release builds, the fork's table and
 migration records in Immich's own schema. Like `rufh-purge`, it also removes the fork's settings (`backup.upload`,
-`nightlyTasks.removeStaleUploads` and the release-check record) from Immich's stored system config, so standard Immich
+`nightlyTasks.removeStaleUploads`, `newVersionCheck.rufhEnabled` and the release-check record) from Immich's stored system config, so standard Immich
 does not report them as unknown keys.
 
 ## 8. Testing as an architectural safeguard

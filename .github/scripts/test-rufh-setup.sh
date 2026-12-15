@@ -111,7 +111,7 @@ case "${1:-}" in
     for a in "$@"; do [[ "$a" == *immich* || "$a" == *rufh* ]] && img=$a; done
     cmd=${*: -1}
     case "$cmd" in
-      *asset-upload.controller.js*) [[ "$img" == *rufh* ]] ;;
+      *asset-upload.controller.js*) [ "${STUB_STOCK_IS_FORK:-0}" = 1 ] || [[ "$img" == *rufh* ]] ;;
       *package.json*) [[ "$img" == *rufh* ]] && echo "${STUB_FORK_VER:-2.5.6}" || echo "${STUB_STOCK_VER:-2.5.6}" ;;
       *) exit 0 ;;
     esac ;;
@@ -233,7 +233,8 @@ assert_ok "2j: nothing stopped by these refusals" bash -c '! grep -qs "compose s
 d=$(mkcase t3)
 assert_fail "3a: install refuses running > fork base" "newer than fork base" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.6.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
 assert_fail "3b: downgrade refuses stock < base" "older than database/fork base" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_DB_VER=2.6.0 STUB_STOCK_VER=2.5.6 "$SETUP" downgrade --yes --compose-dir "$d"
-assert_ok "3c: install over an older Immich" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.4.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_fail "3c: --yes refuses an install over an older Immich without opt-in" "--allow-upgrade" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.4.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --compose-dir "$d" --digest "$DIGEST"
+assert_ok "3c1: install over an older Immich with --allow-upgrade" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_RUN_VER=2.4.0 STUB_FORK_VER=2.5.6 "$SETUP" install --yes --allow-upgrade --compose-dir "$d" --digest "$DIGEST"
 said "3d: warns that it is not supported" "WARN: Immich 2.4.0 is older than 2.5.6"
 assert_ok "3e: downgrade to a newer standard Immich" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_VER=2.6.0 "$SETUP" downgrade --yes --allow-upgrade --compose-dir "$d"
 said "3f: warns that it upgrades the database" "WARN: .*2.6.0.*IMMICH_VERSION=v2.5.6"
@@ -379,6 +380,24 @@ assert_ok "13c: image checks isolated" awk '/^run /{n++; if (!/ --network none /
 d=$(mkcase t13vol)
 assert_ok "13d: purge-partials on a Docker volume" env STUB_STATE="$d/state" STUB_MEDIA_DIR=media-volume "$SETUP" purge-partials --yes --compose-dir "$d"
 assert_ok "13e: media checks have no network" awk '/^run /{n++; if (!/ --network none /) bad=1} END{exit !(n>0 && !bad)}' "$d/state/calls.log"
+
+# 14. Without --yes, every step is explained and asked for first; --auto asks once, for all of them
+d=$(mkcase t14)
+assert_ok "14a: install asks before each step" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' install --compose-dir '$d' --digest $DIGEST" /dev/null <<< $'y\ny\ny'
+said "14b: and explains the last one" "Step 3 of 3: Point immich-server at the RUFH image"
+assert_fail "14c: downgrade refuses a fork image under another name" "still a fork image" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" STUB_STOCK_IS_FORK=1 "$SETUP" downgrade --yes --compose-dir "$d"
+d=$(mkcase t14no)
+assert_fail "14d: install declined at its last step" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' install --compose-dir '$d' --digest $DIGEST" /dev/null <<< $'y\ny\nn'
+said "14e: says nothing was changed" "nothing was changed; restarting"
+assert_ok "14f: no override, services started again, nothing left in progress" bash -c '[ ! -e "'"$d"'/docker-compose.override.yml" ] && [ ! -e "'"$d"'/state/stopped" ] && [ ! -e "'"$d"'/rufh-backups/.in-progress" ]'
+d=$(mkcase t14auto)
+assert_ok "14g: --auto asks once" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' install --auto --compose-dir '$d' --digest $DIGEST" /dev/null <<< y
+said "14h: for the whole plan" "Take all 3 steps without asking again"
+unsaid "14i: and not before each step" "Take this step"
+d=$(mkcase t14autono)
+assert_fail "14j: --auto declined" "Aborted" env STUB_STATE="$d/state" STUB_MEDIA_DIR="$d/library" script -qec "'$SETUP' install --auto --compose-dir '$d' --digest $DIGEST" /dev/null <<< n
+assert_ok "14k: stops nothing" bash -c '! grep -qs "compose stop" "'"$d"'/state/calls.log"'
+assert_fail "14l: --auto with --yes refused" "only one of them" env STUB_STATE="$d/state" "$SETUP" install --auto --yes --compose-dir "$d" --digest "$DIGEST"
 
 echo "Summary: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

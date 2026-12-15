@@ -4,8 +4,9 @@ This is the day-to-day operational guide for server administrators running Immic
 install, back up, upgrade, restore, or remove RUFH for Immich. It expands the quick start in [README.md](../README.md)
 with every subcommand, flag, pre-flight check, reverse-proxy rule, and recovery limit in one place.
 
-To disable only RUFH's daily release check, set `RUFH_RELEASE_CHECK=false` in the server container's environment.
-Immich's **Administration → Settings → Version check** still controls both Immich's and RUFH's release checks.
+RUFH's daily release check has its own switch under **Administration → Settings → Version check**, on by default. It
+runs only while Immich's version check there is on too. `RUFH_RELEASE_CHECK=false` in the server container's environment
+also turns it off, whatever the switch says.
 
 RUFH is designed to wrap an existing Docker Compose stack conservatively. `rufh/rufh-setup.sh` never edits your
 `docker-compose.yml` (or `compose.yaml`) or `.env`; it manages a sibling Compose override file, pins the server image
@@ -31,7 +32,7 @@ Pi or other ARM server cannot run it.
 | [Quiesce and snapshots](#quiesce-and-stop-first-atomic-snapshots) | Stop-first `0700`/`0600` atomic backups, digest pinning, and automatic/manual restore |
 | [Downgrade and partial files](#planned-downgrade-uninstall-and-partial-files) | Returning cleanly to standard Immich and safe `purge-partials` cleanup |
 | [Manual install and Android APK](#manual-server-installation) | Deploying without `rufh-setup.sh` and installing the companion Android app |
-| [Proxy rules and recovery limits](#reverse-proxy-requirements) | Required HTTP methods/headers and what database snapshots do and do not cover |
+| [Proxy rules, disk space and recovery limits](#reverse-proxy-requirements) | Required HTTP methods/headers, where unfinished uploads take disk space, and what database snapshots do and do not cover |
 
 ## Setup script (`rufh/rufh-setup.sh`)
 
@@ -39,6 +40,11 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 `.env`. It never modifies your main Compose file or `.env`; instead it manages a sibling override file
 (`docker-compose.override.yml` or `compose.override.yaml`). Mutating operations take an exclusive `flock` on
 `rufh-backups/.rufh-setup.lock` and record a small `rufh-backups/.in-progress` marker while in flight.
+
+Each command that changes something first lists its steps. Then, before each step, it says what the step does and asks
+for a yes. With `--auto` it asks once, after the list, and then takes every step. With `--yes` it never asks, which is
+meant for scripts and automated tests. Answering no stops the command: if it has stopped services and not changed
+anything yet, it starts them again, and keeps any snapshot it already took.
 
 ### Subcommands
 
@@ -62,21 +68,23 @@ Run `rufh-setup.sh` on the Docker host from the directory containing `docker-com
 | `--image REF` | Digest-pinned image reference (`<repo>@sha256:<64hex>`); unpinned tags are refused; cannot be combined with `--tag`, `--digest`, or `--digest-file` |
 | `--backup PATH` | Snapshot directory (or `database.dump` inside it) for `restore` |
 | `--keep N` | After a successful `backup`, `install` or `downgrade`, deletes all but the newest `N` snapshots. The newest snapshot from before RUFH is always kept, because it can be the only way back to an older Immich. Without it, nothing is deleted |
-| `--yes` | Non-interactive; skips confirmation prompts |
-| `--allow-upgrade` | With `downgrade`, allow a newer stock Immich image to upgrade the database. Interactive runs ask explicitly; with `--yes`, this flag is required |
+| `--auto` | Asks once, after listing the steps, instead of before each step. Cannot be combined with `--yes` |
+| `--yes` | Never asks; for scripts and automated tests |
+| `--allow-upgrade` | Allows a step that upgrades the database to a newer Immich, which only a snapshot undoes: `install` over an older Immich, or `downgrade` to a newer stock image. Without it, the script asks about the upgrade separately, even with `--auto`; with `--yes`, it stops |
 | `--compose-dir DIR` | Compose directory (default: `$PWD`) |
 | `--server-service NAME` / `--db-service NAME` | Override default service names (`immich-server`, `database`) |
 
 ## Pre-flight checks and dependency guard
 
-`install` and `downgrade` ask before they download an image, and need it for the version checks; no service is stopped
-until the second prompt. Before stopping any service, `rufh-setup.sh` verifies:
+The first step of `downgrade`, and of `install` when the image is not here yet, downloads an image, which the version
+checks need. Before stopping any service, `rufh-setup.sh` verifies:
 
 - Docker Compose v2 (`docker compose`) is available and parses your Compose configuration and `.env`.
 - The database service is running, reachable, and holds `public.kysely_migrations`.
 - `rufh-backups/` has at least `max(256 MiB, 2 × pg_database_size)` free disk space.
 - The running Immich version is not newer than the fork base (`v3.4.2`); downgrading a newer database is refused. Over an
-  older standard Immich, which is not supported, it warns and asks again.
+  older standard Immich, which is not supported, it warns and asks separately, even with `--auto`; with `--yes`, it stops
+  unless `--allow-upgrade` is given.
 - An existing override file not written by `rufh-setup.sh` is never overwritten or removed. `install` also refuses when
   Compose would not read the script's override: because another override file exists, or `COMPOSE_FILE` leaves it out.
   For a first install with `COMPOSE_FILE` set, unset it for the install; afterward, add the generated override to
@@ -95,8 +103,8 @@ until the second prompt. Before stopping any service, `rufh-setup.sh` verifies:
 and pause app backups. Note that `rufh-setup.sh` verifies container shutdown and active database connections—not
 individual client upload queues.
 
-For `backup`, `install`, `downgrade`, and `restore`, the script prints a shutdown warning listing all non-DB services to
-stop, asks for confirmation (unless `--yes`), stops all non-DB services, and waits for both `docker compose ps -q` on
+For `backup`, `install`, `downgrade`, and `restore`, the step that stops services names every non-DB service. The script
+stops them and waits for both `docker compose ps -q` on
 every non-DB service to be empty and `pg_stat_activity` (`backend_type = 'client backend'`) on the Immich database to
 reach `0` (default timeout: 30 s, configurable via `RUFH_QUIESCE_TIMEOUT`). **Only after both checks pass does it run
 `pg_dump` or `pg_restore`.** If any service fails to stop or an external database client (such as `psql`, pgAdmin, or a
@@ -155,15 +163,16 @@ If `install` or `downgrade` fails after taking its snapshot (health-check timeou
 refusal), `rufh-setup.sh` prints the last 40 server log lines and automatically restores the just-taken snapshot. Time
 that Immich spends updating the database does not count: the script says so and waits, so do not interrupt it.
 
-1. Stops non-DB services and verifies zero active DB clients, ending the session a stopped server may have left behind.
+1. Stops non-DB services and verifies zero active DB clients. If a client is still connected, it ends every other
+   session on the Immich database, including one of yours such as `psql`: the stopped server may have left one behind.
 2. Empties the `public` and `rufh` schemas, so nothing a newer Immich or RUFH added is left behind.
 3. Loads `database.dump` in the same transaction. If any of it fails, the database stays exactly as it was and the
    services stay stopped.
 4. Restores `override.yml` (or removes the script-managed override if `HAD_OVERRIDE=0`) and starts Immich.
 5. Waits for server health and clears `.in-progress`.
 
-If you interrupt the script before its snapshot is finished, it starts the services again. After that, Immich may be left
-stopped, and the install, downgrade or restore may be done or not; a database restore itself is never left half done. Run
+If you interrupt the script, or answer no, before it starts changing anything, it starts the services again and keeps any
+snapshot it already took. After that, Immich may be left stopped, and the install, downgrade or restore may be done or not; a database restore itself is never left half done. Run
 the same command again, or start the services with `docker compose up -d`.
 
 To restore any saved snapshot manually:
@@ -196,7 +205,8 @@ The script checks that the stock image in your main Compose file is at least the
 non-DB services and verifies zero active database client connections before taking a stop-first snapshot, runs
 `revert-to-immich.sh --yes --keep-files` to strip every RUFH database object and release the storage quota that
 unfinished uploads reserved (`rufh` schema, legacy layout rows if any,
-`backup.upload` and `nightlyTasks.removeStaleUploads` settings, and `rufh-release-check-state`), verifies zero database
+`backup.upload`, `nightlyTasks.removeStaleUploads` and `newVersionCheck.rufhEnabled` settings, and
+`rufh-release-check-state`), verifies zero database
 residue, moves the override file aside (`*.rufh-disabled-<timestamp>`), and starts standard Immich.
 
 Physical files in `<UPLOAD_LOCATION>/rufh-partial` are **left in place** without writing a manifest file. At completion,
@@ -252,6 +262,14 @@ Your reverse proxy or firewall must allow `POST`, `PATCH`, `DELETE`, `HEAD`, and
 the paths below it, and pass through `Upload-*`, `Repr-Digest`, and `X-Immich-*` headers. If any are blocked, resumable
 uploads fail or fall back to standard uploads, which still hit proxy request-size caps (such as Cloudflare Tunnel's
 100 MB limit).
+
+## Disk space for unfinished uploads
+
+Unfinished uploads are kept in `rufh-partial` at the top of the media folder (`UPLOAD_LOCATION`), not in its `upload`
+folder, and take up to each file's full size there. A finished upload is moved into `upload`. If `upload` is on another
+disk than the media folder, for example a separate mount, unfinished uploads fill the media folder's disk, and each
+finished upload is copied across, which takes as long as writing the file again. Leave room on that disk for the largest
+uploads you expect.
 
 ## Recovery limits
 

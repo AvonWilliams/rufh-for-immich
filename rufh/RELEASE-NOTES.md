@@ -45,7 +45,9 @@ the logo in its emails, and a few small fixes below.
 - **Web checks in the release gate:** Immich's web formatting, lint, types and unit tests now run on every release.
 - **Image tags move when the release is published:** `:{{TAG}}` and `:release` move only when this release is published
   by hand, to the image the checks ran on. The APK is signed only after every test has passed.
-- **The fork's release check can be turned off on its own:** set `RUFH_RELEASE_CHECK=false` in the server's environment.
+- **The fork's release check has its own switch** under **Administration → Settings → Version check**, on by default.
+  `RUFH_RELEASE_CHECK=false` in the server's environment also turns it off. When GitHub does not answer, the check now
+  waits a day before asking again, as the docs said, instead of an hour.
 - **Fallback uploads are counted only once logged in**, so a request without a login no longer writes to the log.
 
 ### Safer setup and cleanup scripts
@@ -55,18 +57,20 @@ the logo in its emails, and a few small fixes below.
   media folder have no network, no writable disk apart from the media folder, and no privileges, except that the one
   that deletes may remove files it does not own.
 - **`install --tag` accepts only RUFH's own image:** it refuses a downloaded digest file that names another repository.
+- **The setup script asks before each step:** each command that changes something lists its steps, then says what each
+  step does and asks before taking it. `--auto` asks once, for the whole list; `--yes` still never asks, for scripts.
 - **`install --tag` checks the digest file:** with the GitHub CLI 2.81 or newer, signed in, it checks the file with
-  GitHub and stops if the check fails; without it, it warns.
-- **`downgrade --yes` no longer upgrades the database on its own:** if the standard image is a newer Immich, it stops
-  unless you add `--allow-upgrade`.
+  GitHub and stops if the check fails; without it, the list of steps says that the file is used unverified.
+- **`--yes` no longer upgrades the database on its own:** `install` over an older Immich, and `downgrade` to a newer
+  standard image, stop unless you add `--allow-upgrade`.
+- **`downgrade` recognises the fork under any name**, not only when the image name contains `rufh`.
 - **`rufh-purge` gives back reserved storage** of the uploads it leaves alone, and it and `rufh-doctor` end with an error
   code when they fail.
-- **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
-  not only Immich's.
 - **`purge-partials` is safe while an upload starts:** it could delete the partial file of an upload that started in the
   moment between its two checks. The upload had to start again; the photo stayed on the phone. Seen in a test only.
 - **`revert-to-immich.sh` keeps sidecar files** that a photo uses, as `purge-partials` and `rufh-purge` already did. No
   real case is known.
+- **`install.sh` is gone:** Immich's own installer, unchanged in the repository, installed official Immich, not the fork.
 
 **Android app:** build `3040325` (Immich `v3.4.2` base; upload code unchanged).
 
@@ -114,7 +118,7 @@ Automated release gate on this commit and image digest ([the run]({{RUN_URL}})):
 | Server: formatting, lint, types, unit, database, API generation, and 59 E2E upload tests | Passed |
 | Web app: formatting, lint, types and unit tests | Passed |
 | Android app: formatting, analyzer, unit tests, doc-comment placement, and signed release APK | Passed |
-| Deployment script CI: `shellcheck`, `bash -n`, and 87 `rufh-setup.sh` unit tests | Passed |
+| Deployment script CI: `shellcheck`, `bash -n`, and 109 `rufh-setup.sh` unit tests | Passed |
 | Migration & way-back gate: scenarios A, B, R2, P1, P4, P5, P6, P7, and P8 on the built image | Passed |
 | Release docs & separation-figure checks (`rufh-migration-docs.py`, `rufh_release_docs.py`, `rufh-separation-figures.py`) | Passed |
 

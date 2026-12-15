@@ -99,6 +99,7 @@ export const RUFH_SETTINGS = {
   configSections: [
     ['backup', 'upload'],
     ['nightlyTasks', 'removeStaleUploads'],
+    ['newVersionCheck', 'rufhEnabled'],
   ],
   metadataKeys: ['rufh-release-check-state'],
 } as const;

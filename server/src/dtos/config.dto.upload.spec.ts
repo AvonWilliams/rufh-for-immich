@@ -7,7 +7,8 @@ import { AdminConfigDto, defaults } from 'src/dtos/config.dto.js';
 const withoutForkSettings = () => {
   const { upload: _upload, ...backup } = defaults.backup;
   const { removeStaleUploads: _removeStaleUploads, ...nightlyTasks } = defaults.nightlyTasks;
-  return { ...defaults, backup, nightlyTasks };
+  const { rufhEnabled: _rufhEnabled, ...newVersionCheck } = defaults.newVersionCheck;
+  return { ...defaults, backup, nightlyTasks, newVersionCheck };
 };
 
 describe('admin config: the upload settings', () => {
@@ -16,6 +17,7 @@ describe('admin config: the upload settings', () => {
 
     expect(config.backup.upload).toEqual(defaults.backup.upload);
     expect(config.nightlyTasks.removeStaleUploads).toBe(true);
+    expect(config.newVersionCheck.rufhEnabled).toBe(true);
   });
 
   it('should fall back to true when a stored config has no resumeRecover', () => {
@@ -32,5 +34,14 @@ describe('admin config: the upload settings', () => {
     };
 
     expect(AdminConfigDto.schema.parse(config).backup.upload.resumeRecover).toBe(false);
+  });
+
+  it('should keep the RUFH release check explicitly disabled', () => {
+    const config = {
+      ...defaults,
+      newVersionCheck: { ...defaults.newVersionCheck, rufhEnabled: false },
+    };
+
+    expect(AdminConfigDto.schema.parse(config).newVersionCheck.rufhEnabled).toBe(false);
   });
 });

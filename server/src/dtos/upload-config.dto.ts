@@ -1,9 +1,10 @@
 import z from 'zod';
 
-// The fork's settings in Immich's system config: `backup.upload` and `nightlyTasks.removeStaleUploads`. config.dto.ts
-// passes in its own boolean schema, so this file does not import config.dto.ts back.
+// The fork's settings in Immich's system config: `backup.upload`, `nightlyTasks.removeStaleUploads` and
+// `newVersionCheck.rufhEnabled`. config.dto.ts passes in its own boolean schema, so this file does not import
+// config.dto.ts back.
 //
-// Both are optional with a default so a new field is not a required request property: a required addition to
+// All are optional with a default so a new field is not a required request property: a required addition to
 // PUT /system-config and /admin/config is a breaking change, flagged by check-openapi (oasdiff) and by the mobile test
 // openapi_patches_coverage.dart. The defaults also let a stored config row written before a field existed still load.
 
@@ -37,3 +38,6 @@ export const uploadBackupConfigSchema = (configBool: z.ZodType<boolean>) =>
 
 export const removeStaleUploadsSchema = (configBool: z.ZodType<boolean>) =>
   configBool.describe('Remove stale uploads').optional().default(true);
+
+export const rufhReleaseCheckSchema = (configBool: z.ZodType<boolean>) =>
+  configBool.describe('Check for RUFH for Immich releases').optional().default(true);

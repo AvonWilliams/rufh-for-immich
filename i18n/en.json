@@ -354,6 +354,8 @@
     "require_password_change_on_login": "Require user to change password on first login",
     "reset_settings_to_default": "Reset settings to default",
     "reset_settings_to_recent_saved": "Reset settings to the recent saved settings",
+    "rufh_release_check_enabled_description": "Check for RUFH for Immich releases",
+    "rufh_release_check_implications": "The RUFH for Immich release check relies on periodic communication with {server}. Immich's version check must also be enabled",
     "scanning_library": "Scanning library",
     "search_jobs": "Search jobs…",
     "send_welcome_email": "Send welcome email",

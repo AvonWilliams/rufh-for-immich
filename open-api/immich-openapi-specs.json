@@ -19701,6 +19701,10 @@
           "enabled": {
             "description": "Enabled",
             "type": "boolean"
+          },
+          "rufhEnabled": {
+            "description": "Check for RUFH for Immich releases",
+            "type": "boolean"
           }
         },
         "required": [

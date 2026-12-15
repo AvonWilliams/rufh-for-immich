@@ -12,6 +12,9 @@
 #   rufh/rufh-setup.sh restore --backup PATH         validate snapshot, restore DB and compose override
 #   rufh/rufh-setup.sh purge-partials                delete unowned partial upload files in rufh-partial
 #
+# Each changing command first lists its steps, then explains each step and asks before doing it. With --auto it asks
+# once, for the whole list, and then does every step; with --yes it never asks.
+#
 # Options:
 #   --tag TAG              release tag (rufh-v<N>); downloads digest unless --digest/--digest-file set
 #   --digest sha256:<hex>  pin ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64hex> directly
@@ -20,8 +23,9 @@
 #   --backup PATH          snapshot directory or database.dump inside it (for restore)
 #   --keep N               after a successful backup, install or downgrade, delete all but the newest N snapshots; the
 #                          newest snapshot from before RUFH is always kept (default: delete nothing)
-#   --yes                  non-interactive; skip confirmation prompts
-#   --allow-upgrade        allow downgrade to a newer stock Immich that upgrades the database
+#   --auto                 ask once, before the first step, instead of before each step
+#   --yes                  never ask: for scripts and automated tests (a database upgrade also needs --allow-upgrade)
+#   --allow-upgrade        allow a step that upgrades the database to a newer Immich, which only a snapshot undoes
 #   --compose-dir DIR      directory with compose file and .env (default: $PWD)
 #   --server-service NAME  server Compose service name (default: immich-server)
 #   --db-service NAME      database Compose service name (default: database)
@@ -36,14 +40,14 @@ MARKER='# rufh-setup:'
 DIGEST_RE='^sha256:[0-9a-f]{64}$'
 PINNED_RE='^[^[:space:]@]+@sha256:[0-9a-f]{64}$'
 
-ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' KEEP='' YES=0 ALLOW_UPGRADE=0
+ACTION='' TAG='' DIGEST='' DIGEST_FILE='' IMAGE='' BACKUP_PATH='' KEEP='' YES=0 AUTO=0 ALLOW_UPGRADE=0
 DIR=$PWD SERVER_SVC=immich-server DB_SVC=database
 MAIN='' OVERRIDE='' ENV_FILE='' BACKUPS_DIR='' LOCK_FILE='' IN_PROGRESS_FILE=''
 DB_USER=postgres DB_NAME=immich DB_CONTAINER='' RUNNING_VERSION=''
 TARGET_IMAGE='' TARGET_IMAGE_ID='' SNAPSHOT_DIR='' VALIDATED_SNAPSHOT_DIR=''
 POLL_SLEEP=${RUFH_POLL_SLEEP:-5}
 QUIESCE_TIMEOUT=${RUFH_QUIESCE_TIMEOUT:-30}
-TMP_PATHS=()
+TMP_PATHS=() PLAN=() STEP=0
 # 1 while services are stopped and nothing has been changed yet: however the script ends then, it starts them again
 UNCHANGED=0
 
@@ -79,6 +83,7 @@ while [ $# -gt 0 ]; do
     --backup) [ $# -ge 2 ] || die "--backup requires a value"; BACKUP_PATH=$2; shift ;;
     --keep) [ $# -ge 2 ] || die "--keep requires a value"; KEEP=$2; shift ;;
     --yes) YES=1 ;;
+    --auto) AUTO=1 ;;
     --allow-upgrade) ALLOW_UPGRADE=1 ;;
     --compose-dir) [ $# -ge 2 ] || die "--compose-dir requires a value"; DIR=$2; shift ;;
     --server-service) [ $# -ge 2 ] || die "--server-service requires a value"; SERVER_SVC=$2; shift ;;
@@ -89,6 +94,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ "$AUTO" = 0 ] || [ "$YES" = 0 ] || die "--auto asks once and --yes never asks: give only one of them"
 if [ -n "$KEEP" ]; then
   [[ "$KEEP" =~ ^[1-9][0-9]{0,5}$ ]] || die "--keep needs a positive number: $KEEP"
   case "$ACTION" in backup|install|downgrade|uninstall) ;; *) die "--keep is only for backup, install and downgrade" ;; esac
@@ -108,6 +114,30 @@ confirm() {
   local answer
   read -r -p "$1 [y/N] " answer < /dev/tty
   case "$answer" in y|Y|yes|YES) return 0 ;; *) echo "Aborted; no further changes were made."; exit 1 ;; esac
+}
+
+# Lists the steps of this command. With --auto, the only question is asked here.
+plan() {
+  local i
+  PLAN=("$@") STEP=0
+  printf '\n%s will take these steps:\n' "$ACTION"
+  for i in "${!PLAN[@]}"; do printf '  %d. %s\n' $((i + 1)) "${PLAN[$i]}"; done
+  if [ "$AUTO" = 1 ]; then confirm "Take all ${#PLAN[@]} steps without asking again?"
+  elif [ "$YES" = 0 ]; then echo "You will be asked before each step."; fi
+}
+
+# Starts the next step of the plan: says what it does and, without --auto or --yes, asks first.
+step() {
+  STEP=$((STEP + 1))
+  say "Step $STEP of ${#PLAN[@]}: ${PLAN[$((STEP - 1))]}"
+  [ "$AUTO" = 1 ] || confirm "Take this step?"
+}
+
+# A database upgrade is never part of an approved plan: it shows only after a download, and only a snapshot undoes it.
+confirm_upgrade() {
+  [ "$ALLOW_UPGRADE" = 0 ] || return 0
+  [ "$YES" = 0 ] || die "refusing database upgrade with --yes; pass --allow-upgrade to proceed"
+  confirm "$1"
 }
 
 fmt_bytes() {
@@ -337,7 +367,8 @@ parse_digest_spec() {
   else die "invalid digest format: ${line:-<empty>} (expected sha256:<64hex> or <repo>@sha256:<64hex>)"; fi
 }
 
-resolve_and_verify_target_image() {
+# Reads the target image from the options, without downloading anything. With --tag, fetch_target_image reads it later.
+resolve_target_image() {
   if [ -n "$IMAGE" ] && { [ -n "$TAG" ] || [ -n "$DIGEST" ] || [ -n "$DIGEST_FILE" ]; }; then
     die "cannot combine --image with --tag, --digest, or --digest-file"
   fi
@@ -358,31 +389,39 @@ resolve_and_verify_target_image() {
       read -r -p "Fork release tag to install (for example rufh-v36): " TAG < /dev/tty
     fi
     [[ "$TAG" =~ ^rufh-v[0-9]+$ ]] || die "give --tag rufh-v<N>, --digest, --digest-file, or --image"
-    local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw digest_dir digest_file gh_version gh_output release_repo
-    say "Fetching digest from $url"
-    digest_dir=$(mktemp -d) || die "could not create temporary digest directory"
-    register_tmp "$digest_dir"
-    digest_file=$digest_dir/rufh-server-$TAG.digest
-    curl -fsSL "$url" -o "$digest_file" || die "failed to download digest file from $url"
-    raw=$(cat "$digest_file")
-    # A gh that is new enough and signed in must verify the file: any failure stops the install. Without one, the
-    # install goes on with a warning, as before.
-    release_repo=${RELEASE_BASE_URL#https://github.com/}; release_repo=${release_repo%/releases/download}
-    gh_version=$(gh --version 2>/dev/null | head -1 | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)
-    if [ -n "$gh_version" ] && [ "$(printf '%s\n%s\n' 2.81.0 "$gh_version" | sort -V | head -1)" = 2.81.0 ] \
-      && gh auth status >/dev/null 2>&1; then
-      gh_output=$(gh release verify-asset "$TAG" "$digest_file" -R "$release_repo" 2>&1) \
-        || die "GitHub could not verify $TAG's server digest file, so it is not used: $gh_output"
-      say "Verified the release attestation of $TAG's server digest file."
-    else
-      warn "the digest file of $TAG is unverified: this needs GitHub CLI 2.81 or newer, signed in. To check it by hand, follow the Optional step in README.md, then install with --digest-file. Continuing."
-    fi
-    TARGET_IMAGE=$(parse_digest_spec "$raw")
-    [ "${TARGET_IMAGE%@*}" = "$REPOSITORY" ] || die "the digest file of $TAG names another image: $TARGET_IMAGE (expected $REPOSITORY)"
   fi
+}
 
+# Whether a GitHub CLI new enough to verify a release asset is installed and signed in.
+gh_verifies() {
+  local version
+  version=$(gh --version 2>/dev/null | head -1 | sed -n 's/.* \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)
+  [ -n "$version" ] && [ "$(printf '%s\n%s\n' 2.81.0 "$version" | sort -V | head -1)" = 2.81.0 ] && gh auth status >/dev/null 2>&1
+}
+
+# Downloads the digest file of --tag and, when gh_verifies, checks it.
+fetch_target_image() {
+  local url="$RELEASE_BASE_URL/$TAG/rufh-server-$TAG.digest" raw digest_dir digest_file gh_output release_repo
+  say "Fetching digest from $url"
+  digest_dir=$(mktemp -d) || die "could not create temporary digest directory"
+  register_tmp "$digest_dir"
+  digest_file=$digest_dir/rufh-server-$TAG.digest
+  curl -fsSL "$url" -o "$digest_file" || die "failed to download digest file from $url"
+  raw=$(cat "$digest_file")
+  release_repo=${RELEASE_BASE_URL#https://github.com/}; release_repo=${release_repo%/releases/download}
+  if gh_verifies; then
+    gh_output=$(gh release verify-asset "$TAG" "$digest_file" -R "$release_repo" 2>&1) \
+      || die "GitHub could not verify $TAG's server digest file, so it is not used: $gh_output"
+    say "Verified the release attestation of $TAG's server digest file."
+  else
+    warn "the digest file of $TAG is unverified: this needs GitHub CLI 2.81 or newer, signed in. To check it by hand, follow the Optional step in README.md, then install with --digest-file. Continuing."
+  fi
+  TARGET_IMAGE=$(parse_digest_spec "$raw")
+  [ "${TARGET_IMAGE%@*}" = "$REPOSITORY" ] || die "the digest file of $TAG names another image: $TARGET_IMAGE (expected $REPOSITORY)"
+}
+
+pull_and_verify_target_image() {
   if ! has_repo_digest "$TARGET_IMAGE"; then
-    confirm "Download $TARGET_IMAGE? No service is stopped yet."
     say "Pulling $TARGET_IMAGE"
     docker pull "$TARGET_IMAGE" || die "failed to pull $TARGET_IMAGE"
   fi
@@ -419,12 +458,22 @@ stop_non_db_services() {
   confirm_all_stopped
 }
 
-confirm_and_stop_services() {
-  local act=$1 detail=$2 svcs=()
+# The plan's text for stop_services and take_snapshot.
+stop_text() {
+  local svcs=()
   mapfile -t svcs < <(non_db_services)
-  printf '\nWARNING: About to stop every service in this Compose project except the database (%s):\n  Services to stop: %s\n  This prevents writes during the database snapshot/restore.\n  %s\n' \
-    "$DB_SVC" "${svcs[*]:-(none)}" "$detail"
-  confirm "Stop services and continue with $act?"
+  printf 'Stop every service of this Compose project except the database (%s): %s. Nothing can then write to the database while it is copied. Immich is offline until a later step starts it again.' \
+    "$DB_SVC" "${svcs[*]:-(none)}"
+}
+snapshot_text() {
+  printf 'Copy the database into a new snapshot in %s and check the copy.' "$BACKUPS_DIR"
+}
+keep_text() {
+  printf 'Delete all but the newest %s snapshots in %s. The newest snapshot from before RUFH is always kept.' "$KEEP" "$BACKUPS_DIR"
+}
+
+stop_services() {
+  local act=$1
   write_in_progress "$act" ""
   UNCHANGED=1
   if ! stop_non_db_services; then
@@ -468,7 +517,6 @@ take_snapshot() {
   mv "$tmp" "$final"
   SNAPSHOT_DIR=$final
   write_in_progress "$ACTION" "$SNAPSHOT_DIR"
-  UNCHANGED=0
   echo "Snapshot saved: $SNAPSHOT_DIR ($(fmt_bytes "$(wc -c < "$SNAPSHOT_DIR/database.dump")"))"
 }
 
@@ -666,7 +714,8 @@ check_no_rufh_residue() {
   left=$(psql_exec "$DB_CONTAINER" "SELECT (to_regnamespace('rufh') IS NOT NULL)::int
     + (SELECT count(*) FROM public.kysely_migrations WHERE name IN ($legacy))
     + (EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'system-config'
-        AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL))
+        AND (value #> '{backup,upload}' IS NOT NULL OR value #> '{nightlyTasks,removeStaleUploads}' IS NOT NULL
+          OR value #> '{newVersionCheck,rufhEnabled}' IS NOT NULL))
       OR EXISTS (SELECT 1 FROM public.system_metadata WHERE key = 'rufh-release-check-state'))::int") || return 1
   [ "$left" = 0 ]
 }
@@ -744,13 +793,17 @@ cmd_backup() {
   acquire_lock; check_db_ready; check_disk_space
   local srv; srv=$(container "$SERVER_SVC" || true)
   [ -n "$srv" ] && RUNNING_VERSION=$(running_server_version "$srv" 2>/dev/null || true)
-  confirm_and_stop_services backup "Will take an atomic snapshot in $BACKUPS_DIR, then restart services."
-  take_snapshot backup
+  plan "$(stop_text)" "$(snapshot_text) Then start the services again and wait until the server is healthy." \
+    ${KEEP:+"$(keep_text)"}
+  step; stop_services backup
+  step; take_snapshot backup
+  UNCHANGED=0
   say "Restarting services"
   dc up -d || die "docker compose up -d failed after snapshot ($SNAPSHOT_DIR)"
   wait_healthy || die "server did not become healthy after snapshot ($SNAPSHOT_DIR)"
   clear_in_progress
   say "Backup complete: $SNAPSHOT_DIR"
+  [ -z "$KEEP" ] || step
   finish_snapshots
 }
 
@@ -771,28 +824,46 @@ cmd_install() {
   acquire_lock
   [ ! -f "$OVERRIDE" ] || ours || die "$(basename "$OVERRIDE") already exists and was not written by this script"
   check_override_is_read
-  resolve_and_verify_target_image
+  resolve_target_image
   check_db_ready
   check_disk_space
 
-  local srv base current
-  base=$(image_version "$TARGET_IMAGE")
+  local srv base current get='' check
   srv=$(container "$SERVER_SVC" || true)
   if [ -n "$srv" ]; then current=$(running_server_version "$srv" 2>/dev/null || true)
   else current=$(db_latest_version 2>/dev/null || true); fi
-  [ -n "$current" ] && [ -n "$base" ] || die "could not determine running Immich version ($current) or target fork base ($base)"
+  [ -n "$current" ] || die "could not determine running Immich version"
   RUNNING_VERSION=$current
+
+  if [ -z "$TARGET_IMAGE" ]; then
+    if gh_verifies; then check="check it with GitHub CLI"
+    else check="use it unverified (checking it needs GitHub CLI 2.81 or newer, signed in)"; fi
+    get="Download the digest file of $TAG from GitHub and $check, then download the server image it names unless it is here already. Nothing is stopped yet."
+  elif ! has_repo_digest "$TARGET_IMAGE"; then
+    get="Download the server image $TARGET_IMAGE. Nothing is stopped yet."
+  fi
+  plan ${get:+"$get"} "$(stop_text)" "$(snapshot_text)" \
+    "Point $SERVER_SVC at the RUFH image in $(basename "$OVERRIDE"), start the services and wait until the server is healthy. If it does not become healthy, the snapshot is restored and the previous server started again." \
+    ${KEEP:+"$(keep_text)"}
+  if [ -n "$get" ]; then
+    step
+    [ -n "$TARGET_IMAGE" ] || fetch_target_image
+  fi
+  pull_and_verify_target_image
+
+  base=$(image_version "$TARGET_IMAGE")
+  [ -n "$base" ] || die "could not determine the Immich version of $TARGET_IMAGE"
   echo "Running Immich: $current. Target fork base: $base."
   version_gt "$current" "$base" && die "running Immich $current is newer than fork base $base; refusing to downgrade database"
   if version_gt "$base" "$current" && ! ours; then
     warn "Immich $current is older than $base, the only version RUFH supports installing on. Upgrade standard Immich to $base first. Going on upgrades the database, which only a snapshot undoes."
-    confirm "Install over the unsupported Immich $current anyway?"
+    confirm_upgrade "Install over the unsupported Immich $current anyway?"
   fi
-
   check_dependencies "$base"
-  confirm_and_stop_services install "Will snapshot DB, switch $SERVER_SVC to $TARGET_IMAGE, and restart services."
-  take_snapshot install
 
+  step; stop_services install
+  step; take_snapshot install
+  step; UNCHANGED=0
   if ! apply_install_and_verify; then
     echo "Install failed after snapshot; initiating automatic recovery..." >&2
     restore_from_snapshot "$SNAPSHOT_DIR" 1
@@ -800,13 +871,14 @@ cmd_install() {
   fi
   clear_in_progress
   say "Installed $TARGET_IMAGE. Snapshot saved at $SNAPSHOT_DIR."
+  [ -z "$KEEP" ] || step
   finish_snapshots
 }
 
 cmd_downgrade() {
   acquire_lock
   [ -x "$HERE/revert-to-immich.sh" ] || die "revert-to-immich.sh must be next to this script, and executable"
-  local image stock base fork_ver stock_ver mount upload_loc media_loc pcount pbytes
+  local image stock base fork_ver stock_ver mount upload_loc media_loc pcount pbytes aside=''
   image=$(configured_image || true)
   if ours; then stock=$(main_image || true)
   elif [ -f "$OVERRIDE" ]; then die "$(basename "$OVERRIDE") already exists and was not written by this script"
@@ -824,9 +896,19 @@ cmd_downgrade() {
   fi
   RUNNING_VERSION=$base
 
-  confirm "Download the standard Immich image $stock to check its version? No service is stopped yet."
+  mount=$(media_mount || true)
+  [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
+  upload_loc=${mount%%|*}; media_loc=${mount#*|}
+
+  ours && aside=" Set $(basename "$OVERRIDE") aside as $(basename "$OVERRIDE").rufh-disabled-<time>, then"
+  plan "Download the standard Immich image $stock, named in $(basename "$MAIN"), to read its version. Nothing is stopped yet." \
+    "$(stop_text)" "$(snapshot_text)" \
+    "Remove the fork from the database with revert-to-immich.sh: the rufh schema, the fork's settings, and the storage that unfinished uploads reserved. Their partial files stay in rufh-partial.${aside:- Then} start standard Immich and wait until it is healthy. If it does not become healthy, the snapshot is restored and the RUFH server started again." \
+    ${KEEP:+"$(keep_text)"}
+  step
   say "Checking stock image $stock"
   docker pull "$stock" >/dev/null 2>&1 || docker image inspect "$stock" >/dev/null 2>&1 || die "could not fetch $stock"
+  ! is_fork_image "$stock" || die "standard image in $(basename "$MAIN") is still a fork image ($stock)"
   stock_ver=$(image_version "$stock")
   [ -n "$stock_ver" ] || die "could not read Immich version of stock image $stock"
   if [ -n "$base" ] && version_gt "$base" "$stock_ver"; then
@@ -835,20 +917,12 @@ cmd_downgrade() {
 
   if [ -n "$base" ] && version_gt "$stock_ver" "$base"; then
     warn "$stock is Immich $stock_ver, newer than your $base: this also upgrades the database, which only a snapshot undoes. To stay on $base, set IMMICH_VERSION=v${base#v} in .env first."
-    if [ "$YES" = 1 ]; then
-      [ "$ALLOW_UPGRADE" = 1 ] || die "refusing database upgrade with --yes; pass --allow-upgrade to proceed"
-    else
-      confirm "Upgrade the database to Immich $stock_ver? This cannot be undone except by restoring a snapshot."
-    fi
+    confirm_upgrade "Upgrade the database to Immich $stock_ver? This cannot be undone except by restoring a snapshot."
   fi
 
-  mount=$(media_mount || true)
-  [ -n "$mount" ] || die "could not find the server's media mount in Compose configuration"
-  upload_loc=${mount%%|*}; media_loc=${mount#*|}
-
-  confirm_and_stop_services downgrade "Will snapshot DB, strip RUFH objects, and start standard Immich $stock_ver ($stock)."
-  take_snapshot downgrade
-
+  step; stop_services downgrade
+  step; take_snapshot downgrade
+  step; UNCHANGED=0
   if ! apply_downgrade_and_verify "$upload_loc" "$media_loc"; then
     echo "Downgrade failed after snapshot; initiating automatic recovery..." >&2
     restore_from_snapshot "$SNAPSHOT_DIR" 1
@@ -860,6 +934,7 @@ cmd_downgrade() {
   say "Downgrade complete. Standard Immich ($stock) is running."
   printf 'Partial upload files were left in place (standard/legacy Immich cannot resume them):\n  Path:  %s/rufh-partial\n  Files: %s (%s)\nTo remove unowned partial files, run:\n  %s purge-partials --compose-dir "%s"\n' \
     "$upload_loc" "$pcount" "$(fmt_bytes "$pbytes")" "$0" "$DIR"
+  [ -z "$KEEP" ] || step
   finish_snapshots
 }
 
@@ -871,9 +946,11 @@ cmd_restore() {
   local snap_dir=$VALIDATED_SNAPSHOT_DIR meta_img meta_dir
   meta_img=$(meta_value "$snap_dir/snapshot.meta" IMAGE)
   meta_dir=$(meta_value "$snap_dir/snapshot.meta" DIRECTION)
-  confirm_and_stop_services restore "Will restore snapshot $snap_dir (direction=$meta_dir, image=$meta_img).
-  The database goes back to $(meta_value "$snap_dir/snapshot.meta" TIMESTAMP): everything added since then is lost. A snapshot of the current one is taken first."
-  take_snapshot pre-restore
+  plan "$(stop_text)" "Copy the current database into a new snapshot in $BACKUPS_DIR and check the copy, so what the restore replaces is kept." \
+    "Restore the database from $snap_dir (taken $(meta_value "$snap_dir/snapshot.meta" TIMESTAMP) before $meta_dir, image $meta_img): everything added since then is lost. Put back the Compose override it was taken with, start the services and wait until the server is healthy."
+  step; stop_services restore
+  step; take_snapshot pre-restore
+  step; UNCHANGED=0
   restore_from_snapshot "$snap_dir" 0
   say "Restore complete from $snap_dir."
 }
@@ -907,7 +984,8 @@ cmd_purge_partials() {
   [ "$skipped" -gt 0 ] && echo "Protected (referenced by DB): $skipped file(s) will NOT be deleted"
   [ "${#unowned[@]}" -gt 0 ] || { echo "Nothing to delete."; return 0; }
 
-  confirm "Delete ${#unowned[@]} unowned partial file(s) ($(fmt_bytes "$total"))?"
+  plan "Delete ${#unowned[@]} unowned partial file(s) ($(fmt_bytes "$total")) in $upload_loc/rufh-partial, and the folders this leaves empty."
+  step
   if [ "${upload_loc#/}" != "$upload_loc" ] && [ -d "$upload_loc/rufh-partial" ]; then
     [ ! -L "$upload_loc/rufh-partial" ] || die "refusing symlink at $upload_loc/rufh-partial"
     host_ok=1

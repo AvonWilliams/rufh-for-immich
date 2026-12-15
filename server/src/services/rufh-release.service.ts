@@ -11,7 +11,7 @@ export class RufhReleaseService extends BaseService {
   @OnEvent({ name: 'WebsocketConnect' })
   async onWebsocketConnection({ userId }: ArgOf<'WebsocketConnect'>) {
     const { newVersionCheck } = await this.getConfig({ withCache: true });
-    if (!newVersionCheck.enabled) {
+    if (!newVersionCheck.enabled || !newVersionCheck.rufhEnabled) {
       return;
     }
 

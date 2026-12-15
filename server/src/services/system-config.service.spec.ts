@@ -224,6 +224,7 @@ const updatedConfig = Object.freeze<SystemConfig>({
   newVersionCheck: {
     enabled: true,
     channel: ReleaseChannel.Stable,
+    rufhEnabled: true,
   },
   trash: {
     enabled: true,

@@ -46,7 +46,7 @@ is known.
 | **Server-side unfinished upload** | A row in `rufh.asset_upload` plus its partial file. Not a photo yet; holds disk space and a storage-quota reservation until it completes, is cancelled, is purged, or expires after `backup.upload.maxAgeHours` without activity (72 hours by default). |
 | **Android local upload queue** | The phone's own state: Immich's local asset records and backup state in `immich.sqlite`, plus RUFH's reservations (server upload URL, confirmed offset, checksum) in `immich_rufh.sqlite`. Purging the server does not delete it, and clearing it does not delete photos already on the server or in the phone's gallery. |
 | **The fork's app** | Uses package id `app.alextran.immich.rufh`, the RUFH for Immich icon, and the launcher name RUFH Immich (Immich up to `rufh-v35`). Installs beside the official app. |
-| **`rufh` schema** | The PostgreSQL schema holding the fork's table and migration records (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). The structure of Immich's own tables and `kysely_migrations` is unchanged (the fork only writes quota reservations to `user` and its settings to `system_metadata`), which is why standard Immich can start on a fork database. |
+| **`rufh` schema** | The PostgreSQL schema holding the fork's table and migration records (`rufh.asset_upload`, `rufh.rufh_migrations`, `rufh.rufh_migrations_lock`). The structure of Immich's own tables and `kysely_migrations` is unchanged (besides the photos it receives, which it adds as Immich's own upload does, the fork writes only quota reservations to `user`, its settings to `system_metadata`, and the new path of a file it moves out of `rufh-partial`), which is why standard Immich can start on a fork database. |
 | **`rufh-partial`** | The folder under Immich's media location where `rufh-v31` and later keep unfinished upload files, outside the folders Immich's integrity check walks. A finished upload is moved to the path Immich gives an original. |
 | **Legacy layout** | Database layouts of never-published pre-release builds that added four migrations to Immich's own migration list and kept `public.asset_upload`. `rufh-v30` and later do not use it. The server moves it automatically on first start; if only some of the four records exist, it refuses and asks for the last pre-release build to be started once. |
 
@@ -149,7 +149,8 @@ clients, and reverse proxies that block the required methods or headers.
 The database service must be running when the setup script starts (the server can be running or stopped; if running, its
 version is read directly, otherwise `version_history` is checked). Start from standard Immich v3.4.2, the only supported
 version. On an older Immich, first upgrade to standard v3.4.2 by following Immich's own instructions, and check that it
-works. On an older version the script warns and asks again, because that path is not supported: the fork's first start
+works. On an older version the script warns and asks separately, even with `--auto` (with `--yes`, it stops unless
+`--allow-upgrade` is given), because that path is not supported: the fork's first start
 would upgrade the database to v3.4.2, and going back would require restoring a pre-upgrade backup.
 
 #### With the setup script
@@ -165,13 +166,14 @@ chmod +x rufh-setup.sh revert-to-immich.sh
 ```
 
 `--tag` accepts stable release tags such as `rufh-v36` (or pass `--digest`, `--digest-file`, or a digest-pinned
-`--image`). The script:
+`--image`). The script lists its steps, then says what each one does and asks before taking it; with `--auto` it asks
+once, for all of them. It:
 
 - downloads `rufh-server-rufh-v36.digest` and, when the GitHub CLI 2.81 or newer is installed and signed in, checks it
-  with `gh release verify-asset` and stops if the check fails (without it, it warns and goes on); then pulls the
+  with `gh release verify-asset` and stops if the check fails (without it, the list of steps says that the file is used unverified); then pulls the
   `@sha256:...` digest and verifies local `RepoDigests` and image ID;
 - refuses if the running Immich is newer than the fork's base, checks disk space and Compose dependencies;
-- warns, confirms, stops all non-DB services, and verifies zero active PostgreSQL client connections (restarting
+- stops all non-DB services and verifies zero active PostgreSQL client connections (restarting
   services and aborting cleanly without taking a snapshot if any service or client stays connected);
 - **only then** writes a stop-first atomic `0700`/`0600` snapshot into `rufh-backups/`;
 - writes `docker-compose.override.yml` (or `compose.override.yaml`) setting the digest-pinned server image;
@@ -289,8 +291,9 @@ services and verifies zero active PostgreSQL client connections, **only then** t
 strips every fork database object via `revert-to-immich.sh --yes --keep-files` (`rufh` schema, legacy layout rows if
 any, fork settings, and release-check record), verifies zero DB residue, moves the override file aside, and starts
 standard Immich (automatically restoring the pre-downgrade snapshot if startup fails). If the stock image is newer than
-the database, the script asks for explicit confirmation because Immich will upgrade the database. For non-interactive
-runs, pass `--allow-upgrade` with `--yes`; without it the script refuses before stopping services. A snapshot is the
+the database, the script asks about that separately, even with `--auto`, because Immich will upgrade the database.
+`--allow-upgrade` allows it without asking; with `--yes` and without `--allow-upgrade`, the script refuses before stopping
+services. A snapshot is the
 only way to undo that upgrade.
 
 Physical files in `rufh-partial` are left on disk (no manifest file is written); the script prints their path, count,
@@ -398,8 +401,8 @@ purge cannot uninstall an app.
 Changing the Docker image back to standard Immich:
 
 - leaves the `rufh` schema, its unfinished upload records and the files in `rufh-partial` in place;
-- leaves the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`) and release-check record in Immich's
-  system configuration, which standard Immich reports as unknown keys at startup;
+- leaves the fork's settings (`backup.upload`, `nightlyTasks.removeStaleUploads`, `newVersionCheck.rufhEnabled`) and
+  release-check record in Immich's system configuration, which standard Immich reports as unknown keys at startup;
 - does not uninstall RUFH for Immich from any phone, and does not change the official app;
 - does not remove the fork's override file.
 

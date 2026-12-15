@@ -185,24 +185,57 @@ describe(VersionService.name, () => {
   describe('onConfigUpdate', () => {
     it('should queue a version check job when newVersionCheck is enabled', async () => {
       await sut.onConfigUpdate({
-        oldConfig: { ...defaults, newVersionCheck: { enabled: false, channel: ReleaseChannel.Stable } },
-        newConfig: { ...defaults, newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable } },
+        oldConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: false, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
+        newConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
       });
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.VersionCheck, data: {} });
+    });
+
+    it('should queue a version check job when the RUFH release check is enabled', async () => {
+      await sut.onConfigUpdate({
+        oldConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: false },
+        },
+        newConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
+      } as never);
+
       expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.VersionCheck, data: {} });
     });
 
     it('should not queue a version check job when newVersionCheck is disabled', async () => {
       await sut.onConfigUpdate({
-        oldConfig: { ...defaults, newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable } },
-        newConfig: { ...defaults, newVersionCheck: { enabled: false, channel: ReleaseChannel.Stable } },
+        oldConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
+        newConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: false, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
       });
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
     it('should not queue a version check job when newVersionCheck was already enabled', async () => {
       await sut.onConfigUpdate({
-        oldConfig: { ...defaults, newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable } },
-        newConfig: { ...defaults, newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable } },
+        oldConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
+        newConfig: {
+          ...defaults,
+          newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable, rufhEnabled: true },
+        },
       });
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });

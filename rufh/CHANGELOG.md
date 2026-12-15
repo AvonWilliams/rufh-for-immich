@@ -11,7 +11,7 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
-| [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, image tags that move only when a release is published, safer setup scripts, less in the upload log, the email logo inside the email |
+| [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, image tags that move only when a release is published, setup scripts that ask before each step, less in the upload log, the email logo inside the email |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
@@ -38,8 +38,14 @@ Android app build `3040325`.
 - **`install --tag` accepts only RUFH's own image:** it refuses a downloaded digest file that names another repository.
 - **Less in the upload log:** the server logged the file name, dates, device and visibility (such as Locked) of every
   photo when its upload started. It now logs the user's ID, the sizes and the protocol version.
-- **Clearer warning before services stop:** it says that every service in the Compose project except the database stops,
-  not only Immich's.
+- **The setup script asks before each step:** each `rufh-setup.sh` command that changes something lists its steps, then
+  says what each step does and asks before taking it. The step that stops services names every service it stops, not
+  only Immich's. `--auto` asks once, for the whole list; `--yes` still never asks, for scripts. Answering no before
+  anything has changed starts the stopped services again.
+- **`downgrade` recognises the fork under any name:** it refused a "standard" image only when its name contained `rufh`.
+  It now also checks the image itself, so a renamed fork image is no longer started and reported as standard Immich.
+- **`install.sh` is gone:** Immich's own installer, unchanged at the top of the repository, installed official Immich,
+  not the fork.
 - **A new icon:** five curved brush leaves in the colours of Immich's flower, with the same red letters. It replaces the
   flower in the app, on the home screen, in notifications, on the loading screens and in the web app's pages, which still
   showed Immich's own. Dark themes get a version with lighter letters, and iPhones a dark and a tinted icon. The icon
@@ -59,12 +65,16 @@ Android app build `3040325`.
   hand, after checking that the image it names is the one the checks ran on, built from the tagged commit. A test build
   that fails or is cancelled deletes its `candidate-<run>` image, and the APK is signed only after every test has passed.
 - **`install --tag` checks the digest file:** with the GitHub CLI 2.81 or newer, signed in, it checks the downloaded file
-  with GitHub and stops if the check fails. Without it, it warns that the file is unverified and goes on.
-- **`downgrade --yes` no longer upgrades the database on its own:** when the standard image is a newer Immich than the
-  database, it stops unless `--allow-upgrade` is given. Without `--yes`, it asks.
+  with GitHub and stops if the check fails. Without it, the list of steps says that the file is used unverified.
+- **`--yes` no longer upgrades the database on its own:** `install` over an older Immich, and `downgrade` to a newer
+  standard image, stop unless `--allow-upgrade` is given. Without `--yes`, the script asks about the upgrade separately,
+  even with `--auto`.
 - **A message you can follow** when `COMPOSE_FILE` leaves out the override file on a first install.
-- **The fork's release check can be turned off on its own:** `RUFH_RELEASE_CHECK=false` in the server's environment stops
-  the daily request to GitHub; Immich's own version check is unchanged.
+- **The fork's release check has its own switch:** under **Administration → Settings → Version check**, on by default,
+  next to Immich's. `RUFH_RELEASE_CHECK=false` in the server's environment also turns it off. Immich's own version check
+  is unchanged.
+- **A failed release check waits a day:** when GitHub did not answer, the fork asked again every hour, while the docs said
+  once a day. It now waits a day, as after a check that worked, and keeps a newer release it found before.
 - **`rufh-purge` gives back reserved storage** of the uploads it leaves alone (a file outside the fork's folders, or one
   a photo uses), and it and `rufh-doctor` end with an error code when they fail.
 - **Fallback uploads are counted only once logged in:** a standard upload marked as a fallback was logged and counted

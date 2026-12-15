@@ -284,6 +284,8 @@ export type AdminConfigNewVersionCheckDto = {
     channel: ReleaseChannel;
     /** Enabled */
     enabled: boolean;
+    /** Check for RUFH for Immich releases */
+    rufhEnabled?: boolean;
 };
 export type AdminConfigNightlyTasksDto = {
     /** Cluster new faces */

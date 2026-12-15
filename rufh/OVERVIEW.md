@@ -165,13 +165,14 @@ Once a day, a server image built from a release tag also reads the releases of `
 GitHub's API (`api.github.com`) and compares the latest with its own tag. Immich's release channel setting applies:
 Stable counts `rufh-vN` releases only, Release candidate counts newer `rufh-rcN-k` pre-releases too, and drafts never
 count (`rufh-rcN-k` precedes `rufh-vN`). Administrators see newer fork releases in the web app's sidebar and in RUFH for
-Immich's server information. Set the server environment variable `RUFH_RELEASE_CHECK=false` to disable only this fork
-check. If one check fails, the other still runs.
+Immich's server information. To turn off only this fork check, use its own switch under **Administration → Settings →
+Version check**, or set the server environment variable `RUFH_RELEASE_CHECK=false`. If a check fails, it is only logged
+and tried again a day later, and the other check still runs.
 
 The RUFH check is a single unauthenticated request (latest release on Stable, or the 30 most recent releases on Release
 candidate) with user agent `rufh-for-immich`. It sends nothing about the server, its users, or their photos; GitHub
-sees only the caller IP and user agent. Immich's settings page and onboarding privacy step name both servers. Turning
-off **Administration → Settings → Version check** disables both release checks.
+sees only the caller IP and user agent. The settings page names each check's server, and the onboarding privacy step names
+both. Turning off Immich's version check turns off both release checks.
 
 Notification emails include the fork logo as an inline image, so mail clients do not fetch it from the project website.
 

@@ -101,15 +101,16 @@ const fetchLatestRelease = async (channel: ReleaseChannel): Promise<GitHubReleas
 const HOURS_BETWEEN_CHECKS = 24;
 
 // Runs in Immich's version check job, before Immich's own lookup. A failure is only logged, so that it never stops
-// Immich's lookup, and the next job tries again.
+// Immich's lookup. It also waits a day before the next try, and keeps the release found before.
 export const checkRufhRelease = async (
   configRepository: ConfigRepository,
   systemMetadataRepository: SystemMetadataRepository,
   websocketRepository: WebsocketRepository,
   logger: LoggingRepository,
   channel: ReleaseChannel,
+  enabled = true,
 ): Promise<void> => {
-  if (process.env.RUFH_RELEASE_CHECK === 'false') {
+  if (!enabled || process.env.RUFH_RELEASE_CHECK === 'false') {
     return;
   }
 
@@ -127,7 +128,10 @@ export const checkRufhRelease = async (
     }
 
     const checkedAt = now.toISO();
-    const latest = await fetchLatestRelease(channel);
+    const latest = await fetchLatestRelease(channel).catch(async (error: unknown) => {
+      await releaseState.set({ ...last, checkedAt });
+      throw error;
+    });
     const tag = latest.tag_name ?? '';
     const state: RufhReleaseCheckState = { checkedAt };
     const counts = !latest.draft && (!latest.prerelease || channel === ReleaseChannel.ReleaseCandidate);
