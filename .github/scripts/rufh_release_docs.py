@@ -271,9 +271,10 @@ def check_app_metadata(files: dict[str, str], root: Path) -> list[str]:
     if not match:
         return [f"{pubspec.relative_to(root)}: version has no build number"]
     build = match.group(1)
+    base = (root / ".github" / "rufh-upstream-base").read_text(encoding="utf-8").strip()
     for name in (README, CHANGELOG, MIGRATION, NOTES):
-        if name in files and "v3.4.2" not in files[name]:
-            errors.append(f"{name}: does not name the Immich v3.4.2 base")
+        if name in files and base not in files[name]:
+            errors.append(f"{name}: does not name the Immich {base} base")
     for name in (CHANGELOG, MIGRATION, NOTES):
         if name in files and build not in files[name]:
             errors.append(f"{name}: does not name the app build {build}")

@@ -133,5 +133,25 @@ class LinkTests(unittest.TestCase):
             self.assertEqual(errors, [])
 
 
+class AppMetadataTests(unittest.TestCase):
+    def check(self, base_named: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github").mkdir()
+            (root / ".github" / "rufh-upstream-base").write_text("v3.4.3\n", encoding="utf-8")
+            (root / "mobile").mkdir()
+            (root / "mobile" / "pubspec.yaml").write_text("version: 3.4.3+3040399\n", encoding="utf-8")
+            files = {name: f"Immich {base_named}, app build 3040399" for name in docs.FILES}
+            return docs.check_app_metadata(files, root)
+
+    def test_docs_naming_an_older_base_are_rejected(self) -> None:
+        errors = self.check("v3.4.2")
+        self.assertTrue(errors, errors)
+        self.assertTrue(all("v3.4.3" in error for error in errors), errors)
+
+    def test_docs_naming_the_upstream_base_are_accepted(self) -> None:
+        self.assertEqual(self.check("v3.4.3"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
