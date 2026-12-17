@@ -68,7 +68,7 @@
         "description": "An unofficial Immich fork that adds chunked, resumable photo and video uploads for unreliable networks, large video backups, and reverse proxies such as Cloudflare Tunnel.",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Docker, Android",
-        "softwareVersion": "rufh-v36",
+        "softwareVersion": "rufh-v37",
         "isAccessibleForFree": true,
         "license": "https://github.com/AvonWilliams/rufh-for-immich/blob/main/LICENSE",
         "codeRepository": "https://github.com/AvonWilliams/rufh-for-immich",
@@ -87,7 +87,7 @@
             "name": "Does Immich support chunked or resumable uploads?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "At Immich v3.4.2, stock Immich sends each asset as a single POST /api/assets request. This fork leaves that path unchanged and adds a second, chunked resumable path under /api/upload (application/partial-upload), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path."
+              "text": "At Immich v3.4.3, stock Immich sends each asset as a single POST /api/assets request. This fork leaves that path unchanged and adds a second, chunked resumable path under /api/upload (application/partial-upload), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path."
             }
           },
           {
@@ -177,8 +177,8 @@
             <a class="text-link" href="https://github.com/AvonWilliams/rufh-for-immich">View source</a>
           </div>
           <dl class="release-facts">
-            <div><dt>Release</dt><dd class="mono">rufh-v36</dd></div>
-            <div><dt>Immich base</dt><dd class="mono">v3.4.2</dd></div>
+            <div><dt>Release</dt><dd class="mono">rufh-v37</dd></div>
+            <div><dt>Immich base</dt><dd class="mono">v3.4.3</dd></div>
             <div><dt>Android</dt><dd>Supported</dd></div>
             <div><dt>iOS</dt><dd>Experimental</dd></div>
           </dl>
@@ -467,7 +467,7 @@
             <div class="stat"><span class="stat-value">48</span><span class="stat-label">new source files, 9,154 lines</span></div>
             <div class="stat"><span class="stat-value">0</span><span class="stat-label">Immich database migrations changed</span></div>
           </div>
-          <p class="fine-print">Measured for <code class="mono">rufh-v36</code> against Immich <code class="mono">v3.4.2</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
+          <p class="fine-print">Measured for <code class="mono">rufh-v37</code> against Immich <code class="mono">v3.4.3</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
         </div>
 
         <figure class="schema" aria-labelledby="schema-caption">
@@ -512,7 +512,7 @@
         <div class="verify">
           <div class="verify-facts">
             <div><span class="verify-value mono">59</span><span>upload E2E tests in the server gate</span></div>
-            <div><span class="verify-value mono">78/78</span><span>deployment-script tests</span></div>
+            <div><span class="verify-value mono">109/109</span><span>deployment-script tests</span></div>
             <div><span class="verify-value mono">39/39</span><span>checks in the 48-asset pressure suite, run for rufh-v34</span></div>
           </div>
           <h3>Deployment is hardened too.</h3>
@@ -535,15 +535,15 @@
       <div class="wrap install-grid">
         <div class="terminal">
           <div class="terminal-head">
-            <span class="mono">Docker Compose, rufh-v36</span>
+            <span class="mono">Docker Compose, rufh-v37</span>
             <button class="copy-button" type="button" data-copy="install-code">Copy</button>
           </div>
           <pre id="install-code" tabindex="0" role="region" aria-label="Install commands"><code><span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v36/<wbr>rufh-setup.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v37/<wbr>rufh-setup.sh
 <span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v36/<wbr>revert-to-immich.sh
+  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v37/<wbr>revert-to-immich.sh
 <span class="cmd">chmod</span> +x rufh-setup.sh revert-to-immich.sh
-<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v36</code></pre>
+<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v37</code></pre>
         </div>
 
         <div class="install-side">
@@ -551,7 +551,7 @@
           <ul class="plain-list">
             <li>A server with a 64-bit Intel or AMD processor (<code class="mono">linux/amd64</code>). There is no ARM image, so a Raspberry Pi or other ARM server cannot run it.</li>
             <li>Docker Compose v2, PostgreSQL 14 or newer (15–17 warn and continue), and Redis 6+ or Valkey.</li>
-            <li>Immich <code class="mono">v3.4.2</code>, currently the only supported version to upgrade from. On an older one, upgrade standard Immich first; never install over a newer one. Support for every future Immich version is planned.</li>
+            <li>Immich <code class="mono">v3.4.3</code>, currently the only supported version to upgrade from. On an older one, upgrade standard Immich first; never install over a newer one. Support for every future Immich version is planned.</li>
             <li>Optional: check that the scripts are the published ones with <code class="mono">gh release verify-asset</code>. The <a href="https://github.com/AvonWilliams/rufh-for-immich#quick-start">quick start</a> has the commands.</li>
             <li>Ask users to finish in-flight uploads and pause app backups.</li>
             <li>Take an independent database backup and a host or media backup. The script’s snapshot is a local, unencrypted database dump only.</li>
@@ -587,7 +587,7 @@
       <div class="wrap faq">
         <details open>
           <summary>Does Immich support chunked or resumable uploads?</summary>
-          <div><p>At Immich <code class="mono">v3.4.2</code>, stock Immich sends each asset as a single <code class="mono">POST /api/assets</code> request. This fork leaves that path unchanged and adds a second, chunked resumable path under <code class="mono">/api/upload</code> (<code class="mono">application/partial-upload</code>), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path.</p></div>
+          <div><p>At Immich <code class="mono">v3.4.3</code>, stock Immich sends each asset as a single <code class="mono">POST /api/assets</code> request. This fork leaves that path unchanged and adds a second, chunked resumable path under <code class="mono">/api/upload</code> (<code class="mono">application/partial-upload</code>), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path.</p></div>
         </details>
         <details>
           <summary>Why do uploads fail at 100 MB behind Cloudflare Tunnel?</summary>
@@ -654,7 +654,7 @@
         <img class="brand-logo brand-logo--dark" src="assets/rufh-logo-for-immich-dark.svg" alt="RUFH for Immich" width="118" height="40" loading="lazy" decoding="async">
         <img class="brand-logo brand-logo--light" src="assets/rufh-logo-for-immich.svg" alt="RUFH for Immich" width="118" height="40" loading="lazy" decoding="async">
       </div>
-      <p class="footer-note">Unofficial fork. AGPL-3.0. Built on Immich <span class="mono">v3.4.2</span>.</p>
+      <p class="footer-note">Unofficial fork. AGPL-3.0. Built on Immich <span class="mono">v3.4.3</span>.</p>
       <p class="footer-note">Resumable Uploads for HTTP. <a href="https://github.com/AvonWilliams/rufh-for-immich">Source on GitHub</a>.</p>
     </div>
   </footer>
