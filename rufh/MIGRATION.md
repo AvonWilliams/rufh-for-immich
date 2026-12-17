@@ -1,15 +1,18 @@
 # Migration, upgrade, rollback and recovery
 
 This is the authoritative guide for moving an Immich server and its mobile apps between standard Immich and the RUFH
-releases, `rufh-v30` to `rufh-v36`, and for recovering safely when a move goes wrong. Read this guide before changing
+releases, `rufh-v30` to `rufh-v37`, and for recovering safely when a move goes wrong. Read this guide before changing
 server images, upgrading across releases, or returning to stock Immich. [DEPLOYMENT.md](DEPLOYMENT.md) covers `rufh-setup.sh`
 command mechanics, flags, snapshots, and reverse-proxy rules, while this document is the single source of truth for
 version rules, compatibility matrices, data-preservation guarantees, and recovery steps.
 
-This release (`rufh-v36`) is based on **Immich v3.4.2** (Android app build `3040325`). Its `rufh` database schema and
-upload protocol are unchanged since `rufh-v31`, so moving between `rufh-v31`, `rufh-v32`, `rufh-v34`, `rufh-v35` and
-`rufh-v36` is a server image swap. Evidence recorded on those earlier releases is named as such below.
-Test builds of this release are tagged `rufh-rc36-1`, `rufh-rc36-2` and so on, and follow the same steps, except that
+This release (`rufh-v37`) is based on **Immich v3.4.3** (Android app build `3040399`), which fixes a critical flaw that
+let an uploaded file run commands on the server through exiftool. `rufh-v30` to `rufh-v36` are based on Immich v3.4.2
+and have that flaw. The `rufh` database schema and upload protocol are unchanged since `rufh-v31`, and Immich v3.4.3
+adds no database migration, so upgrading from `rufh-v31` or later is a server image swap. Going back is different: see
+[Back to an earlier RUFH release](#back-to-an-earlier-rufh-release). Evidence recorded on earlier releases is named as
+such below.
+Test builds of this release are tagged `rufh-rc37-1`, `rufh-rc37-2` and so on, and follow the same steps, except that
 `--tag` takes release tags only: install a test build with `--digest-file rufh-server-<test tag>.digest`.
 
 RUFH manages irreplaceable photo libraries. A migration is only finished when the library is verified and the way back
@@ -19,20 +22,20 @@ is known.
 
 | What you want to do | Go to |
 | --- | --- |
-| Upgrade from standard Immich v3.4.2 to `rufh-v36` | [Standard Immich to RUFH](#standard-immich-to-rufh) |
-| Upgrade from `rufh-v30`–`rufh-v35` to `rufh-v36` | [An earlier RUFH release to this one](#an-earlier-rufh-release-to-this-one) |
+| Upgrade from standard Immich v3.4.3 to `rufh-v37` | [Standard Immich to RUFH](#standard-immich-to-rufh) |
+| Upgrade from `rufh-v30`–`rufh-v36` to `rufh-v37` | [An earlier RUFH release to this one](#an-earlier-rufh-release-to-this-one) |
 | Downgrade / leave RUFH and return to standard Immich | [RUFH to standard Immich](#rufh-to-standard-immich) |
-| Swap the server image back to `rufh-v30`–`rufh-v35` | [Back to an earlier RUFH release](#back-to-an-earlier-rufh-release) |
+| Go back to `rufh-v30`–`rufh-v36` | [Back to an earlier RUFH release](#back-to-an-earlier-rufh-release) |
 | Restore a database snapshot or manual SQL backup | [A database backup must be restored](#a-database-backup-must-be-restored) |
 | Troubleshoot an error or recover from a failed change | [Failure recovery](#failure-recovery) and [Troubleshooting](#troubleshooting) |
 
 ## Scope and version promise
 
-- `rufh-v36` is built on **Immich v3.4.2**, like every RUFH release since `rufh-v30`. The release gate tests it against
-  standard Immich v3.4.2 and the newest earlier RUFH release.
-- The only supported standard Immich to install it on is **v3.4.2**. On an older version, upgrade standard Immich to
-  v3.4.2 first.
-- It must **never** be installed on an Immich newer than v3.4.2. Immich refuses to start on a database a newer version
+- `rufh-v37` is built on **Immich v3.4.3**; `rufh-v30` to `rufh-v36` were built on v3.4.2. The release gate tests it
+  against standard Immich v3.4.3 and the newest earlier RUFH release.
+- The only supported standard Immich to install it on is **v3.4.3**. On an older version, upgrade standard Immich to
+  v3.4.3 first.
+- It must **never** be installed on an Immich newer than v3.4.3. Immich refuses to start on a database a newer version
   migrated, and RUFH does not bypass that check.
 - Do not infer compatibility with other Immich versions, other RUFH releases, other applications or arbitrary reverse
   proxies. The tested combinations are listed below; everything else is Immich's own compatibility, or untested.
@@ -57,11 +60,11 @@ is known.
 | Application                    | Server            | Upload path                      | Status                              | Evidence                                                                                                                                                    |
 | ------------------------------ | ----------------- | -------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Official Immich app            | Official Immich   | Standard                         | Baseline, not RUFH's                | Stock Immich; governed by Immich's own compatibility rules                                                                                                  |
-| Official Immich app            | RUFH              | Standard                         | Manually tested                     | Official 3.4.2 app against this server (release notes, manual check)                                                                                        |
+| Official Immich app            | RUFH              | Standard                         | Manually tested                     | Official 3.4.2 app against `rufh-v36` (manual check); Immich v3.4.3 changes no server API                                                                   |
 | RUFH app                       | Official Immich   | Capability check, then standard  | Manually tested                     | Uploads from RUFH for Immich after each switch back (release notes)                                                                                         |
 | RUFH app                       | RUFH              | Capability check, then resumable | Automatically and manually tested   | App test suite; stocked-library test; daily use on the maintainer's server                                                                                  |
-| `rufh-v30` app (build 3040299) | `rufh-v36` server | Capability check, then resumable | Expected, not verified              | The app's protocol and HTTP client files are identical; verified against `rufh-rc31-8`, whose server differs for uploads only in what it logs                                            |
-| `rufh-v36` app (build 3040325) | `rufh-v30` server | Capability check, then resumable | Manually exercised; not gate-tested | The upload code is identical to the `rufh-rc31-8` app (build `3040304`), which was tested during a mid-upload rollback                                       |
+| `rufh-v30` app (build 3040299) | `rufh-v37` server | Capability check, then resumable | Expected, not verified              | The app's protocol and HTTP client files are identical; verified against `rufh-rc31-8`, whose server differs for uploads only in what it logs                                            |
+| `rufh-v37` app (build 3040399) | `rufh-v30` server | Capability check, then resumable | Manually exercised; not gate-tested | The upload code is identical to the `rufh-rc31-8` app (build `3040304`), which was tested during a mid-upload rollback                                       |
 
 The RUFH application's rule is per file: it probes the server with `OPTIONS /api/upload` at startup and caches the
 answer. If the probe says the server has no resumable route, or an upload is refused with 404/405, that file falls back
@@ -72,17 +75,18 @@ not permanently downgrade the app.
 
 | From | To | Status | Evidence |
 | --- | --- | --- | --- |
-| Standard Immich v3.4.2 | `rufh-v36` | Automated gate & deployment suite | Scenarios A and P8; deployment pressure suite |
-| `rufh-v30` to `rufh-v35` | `rufh-v36` | Automated gate | Scenario B, from the newest earlier release (`rufh-v35`) |
-| `rufh-v36` | `rufh-v30` to `rufh-v35` | Automated gate | Scenario R2 (image swap), to the newest earlier release (`rufh-v35`) |
-| `rufh-v36` | Standard Immich v3.4.2 | Automated gate & deployment suite | Scenarios P1, P7 and P8; `downgrade`/`purge-partials` stages of the pressure suite |
-| Standard Immich | `rufh-v36` → standard | Automated gate & deployment suite | Scenarios P1 and P8; multi-cycle pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) |
+| Standard Immich v3.4.3 | `rufh-v37` | Automated gate | Scenarios A and P8 (the deployment pressure suite ran on `rufh-v36`'s scripts, unchanged since) |
+| `rufh-v30` to `rufh-v36` | `rufh-v37` | Automated gate | Scenario B, from the newest earlier release (`rufh-v36`) |
+| `rufh-v37` | `rufh-v30` to `rufh-v36` | Snapshot restore; image swap gate-tested | Scenario R2 (image swap), to the newest earlier release (`rufh-v36`); see [Back to an earlier RUFH release](#back-to-an-earlier-rufh-release) |
+| `rufh-v37` | Standard Immich v3.4.3 | Automated gate & deployment suite | Scenarios P1, P7 and P8; `downgrade`/`purge-partials` stages of the pressure suite |
+| Standard Immich | `rufh-v37` → standard | Automated gate & deployment suite | Scenarios P1 and P8; multi-cycle pressure suite ([TESTING.md](TESTING.md#deployment-script-verification)) |
 | Any of the above, database backup | Restored database | Automated gate & deployment suite | Scenarios P4, P6 and P8 (`rufh-setup.sh restore`); failure-recovery stage of the pressure suite |
-| Never-published pre-release legacy layout | `rufh-v36` | Private pre-release only | Scenarios P2 and P3 need an unpublished image; they are skipped in the public gate |
+| Never-published pre-release legacy layout | `rufh-v37` | Private pre-release only | Scenarios P2 and P3 need an unpublished image; they are skipped in the public gate |
 
 The gate runs on each release's own image before it is published; the release notes link to the run. Scenario P8, which
 drives `rufh-setup.sh` itself, is part of the gate since `rufh-v35`. Earlier runs, with the same upload protocol and
-database schema, tested B and R2 with `rufh-v34` (the
+database schema, tested B and R2 with `rufh-v35` (the
+[`rufh-v36` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49571639715)), with `rufh-v34` (the
 [`rufh-v35` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49150875905)), with `rufh-v32` (the
 [`rufh-v34` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/49088495792)) and with `rufh-v30` (the
 [`rufh-rc31-8` run](https://github.com/AvonWilliams/rufh-for-immich/actions/runs/48175771537)).
@@ -147,11 +151,11 @@ clients, and reverse proxies that block the required methods or headers.
 ### Standard Immich to RUFH
 
 The database service must be running when the setup script starts (the server can be running or stopped; if running, its
-version is read directly, otherwise `version_history` is checked). Start from standard Immich v3.4.2, the only supported
-version. On an older Immich, first upgrade to standard v3.4.2 by following Immich's own instructions, and check that it
+version is read directly, otherwise `version_history` is checked). Start from standard Immich v3.4.3, the only supported
+version. On an older Immich, first upgrade to standard v3.4.3 by following Immich's own instructions, and check that it
 works. On an older version the script warns and asks separately, even with `--auto` (with `--yes`, it stops unless
 `--allow-upgrade` is given), because that path is not supported: the fork's first start
-would upgrade the database to v3.4.2, and going back would require restoring a pre-upgrade backup.
+would upgrade the database to v3.4.3, and going back would require restoring a pre-upgrade backup.
 
 #### With the setup script
 
@@ -159,17 +163,17 @@ Ask your users to finish/finalise any in-flight uploads and pause app backups fi
 `docker-compose.yml` (or `compose.yaml`) and `.env`:
 
 ```sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-setup.sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/revert-to-immich.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v37/rufh-setup.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v37/revert-to-immich.sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v36
+./rufh-setup.sh install --tag rufh-v37
 ```
 
-`--tag` accepts stable release tags such as `rufh-v36` (or pass `--digest`, `--digest-file`, or a digest-pinned
+`--tag` accepts stable release tags such as `rufh-v37` (or pass `--digest`, `--digest-file`, or a digest-pinned
 `--image`). The script lists its steps, then says what each one does and asks before taking it; with `--auto` it asks
 once, for all of them. It:
 
-- downloads `rufh-server-rufh-v36.digest` and, when the GitHub CLI 2.81 or newer is installed and signed in, checks it
+- downloads `rufh-server-rufh-v37.digest` and, when the GitHub CLI 2.81 or newer is installed and signed in, checks it
   with `gh release verify-asset` and stops if the check fails (without it, the list of steps says that the file is used unverified); then pulls the
   `@sha256:...` digest and verifies local `RepoDigests` and image ID;
 - refuses if the running Immich is newer than the fork's base, checks disk space and Compose dependencies;
@@ -186,12 +190,12 @@ Your own `docker-compose.yml` and `.env` are not changed. See [DEPLOYMENT.md](DE
 
 1. Ask users to finish/finalise in-flight uploads and pause app backups, then take a database backup with non-DB services
    stopped.
-2. Start from the `docker-compose.yml` and `.env` of Immich v3.4.2, so the database, Redis/Valkey and machine-learning
+2. Start from the `docker-compose.yml` and `.env` of Immich v3.4.3, so the database, Redis/Valkey and machine-learning
    images match that release. Changing only the server image can leave a database image the server will not start against.
-3. Set the server image to the release's digest (from `rufh-server-rufh-v36.digest`) or exact release tag:
+3. Set the server image to the release's digest (from `rufh-server-rufh-v37.digest`) or exact release tag:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v36
+   image: ghcr.io/avonwilliams/rufh-for-immich-server:rufh-v37
    ```
 
    Do not use the moving `release` tag: it follows new releases and may upgrade the database the next time you pull.
@@ -220,13 +224,13 @@ objects listed as "not the fork's".
 
 1. Ask all users to finish/finalise in-flight uploads and pause app backups.
 2. Back up the database (or let `rufh-setup.sh install` take a stop-first quiesce-verified snapshot).
-3. Run `./rufh-setup.sh install --tag rufh-v36` (which pins by digest and updates `docker-compose.override.yml`), or
-   manually update the server image to `rufh-v36`'s digest and start it. If an earlier release was installed with
+3. Run `./rufh-setup.sh install --tag rufh-v37` (which pins by digest and updates `docker-compose.override.yml`), or
+   manually update the server image to `rufh-v37`'s digest and start it. If an earlier release was installed with
    `rufh-setup.sh`, the image is in `docker-compose.override.yml`, not in `docker-compose.yml`.
 4. If upgrading from `rufh-v30`, the first start moves unfinished upload files from Immich's upload folder into
    `rufh-partial`, and each upload continues from the byte it had reached. From `rufh-v31` or later, the schema and
-   upload path are unchanged.
-5. Install the new Android app (build `3040325`) over the old one. It keeps the login, album choice and upload queue.
+   upload path are unchanged. The server records Immich v3.4.3 in `version_history`; v3.4.3 adds no database migration.
+5. Install the new Android app (build `3040399`) over the old one. It keeps the login, album choice and upload queue.
    Upgrading from `rufh-v30` also repairs the app database on first start (see below).
 6. Restart the app once after the server is upgraded, so its capability probe sees the fork.
 
@@ -237,9 +241,9 @@ Scenario B in the release gate makes this upgrade with an upload in flight, from
 - `rufh-v30` app: build `3040299`, Android schema version 37, with RUFH's table inside Immich's `immich.sqlite`.
 - `rufh-rc31-8` app: build `3040304`, Immich schema version 35 plus a separate `immich_rufh.sqlite` for RUFH's table.
 - `rufh-v31` app: build `3040306`; `rufh-v32`: `3040308`; `rufh-v34`: `3040322`; `rufh-v35`: `3040323`;
-  `rufh-v36`: `3040325`. All use the same schema and upload code as the `rufh-rc31-8` app. `rufh-v31` added the RUFH
-  icons, `rufh-v32` the in-app logos, `rufh-v35` the warning next to Immich's update notice, and `rufh-v36` the name RUFH
-  Immich and a new logo.
+  `rufh-v36`: `3040325`; `rufh-v37`: `3040399`. All use the same schema and upload code as the `rufh-rc31-8` app.
+  `rufh-v31` added the RUFH icons, `rufh-v32` the in-app logos, `rufh-v35` the warning next to Immich's update notice,
+  `rufh-v36` the name RUFH Immich and a new logo; `rufh-v37` changes only the version number, to Immich v3.4.3's.
 - The new build has a higher version code and the same signing key, so it installs over the old one. Upgrading from
   `rufh-v30` copies the RUFH rows into `immich_rufh.sqlite`, drops the table from `immich.sqlite`, removes the old
   capability cache, and sets the schema version back to Immich's 35 in one transaction.
@@ -251,9 +255,19 @@ Scenario B in the release gate makes this upgrade with an upload in flight, from
 
 ### Back to an earlier RUFH release
 
-This server image swap is the tested rollback, scenario R2. It is allowed because `rufh-v30` to `rufh-v36` are all built
-on Immich v3.4.2 and share the same `rufh` migration (`rufh.asset_upload`, migration `0001`); no database migration
-separates them.
+**Going back to `rufh-v36` or earlier reopens the exiftool flaw that Immich v3.4.3 fixes.** Do it only to recover from
+a problem, and come forward again soon.
+
+The supported way back is the snapshot that `rufh-setup.sh install` took before it installed `rufh-v37`:
+`./rufh-setup.sh restore --backup <snapshot>` (see [DEPLOYMENT.md](DEPLOYMENT.md#automatic-failure-recovery-and-manual-restore)). It brings back the database and
+the earlier server image together; anything uploaded since the snapshot is not in the restored database.
+The setup script's `install` refuses to put `rufh-v36` back, because the database now records Immich v3.4.3, newer
+than `rufh-v36`'s base.
+
+A server image swap also works, and is scenario R2 in the release gate. `rufh-v30` to `rufh-v37` share the same `rufh`
+migration (`rufh.asset_upload`, migration `0001`), and Immich v3.4.3 adds no database migration, so the older image
+starts on the database (Immich refuses only when the database has a migration the image lacks). Between `rufh-v30` and
+`rufh-v36`, which share Immich v3.4.2, the swap is the plain rollback:
 
 1. Ask all users to **finish/finalise any in-flight uploads and pause app backups** (official and RUFH apps, web UI, and
    CLI).
@@ -267,13 +281,13 @@ that upload, the finished photo's original is in `rufh-partial` (the older serve
 from there. The next start of `rufh-v31` or later moves it, and any sidecar next to it, into Immich's upload
 folder at startup. `rufh-purge`, `purge-partials`, and `revert-to-immich.sh` never delete a file a photo uses.
 
-**Clean up with the newer release's scripts.** If you leave the fork from `rufh-v30`, use `rufh-v36`'s `rufh-setup.sh`
+**Clean up with the newer release's scripts.** If you leave the fork from `rufh-v30`, use `rufh-v37`'s `rufh-setup.sh`
 and `revert-to-immich.sh`. `rufh-v30`'s scripts do not know `rufh-partial` and leave those files behind.
 
 **Android.** Android does not install an older app over a newer one. To run an earlier RUFH app, uninstall
 the newer one first. That removes its login, settings, local queue and reservations on the phone; photos already on
 the server, and photos in the phone's gallery, stay. Sign in again, choose albums again, and unfinished uploads start
-again from the beginning. Keeping the newer app with an earlier v3.4.2 fork server was exercised in the mid-upload
+again from the beginning. Keeping the newer app with an earlier fork server was exercised in the mid-upload
 server rollback (the protocol and endpoints are identical), but it is not a gate-tested combination.
 
 ### RUFH to standard Immich
@@ -318,7 +332,7 @@ docker exec immich_server immich-admin rufh-purge          # dry run: lists what
 docker exec immich_server immich-admin rufh-purge --yes
 ```
 
-Then change the server image to the standard Immich image of v3.4.2 or newer, remove any override that set the fork
+Then change the server image to the standard Immich image of v3.4.3 or newer, remove any override that set the fork
 image, and start it. Start standard Immich immediately after the purge: until you do, the running fork server cannot
 accept resumable uploads and its storage-usage job fails.
 
@@ -358,14 +372,16 @@ queue. Photos already uploaded are on the server; photos not yet uploaded are st
 
 ### Database downgrade rule
 
-**Never downgrade an Immich database without restoring a compatible backup.** Immich enforces this: an older image
-refuses a database whose `kysely_migrations` or `version_history` records a newer release. RUFH does not provide a
+**Never downgrade an Immich database without restoring a compatible backup.** Immich enforces this for migrations: an
+older image refuses a database whose `kysely_migrations` records a migration the image does not have.
+`rufh-setup.sh` is stricter and refuses any server older than the Immich version `version_history` records. RUFH does not provide a
 database downgrade path, and manually editing migration records is not supported.
 
 The exceptions that are safe, because they introduce no database change, are the image swaps the gate tests:
-between `rufh-v30` to `rufh-v36` (same Immich base, same fork migration) and standard Immich v3.4.2 ↔ `rufh-v36`.
-Even then, take a backup first. A future release that adds a fork migration or moves to a newer Immich is not swappable
-back to an earlier one without the backup.
+between `rufh-v30` to `rufh-v36` (same Immich base, same fork migration), standard Immich v3.4.3 ↔ `rufh-v37`, and
+`rufh-v37` back to `rufh-v36` (Immich v3.4.3 adds no migration; scenario R2). Even then, take a backup first. A future
+release that adds a fork migration, or moves to an Immich release that adds migrations, is not swappable back to an
+earlier one without the backup.
 
 ## Stock Immich: installing, removing, and what "image switch" means
 
@@ -377,13 +393,13 @@ back to an earlier one without the backup.
    manual `pg_dump`).
 3. Purge the fork (recommended) or leave the `rufh` schema in place.
 4. Set the server image, and the database/Redis/machine-learning images, to the standard Immich release's values. Use
-   v3.4.2 or newer, never older than the database's recorded Immich version. The server image is, for example:
+   v3.4.3 or newer, never older than the database's recorded Immich version. The server image is, for example:
 
    ```yaml
-   image: ghcr.io/immich-app/immich-server:v3.4.2
+   image: ghcr.io/immich-app/immich-server:v3.4.3
    ```
 
-   If your compose file uses `IMMICH_VERSION`, set it to `v3.4.2` or the version you are returning to, and use the
+   If your compose file uses `IMMICH_VERSION`, set it to `v3.4.3` or the version you are returning to, and use the
    release's own compose file for the other images.
 
 5. Remove the fork's override file if one set the image.
@@ -582,19 +598,20 @@ For a manual SQL dump taken with Immich's documented procedure:
 
 ## Version restrictions and database downgrade limits
 
-- **Base:** Immich v3.4.2, the only supported version to install on. From an older version, upgrade to standard v3.4.2
+- **Base:** Immich v3.4.3, the only supported version to install on. From an older version, upgrade to standard v3.4.3
   first, following Immich's own instructions. Never install on a newer one.
 - **Future Immich versions:** the plan is to support every one, from v3.4.2 onwards. Each becomes supported when a RUFH
   release based on it is published, so wait for that release before you upgrade.
 - **Database:** Immich migrations are one-way. The database's recorded version may only move forward. Going back to an
   older Immich, including the one you came from, needs a backup taken before the upgrade.
-- **Same-base swaps:** between `rufh-v30` to `rufh-v36`, and standard Immich v3.4.2 ↔ `rufh-v36`, the image can be
-  swapped because no database change separates them. A future release that adds a fork migration is not swappable back to
+- **Image swaps:** between `rufh-v30` to `rufh-v36`, standard Immich v3.4.3 ↔ `rufh-v37`, and `rufh-v37` back to
+  `rufh-v36`, the image can be swapped because no database migration separates them (going back reopens the exiftool
+  flaw). A future release that adds a fork migration is not swappable back to
   an earlier one in the same way.
 - **Fork migrations:** the fork keeps its migrations in `rufh.rufh_migrations`. It must never add to Immich's
   `kysely_migrations`; the release gate checks that Immich's migration folder is upstream's.
 - **Android:** version codes only move forward; an older APK requires uninstalling the newer one.
-- **Official app:** use a version compatible with Immich v3.4.2 under Immich's own rules. RUFH does not extend that
+- **Official app:** use a version compatible with Immich v3.4.3 under Immich's own rules. RUFH does not extend that
   support.
 - **Not supported:** arbitrary Immich versions, arbitrary RUFH releases, iOS as a general deployment, and proxies that
   block the upload methods or headers.

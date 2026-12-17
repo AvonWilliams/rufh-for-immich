@@ -82,7 +82,7 @@ client, and added stop-first deployment tooling — one small, testable step at 
 1. **MVP (September 2026).** mertalev's resumable upload server, proposed to Immich in
    [immich-app/immich#22385](https://github.com/immich-app/immich/pull/22385).
 2. **Up to date (October 2026).** Rebased onto current Immich with conflicts resolved and checks passing. Since November
-   2026 we rebase only onto official Immich releases, never unreleased code; `rufh-v36` is based on Immich `v3.4.2`.
+   2026 we rebase only onto official Immich releases, never unreleased code; `rufh-v37` is based on Immich `v3.4.3`.
 3. **Kept apart (October 2026).** Everything had to keep working for standard apps, the web UI, and the CLI without
    knowing RUFH exists. Early testing showed half-finished uploads could look like finished photos and let the CLI
    delete local copies. Unfinished uploads now live in their own table (`rufh.asset_upload`) and become normal photos
@@ -107,7 +107,7 @@ client, and added stop-first deployment tooling — one small, testable step at 
    An experimental Simulator check also verified installing, backing up photos and a video through a Cloudflare Tunnel,
    and resuming a video cut off by closing the app. Still outstanding: a physical iPhone; background uploads (where iOS
    still uses standard upload and which the Simulator cannot test); iCloud Photos original downloads; testing the
-   current `rufh-v36` build (`3040325`) on iOS; and a signed release build.
+   current `rufh-v37` build (`3040399`) on iOS; and a signed release build.
 8. **Way back (November–December 2026).** Fork data moved into its own `rufh` database schema so standard Immich starts
    on a fork database; added `rufh-doctor`, `rufh-purge`, automated way-back checks, and setup/revert scripts.
 9. **Release gates (December 2026).** An image is published only after server, web and app tests and migration/way-back
@@ -196,8 +196,8 @@ and [TESTING.md](TESTING.md#7-ios-development-and-simulator-testing) records the
 Recorded Simulator runs (October–November 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer
 kill recovery from the server's confirmed offset, Live Photos (including overlapping pairs), and Live Photo video
 re-export after deleting the temporary video copy; an experimental Simulator check also verified installing, backing up
-photos and a video through a Cloudflare Tunnel, and resuming a video cut off by closing the app. `rufh-v36` build
-`3040325` has not been run on iOS, background uploads and iCloud Photos downloads cannot be verified in the Simulator,
+photos and a video through a Cloudflare Tunnel, and resuming a video cut off by closing the app. `rufh-v37` build
+`3040399` has not been run on iOS, background uploads and iCloud Photos downloads cannot be verified in the Simulator,
 and no version has been tested on a physical iPhone.
 
 ## Ongoing maintenance

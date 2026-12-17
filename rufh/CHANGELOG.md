@@ -2,7 +2,7 @@
 
 This changelog tracks every public release of RUFH for Immich, listing what changed on the server, mobile apps,
 deployment scripts, and release gates. Each stable release is tagged `rufh-v<N>` and names the exact upstream Immich
-release tag it is rebased onto (currently Immich `v3.4.2`) alongside its Android app build number.
+release tag it is rebased onto (currently Immich `v3.4.3`) alongside its Android app build number.
 
 Before upgrading or switching releases, review [MIGRATION.md](MIGRATION.md) for compatibility rules and rollback paths,
 and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snapshots, and digest pinning.
@@ -11,12 +11,26 @@ and [DEPLOYMENT.md](DEPLOYMENT.md) for `rufh-setup.sh` commands, stop-first snap
 
 | Release | Immich base | Android build | Summary |
 | --- | --- | --- | --- |
+| [`rufh-v37`](#rufh-v37-on-immich-v343) | `v3.4.3` | `3040399` | Rebased onto Immich v3.4.3, which fixes a critical remote-code-execution flaw in exiftool |
 | [`rufh-v36`](#rufh-v36-on-immich-v342) | `v3.4.2` | `3040325` | The name RUFH Immich and a new logo, signed build provenance, image tags that move only when a release is published, setup scripts that ask before each step, less in the upload log, the email logo inside the email |
 | [`rufh-v35`](#rufh-v35-on-immich-v342) | `v3.4.2` | `3040323` | Attested and safer setup scripts, Immich release notices with a RUFH warning, snapshot retention, recovery fixes |
 | [`rufh-v34`](#rufh-v34-on-immich-v342) | `v3.4.2` | `3040322` | Hardened `rufh-setup.sh` (stop-first snapshots, digest pinning, auto-recovery, `purge-partials`), CI guardrails, split docs |
 | [`rufh-v32`](#rufh-v32-on-immich-v342) | `v3.4.2` | `3040308` | In-app RUFH logos, splash screens, notification icons, and wordmarks (server unchanged) |
 | [`rufh-v31`](#rufh-v31-on-immich-v342) | `v3.4.2` | `3040306` | `rufh-partial` staging, separate `immich_rufh.sqlite`, RUFH release notices, `rufh-purge` settings cleanup, migration guide |
 | [`rufh-v30` (first release)](#first-release-rufh-v30-on-immich-v342) | `v3.4.2` | `3040299` | Initial public RUFH server, Android resumable upload app, `rufh` DB schema, way-back tools, and release gates |
+
+## `rufh-v37`, on Immich v3.4.3
+
+Follows `rufh-v36`. A security release: the fork now carries Immich v3.4.3, which fixes a critical flaw that let an
+uploaded file run commands on the server through exiftool. The fork's own code, the `rufh` database schema and the
+upload protocol are unchanged. Android app build `3040399`, the same version number as Immich's own v3.4.3 app.
+
+- **Exiftool ignores JSON tags** when it reads an uploaded file's metadata (Immich v3.4.3). Resumable uploads go
+  through the same metadata step as standard ones, so they are covered.
+- **Prometheus metrics answer again** when `IMMICH_HOST` is unset (Immich v3.4.3; the bug was Immich's, in v3.4.2).
+- **Only Immich v3.4.3 is a supported starting point.** From `rufh-v31`–`rufh-v36` the upgrade is still an image swap.
+  The way back to an earlier release is the snapshot `install` takes; see
+  [MIGRATION.md](MIGRATION.md#back-to-an-earlier-rufh-release).
 
 ## `rufh-v36`, on Immich v3.4.2
 

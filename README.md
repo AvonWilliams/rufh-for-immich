@@ -13,7 +13,7 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [![App CI](https://img.shields.io/github/actions/workflow/status/AvonWilliams/rufh-for-immich/rufh-app-ci.yml?branch=main&style=flat&label=App%20CI)](https://github.com/AvonWilliams/rufh-for-immich/actions/workflows/rufh-app-ci.yml)
 [![License](https://img.shields.io/github/license/AvonWilliams/rufh-for-immich?style=flat)](LICENSE)
 
-**Release:** `rufh-v36` (Immich `v3.4.2`) ·
+**Release:** `rufh-v37` (Immich `v3.4.3`) ·
 [Website](https://avonwilliams.github.io/rufh-for-immich/) ·
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
@@ -76,7 +76,7 @@ RUFH Android app ───────────▶ POST/PATCH /api/upload (ch
 
 **Prerequisites:** A Docker host with a 64-bit Intel or AMD processor (`linux/amd64`; there is no ARM image, so a
 Raspberry Pi or other ARM server cannot run it), Docker Compose v2, PostgreSQL 14+ (15–17 warn and continue), Redis 6+
-or Valkey, and Immich `v3.4.2`. Android is supported for resumable uploads (iOS builds are experimental and
+or Valkey, and Immich `v3.4.3`. Android is supported for resumable uploads (iOS builds are experimental and
 Simulator-tested only).
 
 Before installing or upgrading, **ask your users to finish/finalise any in-flight uploads and pause app backups**, and
@@ -84,8 +84,8 @@ take an independent database and host/media backup. Then, in the Docker Compose 
 (or `compose.yaml`) and `.env`:
 
 ```sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-setup.sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/revert-to-immich.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v37/rufh-setup.sh
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v37/revert-to-immich.sh
 ```
 
 **Optional:** with `--tag`, the install script checks the file that names the server image for you when the
@@ -94,21 +94,21 @@ its list of steps says that the file is used unverified. To check the scripts to
 distributions package an older one):
 
 ```sh
-curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v36/rufh-server-rufh-v36.digest
-gh release verify rufh-v36 -R AvonWilliams/rufh-for-immich
-for f in rufh-setup.sh revert-to-immich.sh rufh-server-rufh-v36.digest; do
-  gh release verify-asset rufh-v36 "$f" -R AvonWilliams/rufh-for-immich
+curl -fsSLO https://github.com/AvonWilliams/rufh-for-immich/releases/download/rufh-v37/rufh-server-rufh-v37.digest
+gh release verify rufh-v37 -R AvonWilliams/rufh-for-immich
+for f in rufh-setup.sh revert-to-immich.sh rufh-server-rufh-v37.digest; do
+  gh release verify-asset rufh-v37 "$f" -R AvonWilliams/rufh-for-immich
 done
 ```
 
-To install exactly the image you checked, use `--digest-file rufh-server-rufh-v36.digest` below instead of
-`--tag rufh-v36`.
+To install exactly the image you checked, use `--digest-file rufh-server-rufh-v37.digest` below instead of
+`--tag rufh-v37`.
 
 Then install:
 
 ```sh
 chmod +x rufh-setup.sh revert-to-immich.sh
-./rufh-setup.sh install --tag rufh-v36
+./rufh-setup.sh install --tag rufh-v37
 ```
 
 The script lists its steps, then says what each one does and asks before taking it. With `--auto`, it asks once, for the
@@ -136,7 +136,7 @@ Image digest:     sha256:<64-hex>
 Override:         docker-compose.override.yml (managed by rufh-setup)
 Server container: immich_server (health: healthy)
 Server image ID:  sha256:<64-hex>
-Immich version:   3.4.2
+Immich version:   3.4.3
 RUFH schema:      present (rufh.asset_upload rows: 0)
 Partial files:    /path/to/library/rufh-partial (0 file(s), 0 B)
 Latest snapshot:  /path/to/immich/rufh-backups/snapshot-install-<timestamp>
@@ -164,7 +164,7 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | **Backups & media**          | Take an independent DB + host/media backup and practise on a test copy first. `rufh-backups/` holds unencrypted local PostgreSQL dumps only — media files are backed up separately.                                                                                 | [Recovery limits](rufh/DEPLOYMENT.md#recovery-limits)                                  |
 | **In-flight uploads**        | Tell users to finish/finalise uploads and pause app backups before maintenance. The script checks service shutdown and zero DB clients, not individual phone queues.                                                                                                | [Quiesce & snapshots](rufh/DEPLOYMENT.md#quiesce-and-stop-first-atomic-snapshots)      |
-| **Supported Immich version** | Only Immich `v3.4.2` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.2` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release.                             | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
+| **Supported Immich version** | Only Immich `v3.4.3` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.3` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release.                             | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
 | **Clients**                  | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only.                                                                                                   | [iOS notes](rufh/OVERVIEW.md#ios-development)                                          |
 | **Reverse proxy**            | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers.                                                                                                                                   | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements)                           |
 | **Downgrade files**          | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. Snapshots in `rufh-backups/` and the override, renamed `*.rufh-disabled-<time>`, also stay. | [Rollback](rufh/MIGRATION.md#rollback)                                                 |

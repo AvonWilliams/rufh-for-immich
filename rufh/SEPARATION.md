@@ -37,9 +37,9 @@ Immich's files are unavoidable. The sections below say where they are and why ea
 
 ## How the numbers were measured
 
-The comparison is Immich `v3.4.2` against this release's commit, including this report and the README section that
+The comparison is Immich `v3.4.3` against this release's commit, including this report and the README section that
 refers to it. Each file that differs was counted from the diff (`git diff --numstat`) and read by area. Files absent
-from `v3.4.2` are counted as new; files present in both are counted as changed.
+from `v3.4.3` are counted as new; files present in both are counted as changed.
 
 | Kind      | What it covers                                                                                                                                                                                           |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -60,7 +60,7 @@ Two things to keep in mind when reading the figures:
 - **Some of the pull request's changes inside Immich's files were later reverted.** The fork has already undone most
   of them: [`server/src/services/asset-media.service.ts`](../server/src/services/asset-media.service.ts) and
   [`server/src/repositories/asset-job.repository.ts`](../server/src/repositories/asset-job.repository.ts), both edited
-  by the pull request, are byte-identical to `v3.4.2` again, and the pull request's extra asset status and migration
+  by the pull request, are byte-identical to `v3.4.3` again, and the pull request's extra asset status and migration
   are gone. The resumable upload no longer runs on Immich's own asset-insert path.
 
 ## The numbers
@@ -102,7 +102,7 @@ The same totals by area, to show that they add up:
 ### New files
 
 Twenty-five hand-written source files (~4,300 lines), one generated SQL query file (~280 lines), and twenty-nine test
-files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.2, about **99%** are in these new files.
+files and helpers (~11,600 lines). Of the server lines added since Immich v3.4.3, about **99%** are in these new files.
 
 <details>
 <summary>Server new source files (25 files, ~4,300 lines) and test/generated file breakdown</summary>
@@ -218,7 +218,7 @@ records live in `rufh.rufh_migrations`, not in Immich's `kysely_migrations`.
   [table's row type](../server/src/schema/tables/asset-upload.table.ts) and the
   [migration runner](../server/src/utils/rufh-schema.ts), plus the repository and its generated SQL counted in the
   server section above.
-- Immich files changed: none. Immich's migrations folder is identical to `v3.4.2`, and CI fails if that ever changes.
+- Immich files changed: none. Immich's migrations folder is identical to `v3.4.3`, and CI fails if that ever changes.
 - The one write outside the fork's schema is on databases written by an early pre-release layout: the fork moves its
   table out of `public` and removes its own four migration rows from Immich's table. That path is idempotent and does
   not run on a database built by a current release.
@@ -503,12 +503,12 @@ them blocks a release.
 From a clone of this repository, at the release tag:
 
 ```sh
-git fetch https://github.com/immich-app/immich.git tag v3.4.2
-git diff --numstat v3.4.2 <release-tag>
-git diff --numstat v3.4.2 <release-tag> -- server/
-git diff --numstat v3.4.2 <release-tag> -- mobile/
-git diff --quiet v3.4.2 <release-tag> -- server/src/schema/migrations && echo identical
+git fetch https://github.com/immich-app/immich.git tag v3.4.3
+git diff --numstat v3.4.3 <release-tag>
+git diff --numstat v3.4.3 <release-tag> -- server/
+git diff --numstat v3.4.3 <release-tag> -- mobile/
+git diff --quiet v3.4.3 <release-tag> -- server/src/schema/migrations && echo identical
 ```
 
 Classify each path by the table in "How the numbers were measured", then sum the added lines in files absent from
-`v3.4.2` and in files present in both. The share is the new-file total divided by the sum of the two.
+`v3.4.3` and in files present in both. The share is the new-file total divided by the sum of the two.

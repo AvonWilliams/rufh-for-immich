@@ -1,4 +1,4 @@
-# Deploying RUFH for Immich (`rufh-v36`)
+# Deploying RUFH for Immich (`rufh-v37`)
 
 This is the day-to-day operational guide for server administrators running Immich on Docker Compose who want to
 install, back up, upgrade, restore, or remove RUFH for Immich. It expands the quick start in [README.md](../README.md)
@@ -14,10 +14,10 @@ by `@sha256` digest, stops all non-database services and confirms zero active Po
 snapshot, and automatically restores that snapshot if startup fails.
 
 For version compatibility rules, upgrade and rollback matrices, and detailed failure-recovery trees across `rufh-v30`,
-`rufh-v32`, `rufh-v34`, `rufh-v35`, `rufh-v36`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
+`rufh-v32`, `rufh-v34`, `rufh-v35`, `rufh-v36`, `rufh-v37`, and standard Immich, see [MIGRATION.md](MIGRATION.md).
 
 > [!WARNING]
-> **Back up your database and host first.** Immich `v3.4.2` is the only supported version to install on; upgrade an older
+> **Back up your database and host first.** Immich `v3.4.3` is the only supported version to install on; upgrade an older
 > standard Immich to it first. Always practise the full install and downgrade cycle on a spare test copy before touching
 > a production library.
 
@@ -82,7 +82,7 @@ checks need. Before stopping any service, `rufh-setup.sh` verifies:
 - Docker Compose v2 (`docker compose`) is available and parses your Compose configuration and `.env`.
 - The database service is running, reachable, and holds `public.kysely_migrations`.
 - `rufh-backups/` has at least `max(256 MiB, 2 × pg_database_size)` free disk space.
-- The running Immich version is not newer than the fork base (`v3.4.2`); downgrading a newer database is refused. Over an
+- The running Immich version is not newer than the fork base (`v3.4.3`); downgrading a newer database is refused. Over an
   older standard Immich, which is not supported, it warns and asks separately, even with `--auto`; with `--yes`, it stops
   unless `--allow-upgrade` is given.
 - An existing override file not written by `rufh-setup.sh` is never overwritten or removed. `install` also refuses when
@@ -127,7 +127,7 @@ backup that keeps the last seven: `./rufh-setup.sh backup --yes --keep 7`.
 
 ## Digest pinning and artifact verification
 
-`install` never deploys a floating tag. `--tag rufh-v36` downloads `rufh-server-rufh-v36.digest` from the GitHub
+`install` never deploys a floating tag. `--tag rufh-v37` downloads `rufh-server-rufh-v37.digest` from the GitHub
 release, refuses it if it names any image but RUFH's own, pulls `<repo>@sha256:...`, verifies the digest appears in local
 `RepoDigests`, records the local image ID, confirms the image is a RUFH build, and after startup confirms the running
 container's `.Image` ID matches.
@@ -231,14 +231,14 @@ for full manual procedures.
 1. Ask all users to **finish/finalise any in-flight uploads and pause app backups**, stop all non-DB services (for
    example `docker compose stop immich-server immich-machine-learning redis`), and take a stop-first database backup
    before changing images.
-2. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.2` so PostgreSQL, Redis/Valkey, and machine-learning
+2. Start from the `docker-compose.yml` and `.env` of Immich `v3.4.3` so PostgreSQL, Redis/Valkey, and machine-learning
    images match that base release.
-3. Set the server image to the line in `rufh-server-rufh-v36.digest`, which names the image by digest (check that file
+3. Set the server image to the line in `rufh-server-rufh-v37.digest`, which names the image by digest (check that file
    first, see [Digest pinning and artifact verification](#digest-pinning-and-artifact-verification)). A tag such as
-   `:rufh-v36` can be moved; never use `:release`, which moves across upstream Immich versions:
+   `:rufh-v37` can be moved; never use `:release`, which moves across upstream Immich versions:
 
    ```yaml
-   image: ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64 hex digits, as in rufh-server-rufh-v36.digest>
+   image: ghcr.io/avonwilliams/rufh-for-immich-server@sha256:<64 hex digits, as in rufh-server-rufh-v37.digest>
    ```
 
 4. With the old server stopped, pull and restart the stack: `docker compose pull && docker compose up -d`. Never point

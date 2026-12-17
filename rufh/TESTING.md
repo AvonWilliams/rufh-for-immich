@@ -54,7 +54,7 @@ These automated checks run against the exact source commit intended for release:
 | Check | Scope and purpose | PASS / FAIL rule |
 | --- | --- | --- |
 | **1.1 GitHub Actions pinned** | Every action referenced by the fork's `rufh-*` workflows must be pinned to a full commit SHA rather than a floating version or branch. | **PASS:** all actions pinned to exact commits. **FAIL:** lists any unpinned reference. |
-| **1.2 Immich migrations unchanged** | Compares `server/src/schema/migrations` against the upstream Immich base release (`v3.4.2`; future rebases compare against their base) so standard Immich can always start on a fork database. | **PASS:** zero differences. **FAIL:** any change detected. |
+| **1.2 Immich migrations unchanged** | Compares `server/src/schema/migrations` against the upstream Immich base release (`v3.4.3`; future rebases compare against their base) so standard Immich can always start on a fork database. | **PASS:** zero differences. **FAIL:** any change detected. |
 | **1.3 Formatting, lint, types, and unit tests** | Runs Immich server formatting, lint, type checking, Immich's server unit tests, and RUFH upload unit tests across **19 specification files**. | **PASS:** zero errors, warnings, or failing tests. **FAIL:** any error, warning, or failure. |
 | **1.4 Tests against a real database** | Runs Immich's database suite plus **7 RUFH specification files**: upload table behaviour, `rufh` schema isolation, upload service behaviour, the partial-files folder, completed-upload equivalence with standard Immich, and upload locking. | **PASS:** every database test passes. **FAIL:** any failure. |
 | **1.5 API files up to date** | Regenerates the OpenAPI specification and SDK and compares them with committed files so generated definitions cannot drift. | **PASS:** generated files match committed versions. **FAIL:** any diff. |
@@ -227,8 +227,8 @@ Python 3 and at least 6 GB of free disk space (about 10 GB is comfortable) on th
 script checks only `/`):
 
 ```sh
-export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v36
-export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.2
+export MIGTEST_FORK=ghcr.io/avonwilliams/rufh-for-immich-server MIGTEST_TARGET=rufh-v37
+export MIGTEST_STOCK=ghcr.io/immich-app/immich-server:v3.4.3
 .github/migration-check/run.sh P1
 ```
 
@@ -486,7 +486,7 @@ Production observations provide additional confidence but do not replace the con
 iOS support is experimental and not yet supported for general deployment. Recorded Simulator runs (October–November
 2026, on earlier pre-`v3.4.2` builds) verified resumable uploads, mid-transfer kill recovery, and Live Photos, and an
 experimental Simulator check also verified installation, photo/video backup through a Cloudflare Tunnel, and resume
-after closing the app; `rufh-v36` build `3040325` has not been run on iOS and no version has been tested on a physical
+after closing the app; `rufh-v37` build `3040399` has not been run on iOS and no version has been tested on a physical
 iPhone.
 
 <details>
@@ -522,7 +522,7 @@ The simulator cannot adequately test:
 - Actual iCloud Photos original download behaviour.
 - All physical-device networking and operating-system restrictions.
 
-`rufh-v36` (app build `3040325`) has not been run on iOS, and no version has been tested on a physical iPhone.
+`rufh-v37` (app build `3040399`) has not been run on iOS, and no version has been tested on a physical iPhone.
 
 **Status:** Experimental development and simulator verification. Not yet supported for general iOS deployment.
 

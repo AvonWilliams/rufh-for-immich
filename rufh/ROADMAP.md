@@ -8,9 +8,9 @@ RUFH is not meant to be a permanent competitor to Immich. Its goal is to bridge 
 unstable networks while offering a clean, tested reference implementation — and to retire once Immich merges native
 resumable uploads.
 
-## Now (`rufh-v36`, Immich `v3.4.2`)
+## Now (`rufh-v37`, Immich `v3.4.3`)
 
-- Resumable RUFH uploads for the server and Android app, rebased onto official Immich releases (`v3.4.2`).
+- Resumable RUFH uploads for the server and Android app, rebased onto official Immich releases (`v3.4.3`).
 - Proxy-limit mitigations (smaller adaptive parts, offset recovery, checksum-mismatch recovery) so large uploads survive
   restrictive proxies and dropped connections.
 - Hardened stop-first Docker Compose deployment wrapper (`rufh/rufh-setup.sh`) with quiesce-verified `0700`/`0600`
@@ -23,7 +23,7 @@ resumable uploads.
 
 - A RUFH release for every future Immich version, so that upgrades stay supported from v3.4.2 onwards.
 - A physical-iPhone-tested iOS build (complete after a physical-device run covers background uploads, iCloud Photos
-  original downloads, and resume behaviour on the current `v3.4.2` codebase, with results recorded in
+  original downloads, and resume behaviour on the current `v3.4.3` codebase, with results recorded in
   [TESTING.md](TESTING.md)).
 - Resume for files shared into the app when their temporary shared copy disappears.
 - Final per-user and shared-link upload limits (replacing the current provisional caps).
