@@ -19,7 +19,9 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
 [Source Code](https://github.com/AvonWilliams/rufh-for-immich) ·
 [Report an Issue](https://github.com/AvonWilliams/rufh-for-immich/issues) ·
-[Discord](https://discord.gg/Wk5yu89vD2)
+[Discord](https://discord.gg/Wk5yu89vD2) ·
+[Dev Notes](DEVNOTES/README.md) ·
+[Graphs](DEVNOTES/GRAPHS.md)
 
 > [!NOTE]
 > Unofficial, independently maintained fork — not affiliated with, endorsed by, or supported by the Immich project. For
@@ -177,6 +179,8 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 | [rufh/TESTING.md](rufh/TESTING.md)       | Automated release gates, deployment verification evidence, and running checks yourself               |
 | [rufh/UPSTREAM.md](rufh/UPSTREAM.md)     | Architecture, IETF RUFH draft differences, DB isolation, and upstream rebasing                       |
 | [rufh/SEPARATION.md](rufh/SEPARATION.md) | File-by-file breakdown of fork changes vs. upstream Immich                                           |
+| [DEVNOTES/](DEVNOTES/README.md)          | For developers: the problems we hit, how we fixed them, and the hardening around them                |
+| [DEVNOTES/GRAPHS.md](DEVNOTES/GRAPHS.md) | Every diagram from the dev notes on one page: upload flow, upload states, client paths, install      |
 | [rufh/CHANGELOG.md](rufh/CHANGELOG.md)   | Release-by-release changelog                                                                         |
 | [rufh/ROADMAP.md](rufh/ROADMAP.md)       | Current scope, next milestones, and retirement plan                                                  |
 
@@ -188,7 +192,7 @@ stay as they are. Into them, the fork writes the photos it receives, as Immich's
 `rufh-partial` if `rufh-v30` or older left it there, and updates that photo's path. Of
 Immich's own source files, about 45 change (registration lines, hooks, quota queries, the app's name and logo, the
 Android upload router, and Immich's installer, removed). About 95% of the source lines we added are in new files, and about 98% once the tests are counted. Counting tests,
-generated files, configuration, and documentation, about 185 of Immich's files change and about 175 files are new. See
+generated files, configuration, and documentation, about 185 of Immich's files change and about 180 files are new. See
 [rufh/SEPARATION.md](rufh/SEPARATION.md) and [rufh/UPSTREAM.md](rufh/UPSTREAM.md).
 
 ## Improvements from independent reviews
