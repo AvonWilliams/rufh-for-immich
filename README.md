@@ -27,9 +27,12 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 > **Not yet compatible with Immich `v4.0`.** This fork (`rufh-v37`) is currently based on Immich `v3.4.3` and does not
 > yet support Immich `v4.0`.
 >
-> - **Already on RUFH and want Immich `v4.0`?** Revert to standard Immich first using `./rufh-setup.sh downgrade` (or
->   `revert-to-immich.sh` for manual setups; see [RUFH to standard Immich](rufh/MIGRATION.md#rufh-to-standard-immich))
->   before upgrading to `v4.0`.
+> - **Already on RUFH and want Immich `v4.0`?** Revert to standard Immich first, **before** upgrading. Set
+>   `IMMICH_VERSION=v3.4.3` in `.env` before running `./rufh-setup.sh downgrade` (or use `revert-to-immich.sh` for
+>   manual setups; see [RUFH to standard Immich](rufh/MIGRATION.md#rufh-to-standard-immich)). Without that pin,
+>   `downgrade` can mistake a stock Immich `v4.0` image for a RUFH image and stop.
+> - **Never run `revert-to-immich.sh` after upgrading to Immich `v4.0`.** On an Immich `v4.0` database it can silently
+>   reset one of Immich's own cleanup settings and it does not clean up Immich `v4.0`'s unfinished uploads.
 > - **Already on Immich `v4.0`?** Do **not** try to install or migrate to this branch. Immich cannot downgrade a
 >   database to `v3.4.3` — wait for a `v4.0`-compatible RUFH release.
 
