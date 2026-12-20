@@ -13,7 +13,8 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [![App CI](https://img.shields.io/github/actions/workflow/status/AvonWilliams/rufh-for-immich/rufh-app-ci.yml?branch=main&style=flat&label=App%20CI)](https://github.com/AvonWilliams/rufh-for-immich/actions/workflows/rufh-app-ci.yml)
 [![License](https://img.shields.io/github/license/AvonWilliams/rufh-for-immich?style=flat)](LICENSE)
 
-**Release:** `rufh-v37` (Immich `v3.4.3`) ·
+**Release:** `rufh-v37` (Immich `v3.4.3`) — **final release (retired)** ·
+[Immich v4 App](https://github.com/AvonWilliams/immich-rufh-app) ·
 [Website](https://avonwilliams.github.io/rufh-for-immich/) ·
 [Server Releases](https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server) ·
 [App Releases](https://github.com/AvonWilliams/rufh-for-immich/releases) ·
@@ -23,18 +24,26 @@ An Immich fork for self-hosters adding resumable HTTP uploads across unreliable 
 [Dev Notes](DEVNOTES/README.md) ·
 [Graphs](DEVNOTES/GRAPHS.md)
 
+## RETIRED — DO NOT USE THIS FORK. UPGRADE TO IMMICH `v4.0` INSTEAD.
+
 > [!CAUTION]
-> **Not yet compatible with Immich `v4.0`.** This fork (`rufh-v37`) is currently based on Immich `v3.4.3` and does not
-> yet support Immich `v4.0`.
+> **Do not install or use this repository for new setups.** **`rufh-for-immich` is retired at `rufh-v37` (Immich `v3.4.3`) and will receive no further updates.**
 >
-> - **Already on RUFH and want Immich `v4.0`?** Revert to standard Immich first, **before** upgrading. Set
->   `IMMICH_VERSION=v3.4.3` in `.env` before running `./rufh-setup.sh downgrade` (or use `revert-to-immich.sh` for
->   manual setups; see [RUFH to standard Immich](rufh/MIGRATION.md#rufh-to-standard-immich)). Without that pin,
->   `downgrade` can mistake a stock Immich `v4.0` image for a RUFH image and stop.
-> - **Never run `revert-to-immich.sh` after upgrading to Immich `v4.0`.** On an Immich `v4.0` database it can silently
->   reset one of Immich's own cleanup settings and it does not clean up Immich `v4.0`'s unfinished uploads.
-> - **Already on Immich `v4.0`?** Do **not** try to install or migrate to this branch. Immich cannot downgrade a
->   database to `v3.4.3` — wait for a `v4.0`-compatible RUFH release.
+> Official **Immich `v4.0.0` now includes native server-side resumable uploads (`/api/uploads`)**, so a custom server fork is no longer needed.
+>
+> **If you are already running this fork (`rufh-v37` or earlier), you are strongly encouraged to roll back to stock Immich `v3.4.3` and upgrade to stock Immich `v4.0+`.**
+>
+> **Need resumable mobile uploads on Immich `v4.0+`?** Use the mobile-only replacement app
+> **[`AvonWilliams/immich-rufh-app`](https://github.com/AvonWilliams/immich-rufh-app)** against your **stock official Immich `v4.0+` server** until the official Immich mobile app adopts `/api/uploads` (Android supported; upgrades in place over the old RUFH Android app because it shares the same package ID and signing key; experimental iOS pre-release).
+>
+> - **Already on `rufh-v37` (or earlier)? Roll back and upgrade:**
+>   1. Follow the **[v37 → v4 upgrade guide](https://github.com/AvonWilliams/immich-rufh-app/blob/main/rufh/UPGRADING-FROM-V37.md)** and [RUFH to standard Immich](rufh/MIGRATION.md#rufh-to-standard-immich).
+>   2. **Pin `IMMICH_VERSION=v3.4.3` in `.env`** before running `./rufh-setup.sh downgrade` (without that pin, `downgrade` can mistake a stock Immich `v4.0` image for a RUFH image and stop).
+>   3. **Early adopters — check `docker-compose.yml`:** If your main `docker-compose.yml` still points `immich-server` directly at a fork image (from before `docker-compose.override.yml` was used), switch it back to `ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}` first, or `downgrade` will refuse.
+>   4. **Empty `rufh-partial/` folders:** `./rufh-setup.sh purge-partials` deletes partial files but exits early if 0 files remain, leaving empty subdirectories behind — once you confirm 0 files remain, you can remove the empty `rufh-partial/` directory tree.
+>   5. Once verified on stock `v3.4.3`, follow Immich's official **[v4 migration guide](https://immich.app/blog/v4-migration)** to upgrade to stock Immich `v4.0+`, then install the v4 app from **[`AvonWilliams/immich-rufh-app`](https://github.com/AvonWilliams/immich-rufh-app/releases)**.
+> - **Never run `revert-to-immich.sh` after upgrading to Immich `v4.0`.** On an Immich `v4.0` database it can silently reset one of Immich's own cleanup settings and it does not clean up Immich `v4.0`'s unfinished uploads.
+> - **Already on stock Immich `v4.0+`?** Do **not** install anything from this repository (Immich cannot downgrade a database to `v3.4.3`). Install only the mobile app from **[`AvonWilliams/immich-rufh-app`](https://github.com/AvonWilliams/immich-rufh-app)** — no server changes required ([Install guide](https://github.com/AvonWilliams/immich-rufh-app/blob/main/rufh/INSTALL.md) · [v4 vs v37](https://github.com/AvonWilliams/immich-rufh-app/blob/main/rufh/V4-VS-V37.md)).
 
 > [!NOTE]
 > Unofficial, independently maintained fork — not affiliated with, endorsed by, or supported by the Immich project. For
@@ -86,6 +95,9 @@ RUFH Android app ───────────▶ POST/PATCH /api/upload (ch
 ```
 
 ## Quick start
+
+> [!CAUTION]
+> **Archived instructions for `rufh-v37` (`v3.4.3`) only — do not use for new installs.** See the [retirement & upgrade notice](#retired--do-not-use-this-fork-upgrade-to-immich-v40-instead) above.
 
 **Prerequisites:** A Docker host with a 64-bit Intel or AMD processor (`linux/amd64`; there is no ARM image, so a
 Raspberry Pi or other ARM server cannot run it), Docker Compose v2, PostgreSQL 14+ (15–17 warn and continue), Redis 6+
@@ -177,7 +189,7 @@ Developing, building from source, or running the test suite? See [CONTRIBUTING.m
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | **Backups & media**          | Take an independent DB + host/media backup and practise on a test copy first. `rufh-backups/` holds unencrypted local PostgreSQL dumps only — media files are backed up separately.                                                                                 | [Recovery limits](rufh/DEPLOYMENT.md#recovery-limits)                                  |
 | **In-flight uploads**        | Tell users to finish/finalise uploads and pause app backups before maintenance. The script checks service shutdown and zero DB clients, not individual phone queues.                                                                                                | [Quiesce & snapshots](rufh/DEPLOYMENT.md#quiesce-and-stop-first-atomic-snapshots)      |
-| **Supported Immich version** | Only Immich `v3.4.3` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.3` first; never install over a newer one. Support for every future Immich version is planned, each with its own RUFH release.                             | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
+| **Supported Immich version** | Only Immich `v3.4.3` is a supported starting point. On an older version, upgrade standard Immich to `v3.4.3` first; never install over a newer one. This server fork is retired at `rufh-v37` (`v3.4.3`); users on Immich `v4.0+` should run stock official Immich with [`AvonWilliams/immich-rufh-app`](https://github.com/AvonWilliams/immich-rufh-app). | [Version limits](rufh/MIGRATION.md#version-restrictions-and-database-downgrade-limits) |
 | **Clients**                  | Android is supported (disable backup in the official app; restart the RUFH app once after server install). iOS builds are experimental and Simulator-tested only.                                                                                                   | [iOS notes](rufh/OVERVIEW.md#ios-development)                                          |
 | **Reverse proxy**            | Allow `POST`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` on `/api/upload*` and forward `Upload-*`, `Repr-Digest`, `X-Immich-*` headers.                                                                                                                                   | [Proxy rules](rufh/DEPLOYMENT.md#reverse-proxy-requirements)                           |
 | **Downgrade files**          | `downgrade` strips RUFH DB objects cleanly and leaves `rufh-partial/` intact; standard Immich cannot resume them — run `purge-partials` to delete unowned files safely. Snapshots in `rufh-backups/` and the override, renamed `*.rufh-disabled-<time>`, also stay. | [Rollback](rufh/MIGRATION.md#rollback)                                                 |
