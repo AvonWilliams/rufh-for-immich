@@ -1,665 +1,305 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RUFH for Immich — chunked, resumable uploads for large media</title>
-  <meta name="description" content="An unofficial Immich fork with chunked, resumable photo and video uploads. Cloudflare Tunnel’s 100 MB request limit no longer restarts large files.">
-  <link rel="canonical" href="https://avonwilliams.github.io/rufh-for-immich/">
-  <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#151619" id="theme-color">
-  <meta name="color-scheme" content="dark light">
-
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="RUFH for Immich — chunked, resumable uploads for large media">
-  <meta property="og:description" content="An unofficial Immich fork with chunked, resumable uploads. A dropped connection or Cloudflare Tunnel’s 100 MB request limit no longer sends a large file back to zero.">
-  <meta property="og:url" content="https://avonwilliams.github.io/rufh-for-immich/">
-  <meta property="og:site_name" content="RUFH for Immich">
-  <meta property="og:locale" content="en">
-  <meta property="og:image" content="https://avonwilliams.github.io/rufh-for-immich/assets/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="RUFH for Immich — chunked, resumable uploads that pick up where they left off.">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://avonwilliams.github.io/rufh-for-immich/assets/og.png">
-  <meta name="twitter:title" content="RUFH for Immich — chunked, resumable uploads for large media">
-  <meta name="twitter:description" content="An unofficial Immich fork with chunked, resumable uploads. Interrupted transfers and Cloudflare Tunnel’s 100 MB request limit no longer restart large files.">
-
-  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/fonts/archivo-latin-var.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/ibm-plex-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css">
-  <noscript>
-    <style>
-      .step-panel[hidden] { display: block; }
-      .step-tabs, .replay, .copy-button, #theme-toggle { display: none; }
-    </style>
-  </noscript>
-
-  <script>
-    (function () {
-      var root = document.documentElement;
-      root.classList.add('js');
-      var stored = null;
-      try { stored = localStorage.getItem('rufh-theme'); } catch (e) {}
-      var theme = stored === 'light' || stored === 'dark'
-        ? stored
-        : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-      root.setAttribute('data-theme', theme);
-    })();
-  </script>
-
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "name": "RUFH for Immich",
-        "url": "https://avonwilliams.github.io/rufh-for-immich/",
-        "description": "An unofficial Immich fork with chunked, resumable photo and video uploads.",
-        "inLanguage": "en"
-      },
-      {
-        "@type": "SoftwareApplication",
-        "name": "RUFH for Immich",
-        "alternateName": "Resumable Uploads for HTTP for Immich",
-        "url": "https://avonwilliams.github.io/rufh-for-immich/",
-        "description": "An unofficial Immich fork that adds chunked, resumable photo and video uploads for unreliable networks, large video backups, and reverse proxies such as Cloudflare Tunnel.",
-        "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Docker, Android",
-        "softwareVersion": "rufh-v37",
-        "isAccessibleForFree": true,
-        "license": "https://github.com/AvonWilliams/rufh-for-immich/blob/main/LICENSE",
-        "codeRepository": "https://github.com/AvonWilliams/rufh-for-immich",
-        "downloadUrl": "https://github.com/AvonWilliams/rufh-for-immich/releases",
-        "sameAs": [
-          "https://github.com/AvonWilliams/rufh-for-immich",
-          "https://github.com/AvonWilliams/rufh-for-immich/releases"
-        ],
-        "keywords": "Immich, Immich chunked upload, Immich resumable upload, chunked uploads, resumable uploads, Cloudflare Tunnel 100 MB limit, HTTP 413, large video upload, reverse proxy, self-hosted photo backup"
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Does Immich support chunked or resumable uploads?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "At Immich v3.4.3, stock Immich sends each asset as a single POST /api/assets request. This fork leaves that path unchanged and adds a second, chunked resumable path under /api/upload (application/partial-upload), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Why do uploads fail at 100 MB behind Cloudflare Tunnel?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Cloudflare Tunnel (Zero Trust) proxies requests and caps each request body at 100 MB, so the effective upload limit is the proxy's, not Immich's. A large video sent as one request is refused with HTTP 413 before it reaches Immich. RUFH sends smaller chunks, each under the cap, and resumes from the server's confirmed offset if a chunk is cut."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Will this fix 413 errors or proxy body limits?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses a chunk with 413, the app halves it and tries again, down to 1 MiB. If the proxy answers 404 or 405, the app falls back to standard uploads, which still hit the proxy limit. Allow POST, PATCH, HEAD, DELETE and OPTIONS on /api/upload, pass the Upload-* headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means client_max_body_size; for Traefik, the read timeout."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Do I have to replace the official Immich app?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. Official apps, the web UI, and the CLI keep using /api/assets. The RUFH Android app probes for the resumable endpoint at startup and falls back per file on a stock server. Restart the app once after enabling RUFH on your server."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "What about large videos that are stuck at 0%?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Stock uploads, including Android backup jobs, that fail restart from zero. With the RUFH path, the server keeps the confirmed offset, so a cut upload resumes instead of restarting. Unfinished uploads still occupy quota and disk space until they complete, are cancelled, purged, or are cleaned up after 72 hours of inactivity."
-            }
-          }
-        ]
+  <title>RUFH for Immich (Retired) — Upgrade to Stock Immich v4.0 + RUFH Immich App</title>
+  <meta name="description" content="RUFH for Immich (rufh-v37 on Immich v3.4.3) is retired. Upgrade to stock Immich v4.0+ with native resumable uploads and use the RUFH Immich v4 mobile app.">
+  <link rel="canonical" href="https://avonwilliams.github.io/immich-rufh-app/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --text: #1b1b1f;
+      --muted: #52525b;
+      --border: #e4e4e7;
+      --accent: #4251b0;
+      --accent-text: #ffffff;
+      --link: #344196;
+      --badge-bg: #fdeceb;
+      --badge-border: #f0a8a2;
+      --badge-text: #9f1c16;
+      --warn-bg: #fff7ed;
+      --warn-border: #fdba74;
+      --warn-text: #7c2d12;
+      --code-bg: #f4f4f5;
+      --radius: 12px;
+      --max-width: 960px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111114;
+        --surface: #1b1b20;
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --border: #2e2e36;
+        --accent: #5c6fd6;
+        --accent-text: #ffffff;
+        --link: #accbfa;
+        --badge-bg: #341615;
+        --badge-border: #8f3730;
+        --badge-text: #ffb4ab;
+        --warn-bg: #2a1a0f;
+        --warn-border: #9a5b2a;
+        --warn-text: #fde6cf;
+        --code-bg: #26262d;
       }
-    ]
-  }
-  </script>
+    }
+    * {
+      box-sizing: border-box;
+    }
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.6;
+    }
+    a {
+      color: var(--link);
+    }
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    code {
+      padding: 0.1em 0.35em;
+      border-radius: 5px;
+      background: var(--code-bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      overflow-wrap: anywhere;
+    }
+    .container {
+      width: 100%;
+      max-width: var(--max-width);
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+    header.hero {
+      padding: 2.5rem 0 1.5rem;
+      text-align: center;
+    }
+    .wordmark {
+      display: block;
+      margin: 0 auto 1rem;
+      width: min(320px, 80vw);
+      height: auto;
+    }
+    .badge {
+      display: inline-block;
+      margin: 0 0 1rem;
+      padding: 0.35rem 0.85rem;
+      border-radius: 999px;
+      border: 1px solid var(--badge-border);
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .hero h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(1.75rem, 4vw, 2.5rem);
+      line-height: 1.15;
+    }
+    .hero .subtitle {
+      max-width: 40rem;
+      margin: 0 auto 1.5rem;
+      font-size: 1.0625rem;
+      color: var(--muted);
+    }
+    .hero .subtitle strong {
+      color: var(--text);
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.75rem;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .button {
+      display: inline-block;
+      padding: 0.75rem 1.25rem;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+    .button:hover {
+      filter: brightness(0.95);
+    }
+    main {
+      padding-bottom: 2.5rem;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1rem;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    @media (min-width: 640px) {
+      .cards {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+    .card {
+      padding: 1.25rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .card.warn {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-text);
+    }
+    .card.warn code {
+      background: rgba(127, 127, 127, 0.16);
+    }
+    .card.warn a {
+      color: inherit;
+      font-weight: 600;
+    }
+    .card h2 {
+      margin: 0 0 0.6rem;
+      font-size: 1.1rem;
+      line-height: 1.3;
+    }
+    .card p {
+      margin: 0 0 0.75rem;
+      font-size: 0.95rem;
+    }
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+    .card ol {
+      margin: 0;
+      padding-left: 1.25rem;
+      font-size: 0.95rem;
+    }
+    .card ol li + li {
+      margin-top: 0.5rem;
+    }
+    .card .lead {
+      font-size: 0.95rem;
+    }
+    footer {
+      padding: 1.5rem 0 2.5rem;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.875rem;
+      text-align: center;
+    }
+    footer p {
+      margin: 0.35rem 0;
+    }
+    footer nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.35rem 1rem;
+      margin-bottom: 0.5rem;
+    }
+  </style>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
-
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="#main" aria-label="RUFH for Immich, back to top">
-        <img class="brand-logo brand-logo--dark" src="assets/rufh-logo-for-immich-dark.svg" alt="RUFH for Immich" width="132" height="44">
-        <img class="brand-logo brand-logo--light" src="assets/rufh-logo-for-immich.svg" alt="RUFH for Immich" width="132" height="44">
-      </a>
-      <nav class="site-nav" aria-label="Primary">
-        <a href="#how">How it works</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#testing">Testing</a>
-        <a href="#install">Install</a>
-      </nav>
-      <div class="header-actions">
-        <button class="icon-button" id="theme-toggle" type="button" aria-label="Switch to light theme">
-          <svg class="icon icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.3 12.4A6.8 6.8 0 0 1 7.6 3.7 6.8 6.8 0 1 0 16.3 12.4Z" fill="currentColor"/></svg>
-          <svg class="icon icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4" fill="currentColor"/><g stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4"/></g></svg>
-        </button>
-        <a class="btn btn-ghost btn-small" href="https://github.com/AvonWilliams/rufh-for-immich">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.06-.49.06-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
-          GitHub
-        </a>
-      </div>
+  <header class="hero">
+    <div class="container">
+      <picture>
+        <source srcset="assets/rufh-logo-for-immich-dark.svg" media="(prefers-color-scheme: dark)">
+        <img class="wordmark" src="assets/rufh-logo-for-immich.svg" alt="RUFH for Immich" width="792" height="266">
+      </picture>
+      <p class="badge">RETIRED — DO NOT INSTALL</p>
+      <h1>RUFH for Immich is retired</h1>
+      <p class="subtitle">
+        <code>rufh-for-immich</code> (the <code>rufh-v37</code> server + app fork on Immich <code>v3.4.3</code>)
+        is archived and will receive no further updates. Official <strong>Immich <code>v4.0.0</code></strong> now
+        ships native server-side resumable uploads (<code>/api/uploads</code>), so a server fork is no longer needed.
+      </p>
+      <ul class="actions">
+        <li><a class="button primary" href="https://avonwilliams.github.io/immich-rufh-app/">Go to RUFH Immich v4 App &rarr;</a></li>
+        <li><a class="button" href="https://github.com/AvonWilliams/immich-rufh-app">View <code>AvonWilliams/immich-rufh-app</code> on GitHub</a></li>
+        <li><a class="button" href="https://github.com/AvonWilliams/immich-rufh-app/releases/latest">Download Android APK (GitHub Releases)</a></li>
+      </ul>
     </div>
   </header>
 
-  <nav class="mobile-nav" aria-label="Sections">
-    <div class="wrap mobile-nav-inner">
-      <a href="#how">How it works</a>
-      <a href="#architecture">Architecture</a>
-      <a href="#testing">Testing</a>
-      <a href="#install">Install</a>
+  <main>
+    <div class="container">
+      <ul class="cards">
+        <li class="card">
+          <h2>Already on Stock Immich <code>v4.0+</code>?</h2>
+          <p>
+            Do <strong>not</strong> install anything from this retired repository (Immich cannot downgrade a
+            database to <code>v3.4.3</code>). Keep your stock Immich <code>v4.0+</code> server untouched and
+            install only the temporary mobile bridge app from
+            <a href="https://github.com/AvonWilliams/immich-rufh-app"><code>AvonWilliams/immich-rufh-app</code></a>
+            (<a href="https://github.com/AvonWilliams/immich-rufh-app/blob/main/rufh/INSTALL.md">Install &amp; User Guide</a>).
+          </p>
+        </li>
+        <li class="card warn">
+          <h2>Already running <code>rufh-v37</code> (or earlier)? Roll back &amp; upgrade</h2>
+          <p class="lead">
+            You are strongly encouraged to roll back to stock Immich <code>v3.4.3</code>, upgrade to stock
+            Immich <code>v4.0+</code>, and switch to the v4 app (upgrades in place on Android with the same
+            package ID and signing key):
+          </p>
+          <ol>
+            <li>
+              Pin <code>IMMICH_VERSION=v3.4.3</code> in <code>.env</code> before running
+              <code>./rufh-setup.sh downgrade</code> (and if your main <code>docker-compose.yml</code> still
+              points <code>immich-server</code> at an old fork image, switch it back to
+              <code>ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}</code> first).
+            </li>
+            <li>
+              <strong>Never run <code>revert-to-immich.sh</code> after upgrading to Immich <code>v4.0</code>.</strong>
+            </li>
+            <li>
+              Follow the
+              <a href="https://github.com/AvonWilliams/immich-rufh-app/blob/main/rufh/UPGRADING-FROM-V37.md">v37 &rarr; v4 Upgrade Guide</a>,
+              <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md#rufh-to-standard-immich">Rollback Guide (<code>MIGRATION.md</code>)</a>,
+              and Immich&rsquo;s
+              <a href="https://immich.app/blog/v4-migration">v4 Migration Guide</a>.
+            </li>
+          </ol>
+        </li>
+      </ul>
     </div>
-  </nav>
-
-  <main id="main">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="wrap hero-grid">
-        <div class="hero-copy">
-          <h1 id="hero-title">Uploads that pick up where they left off.</h1>
-          <p class="hero-lede">RUFH (Resumable Uploads for HTTP) for Immich is an unofficial Immich fork that adds chunked, resumable photo and video uploads. When a connection drops, a phone changes networks, or Cloudflare Tunnel rejects a request over 100 MB, the transfer resumes from the last byte the server confirmed. Not from zero.</p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="#install">Install the server</a>
-            <a class="btn btn-ghost" href="https://github.com/AvonWilliams/rufh-for-immich/releases">Get the Android app</a>
-            <a class="text-link" href="https://github.com/AvonWilliams/rufh-for-immich">View source</a>
-          </div>
-          <dl class="release-facts">
-            <div><dt>Release</dt><dd class="mono">rufh-v37</dd></div>
-            <div><dt>Immich base</dt><dd class="mono">v3.4.3</dd></div>
-            <div><dt>Android</dt><dd>Supported</dd></div>
-            <div><dt>iOS</dt><dd>Experimental</dd></div>
-          </dl>
-        </div>
-
-        <figure class="trace" id="trace" aria-labelledby="trace-caption">
-          <div class="trace-head">
-            <span class="mono trace-kicker">Upload comparison</span>
-            <span class="trace-file mono">2026-12-13_1842.mp4 (1.84 GB)</span>
-          </div>
-          <div class="trace-meta">
-            <div><span class="trace-label">Chunk</span><span class="mono">85 MiB</span></div>
-            <div><span class="trace-label">Confirmed</span><span class="mono" data-offset>1.84 GB</span></div>
-            <div><span class="trace-label">State</span><span class="mono trace-state" data-state>Complete</span></div>
-          </div>
-          <div class="trace-lanes">
-            <div class="trace-lane trace-lane--standard">
-              <span class="trace-lane-name">Standard</span>
-              <span class="trace-standard" aria-hidden="true">
-                <span class="trace-standard-track"></span>
-                <span class="trace-standard-ghost"></span>
-                <span class="trace-standard-fill"></span>
-                <span class="trace-break">
-                  <svg class="marker-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0l1.47 5.13L15 4l-3.53 4L15 12l-5.53-1.13L8 16l-1.47-5.13L1 12l3.53-4L1 4l5.53 1.13Z" fill="currentColor"/></svg>
-                </span>
-              </span>
-              <span class="trace-result trace-result--bad">0%</span>
-            </div>
-            <div class="trace-lane trace-lane--rufh">
-              <span class="trace-lane-name">RUFH</span>
-              <span class="rail" aria-hidden="true">
-                <span class="seg seg--ok" data-seg="0" style="--i:0"></span>
-                <span class="seg seg--ok" data-seg="1" style="--i:1"></span>
-                <span class="seg seg--ok" data-seg="2" style="--i:2"></span>
-                <span class="seg seg--ok" data-seg="3" style="--i:3"></span>
-                <span class="seg seg--ok" data-seg="4" style="--i:4"></span>
-                <span class="seg seg--ok" data-seg="5" style="--i:5"></span>
-                <span class="seg seg--ok" data-seg="6" style="--i:6"></span>
-                <span class="seg seg--ok" data-seg="7" style="--i:7"></span>
-                <span class="seg seg--cut" data-cut></span>
-                <span class="trace-pause"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 5v6M9.8 5v6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-                <span class="seg seg--pending" data-seg="8"></span>
-                <span class="seg seg--pending" data-seg="9"></span>
-                <span class="seg seg--pending" data-seg="10"></span>
-                <span class="seg seg--pending" data-seg="11"></span>
-              </span>
-              <span class="trace-result">100%</span>
-            </div>
-          </div>
-          <div class="trace-ticks-row" aria-hidden="true">
-            <span></span>
-            <div class="ticks mono">
-              <span>0</span><span>512 MB</span><span>1.14 GB</span><span>1.84 GB</span>
-            </div>
-            <span></span>
-          </div>
-          <div class="trace-log">
-            <p class="log-line" style="--d:350ms"><span class="log-time">12:41:07</span><span class="log-verb">PATCH</span><span>offset 819,200,000</span></p>
-            <p class="log-line" style="--d:700ms"><span class="log-time">12:41:19</span><span class="log-verb log-verb--cut">cut</span><span>connection lost</span></p>
-            <p class="log-line" style="--d:1500ms"><span class="log-time">12:41:22</span><span class="log-verb">HEAD</span><span>offset 1,140,800,000</span></p>
-            <p class="log-line" style="--d:1800ms"><span class="log-time">12:41:23</span><span class="log-verb">PATCH</span><span>resumed from confirmed offset</span></p>
-            <p class="log-line" style="--d:2600ms"><span class="log-time">12:42:31</span><span class="log-verb">done</span><span>complete, digest verified</span></p>
-          </div>
-          <div class="trace-foot">
-            <span class="trace-note">One file. The standard request restarts; the chunked upload resumes.</span>
-            <button class="btn btn-ghost btn-small replay" type="button" data-replay>Replay trace</button>
-          </div>
-          <figcaption class="visually-hidden" id="trace-caption">An upload comparison: a single request reaches 62 percent and restarts at zero, while a chunked upload confirms 62 percent, pauses at the cut, and resumes from the confirmed offset to completion.</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section class="section" id="problem" aria-labelledby="problem-title">
-      <div class="wrap section-head">
-        <h2 id="problem-title">One request, one chance.</h2>
-        <p class="lede">A standard upload has to arrive in a single request. A dropped connection, a network switch, or a proxy’s request-size limit can send the entire file back to byte zero.</p>
-      </div>
-
-      <div class="wrap compare">
-        <div class="compare-row">
-          <div class="compare-label"><span>Standard upload</span><span class="mono">single request</span></div>
-          <div class="compare-bar compare-bar--standard" role="img" aria-label="A single request reaches 62 percent, breaks, and starts over at zero.">
-            <span class="bar-track"></span>
-            <span class="bar-fill"></span>
-            <span class="marker marker--break">
-              <svg class="marker-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0l1.47 5.13L15 4l-3.53 4L15 12l-5.53-1.13L8 16l-1.47-5.13L1 12l3.53-4L1 4l5.53 1.13Z" fill="currentColor"/></svg>
-              <span class="marker-label">break</span>
-            </span>
-            <span class="bar-note">↺ starts over at 0</span>
-          </div>
-          <div class="compare-result compare-result--bad">62% <span aria-hidden="true">→</span><span class="visually-hidden"> to </span> 0%</div>
-        </div>
-        <div class="compare-row">
-          <div class="compare-label"><span>RUFH upload</span><span class="mono">chunked, resumable</span></div>
-          <div class="compare-bar compare-bar--resumable" role="img" aria-label="A chunked upload confirms 62 percent, one chunk is cut, the transfer pauses, and the remaining chunks are pending. It resumes from the confirmed offset and reaches 100 percent.">
-            <div class="chunk-row">
-              <span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span><span class="chunk chunk--ok"></span>
-              <span class="chunk chunk--cut"></span>
-              <span class="marker marker--pause">
-                <svg class="marker-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 5v6M9.8 5v6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                <span class="marker-label">paused</span>
-              </span>
-              <span class="chunk chunk--wait"></span><span class="chunk chunk--wait"></span><span class="chunk chunk--wait"></span><span class="chunk chunk--wait"></span>
-            </div>
-            <div class="legend">
-              <span><i class="swatch swatch--ok"></i>confirmed</span>
-              <span><i class="swatch swatch--cut"></i>cut</span>
-              <span><i class="swatch swatch--wait"></i>pending</span>
-            </div>
-          </div>
-          <div class="compare-result">62% <span aria-hidden="true">→</span><span class="visually-hidden"> to </span> 100%</div>
-        </div>
-        <p class="compare-caption">Cloudflare Tunnel caps a proxied request at 100 MB. RUFH sends smaller chunks, keeps the confirmed offset on the server, and resumes there after a cut instead of resending the file. See the <a href="#faq">common questions</a> for proxy settings and fallback.</p>
-      </div>
-
-      <div class="wrap causes">
-        <div class="cause"><span class="mono">TCP reset</span><p><strong>Connection drops.</strong> A mobile link, a Wi-Fi handoff, or a tunnel restarts the request.</p></div>
-        <div class="cause"><span class="mono">route change</span><p><strong>Network switches.</strong> The phone moves from Wi-Fi to cellular and the open request does not survive.</p></div>
-        <div class="cause"><span class="mono">HTTP 413</span><p><strong>Proxy limits.</strong> Cloudflare Tunnel commonly refuses a single request over 100&nbsp;MB.</p></div>
-        <div class="cause"><span class="mono">long transfer</span><p><strong>Large videos.</strong> A backup that takes minutes is exposed to all three at once.</p></div>
-      </div>
-    </section>
-
-    <section class="section" id="how" aria-labelledby="how-title">
-      <div class="wrap section-head">
-        <h2 id="how-title">Anatomy of a resumed upload.</h2>
-        <p class="lede">The file is split into chunks. The server records the offset it has confirmed. After a cut, the app asks for that offset and continues from it. Select a step to follow one chunked upload.</p>
-      </div>
-
-      <div class="wrap demo" data-demo data-step="1">
-        <div class="demo-rail-wrap">
-          <div class="rail demo-rail" aria-hidden="true">
-            <span class="seg seg--pending" data-seg="0"></span>
-            <span class="seg seg--pending" data-seg="1"></span>
-            <span class="seg seg--pending" data-seg="2"></span>
-            <span class="seg seg--pending" data-seg="3"></span>
-            <span class="seg seg--pending" data-seg="4"></span>
-            <span class="seg seg--pending" data-seg="5"></span>
-            <span class="seg seg--pending" data-seg="6"></span>
-            <span class="seg seg--pending" data-seg="7"></span>
-            <span class="seg seg--cut" data-cut></span>
-            <span class="trace-pause demo-pause" data-pause><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 5v6M9.8 5v6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></span>
-            <span class="seg seg--pending" data-seg="8"></span>
-            <span class="seg seg--pending" data-seg="9"></span>
-            <span class="seg seg--pending" data-seg="10"></span>
-            <span class="seg seg--pending" data-seg="11"></span>
-          </div>
-          <div class="ticks mono" aria-hidden="true">
-            <span>0</span><span>512 MB</span><span>1.14 GB</span><span>1.84 GB</span>
-          </div>
-          <div class="legend demo-legend">
-            <span><i class="swatch swatch--ok"></i>confirmed</span>
-            <span><i class="swatch swatch--cut"></i>cut</span>
-            <span><i class="swatch swatch--wait"></i>pending</span>
-          </div>
-        </div>
-
-        <div class="step-tabs" role="group" aria-label="Resumable upload steps">
-          <button type="button" class="step-tab" data-step-button="1" aria-controls="step-1" aria-current="step">Create</button>
-          <button type="button" class="step-tab" data-step-button="2" aria-controls="step-2">Append</button>
-          <button type="button" class="step-tab" data-step-button="3" aria-controls="step-3">Cut</button>
-          <button type="button" class="step-tab" data-step-button="4" aria-controls="step-4">Ask</button>
-          <button type="button" class="step-tab" data-step-button="5" aria-controls="step-5">Resume</button>
-          <button type="button" class="step-tab" data-step-button="6" aria-controls="step-6">Verify</button>
-        </div>
-
-        <div class="step-panels">
-          <article class="step-panel" id="step-1" aria-labelledby="step-title-1">
-            <h3 id="step-title-1">Create the upload.</h3>
-            <p>The app sends Immich’s asset metadata and a SHA-1 digest, optionally with the first chunk. The server answers with an upload location.</p>
-            <code class="mono">POST /api/upload</code>
-          </article>
-          <article class="step-panel" id="step-2" aria-labelledby="step-title-2" hidden>
-            <h3 id="step-title-2">Append in chunks.</h3>
-            <p>Chunks arrive in small PATCH requests. Each one lands at the offset the server has confirmed, so progress is recorded as the transfer goes.</p>
-            <code class="mono">PATCH /api/upload/{id} with Upload-Offset</code>
-          </article>
-          <article class="step-panel" id="step-3" aria-labelledby="step-title-3" hidden>
-            <h3 id="step-title-3">The connection dies.</h3>
-            <p>The request stops at 62%. The chunks the server already confirmed stay where they are; nothing is discarded and the file is not restarted.</p>
-            <code class="mono">connection lost, offset retained</code>
-          </article>
-          <article class="step-panel" id="step-4" aria-labelledby="step-title-4" hidden>
-            <h3 id="step-title-4">Ask for the offset.</h3>
-            <p>On the next start, the app asks the server where the transfer stopped instead of guessing.</p>
-            <code class="mono">HEAD /api/upload/{id} → Upload-Offset: 1,140,800,000</code>
-          </article>
-          <article class="step-panel" id="step-5" aria-labelledby="step-title-5" hidden>
-            <h3 id="step-title-5">Resume from there.</h3>
-            <p>The next chunk starts at that offset. After a cut the app can also send smaller chunks, so a restrictive proxy is less likely to cut again.</p>
-            <code class="mono">PATCH /api/upload/{id} with Upload-Offset: 1,140,800,000</code>
-          </article>
-          <article class="step-panel" id="step-6" aria-labelledby="step-title-6" hidden>
-            <h3 id="step-title-6">Verify the file.</h3>
-            <p>The server checks the full-file digest at completion. A mismatch returns 460, and the upload can be truncated to a known offset and retried rather than restarted.</p>
-            <code class="mono">POST /api/upload/{id}/truncate</code>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="pathways" aria-labelledby="pathways-title">
-      <div class="wrap section-head">
-        <h2 id="pathways-title">Two doors, one library.</h2>
-        <p class="lede">RUFH does not replace Immich’s upload endpoint. It adds a second, chunked, resumable pathway beside it. Both end in the same asset-processing pipeline and the same library.</p>
-      </div>
-
-      <div class="wrap pathways-grid">
-        <figure class="lanes">
-          <figcaption class="visually-hidden">Official Immich clients use POST /api/assets. The RUFH app probes OPTIONS /api/upload, then uses chunked POST and PATCH requests. Both paths feed Immich asset processing and one library.</figcaption>
-          <div class="lane">
-            <div class="lane-origin"><span class="lane-tag">Path A</span><strong>Official Immich app, web UI, CLI</strong></div>
-            <div class="lane-arrow" aria-hidden="true"></div>
-            <div class="lane-endpoints"><span class="mono">POST /api/assets</span><span class="lane-note">one standard request</span></div>
-          </div>
-          <div class="lane">
-            <div class="lane-origin"><span class="lane-tag">Path B</span><strong>RUFH Android app</strong></div>
-            <div class="lane-arrow" aria-hidden="true"></div>
-            <div class="lane-endpoints">
-              <span class="mono">OPTIONS /api/upload</span><span class="lane-note">capability probe</span>
-              <span class="mono">POST / PATCH /api/upload/{id}</span><span class="lane-note">resumable chunks</span>
-            </div>
-          </div>
-          <div class="lane-merge"><span>Immich asset processing</span><span class="mono">one library</span></div>
-        </figure>
-
-        <div class="compat">
-          <p class="compat-intro">The server accepts either method. Standard clients do not need to know RUFH exists, and the RUFH app can talk to a stock server.</p>
-          <table role="table">
-            <caption class="visually-hidden">Upload behaviour by client and server</caption>
-            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Client</th><th role="columnheader" scope="col">Server</th><th role="columnheader" scope="col">Behaviour</th></tr></thead>
-            <tbody role="rowgroup">
-              <tr role="row"><td role="cell">Official Immich</td><td role="cell">Official Immich</td><td role="cell">Standard upload</td></tr>
-              <tr role="row"><td role="cell">Official Immich</td><td role="cell">RUFH</td><td role="cell">Standard upload, unchanged</td></tr>
-              <tr role="row"><td role="cell">RUFH app</td><td role="cell">Official Immich</td><td role="cell">Probe, then standard fallback</td></tr>
-              <tr role="row"><td role="cell">RUFH app</td><td role="cell">RUFH</td><td role="cell">Probe, then resumable upload</td></tr>
-            </tbody>
-          </table>
-          <p class="compat-note">The RUFH app probes at startup and login. A 404 or 405 means a stock server, and it falls back per file without restarting. Any other failure keeps its previous decision. Restart the app once after enabling RUFH on the server.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="features" aria-labelledby="features-title">
-      <div class="wrap section-head">
-        <h2 id="features-title">What the fork adds.</h2>
-        <p class="lede">A resumable server and a matching Android client, designed to sit beside the Immich you already run.</p>
-      </div>
-
-      <div class="wrap feature-columns">
-        <div class="feature-column">
-          <h3>Server</h3>
-          <ul class="spec-list">
-            <li><strong>Chunked endpoints</strong><span><code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code>, <code class="mono">truncate</code> and <code class="mono">OPTIONS</code> under <code class="mono">/api/upload</code>.</span></li>
-            <li><strong>Offset state</strong><span>The server records confirmed progress per upload. Unfinished uploads live in <code class="mono">rufh.asset_upload</code>, reserve quota and disk space in <code class="mono">rufh-partial</code>, and clean up after 72&nbsp;hours of inactivity by default.</span></li>
-            <li><strong>Checksum recovery</strong><span>A full-file digest is checked at completion. A mismatch can truncate to a known offset and retry instead of restarting.</span></li>
-            <li><strong>Operations</strong><span><code class="mono">immich-admin rufh-doctor</code> and <code class="mono">rufh-purge</code> inspect and remove unfinished upload state.</span></li>
-            <li><strong>Release notices</strong><span>Immich’s own update notice stays, with a warning to roll back RUFH before switching to standard Immich. RUFH releases are checked once a day with one GitHub API request that carries nothing about the server, its users, or their photos. RUFH’s check has its own switch next to Immich’s version check, and runs only while that is on too.</span></li>
-          </ul>
-        </div>
-        <div class="feature-column">
-          <h3>Android</h3>
-          <ul class="spec-list">
-            <li><strong>Capability probe</strong><span>Checks the server at startup and login, uses chunked, resumable uploads when advertised, and falls back per file otherwise.</span></li>
-            <li><strong>Resume after app kill</strong><span>Reservations are stored in <code class="mono">immich_rufh.sqlite</code>. The next start resumes from the server’s confirmed offset.</span></li>
-            <li><strong>Installs beside Immich</strong><span>Package <code class="mono">app.alextran.immich.rufh</code>, separate app data, its own <em>RUFH Immich</em> launcher name and icon.</span></li>
-            <li><strong>Smaller parts after a cut</strong><span>Adapts the part size so a restrictive proxy is less likely to cut the next attempt.</span></li>
-          </ul>
-          <p class="ios-note"><span class="status-tag">Experimental</span> iOS builds share the upload code but are Simulator-tested only. There is no physical-iPhone test yet, and no iOS build is published at the moment. Do not treat iOS as production-ready.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="architecture" aria-labelledby="architecture-title">
-      <div class="wrap section-head">
-        <h2 id="architecture-title">Separate schema. Same library.</h2>
-        <p class="lede">RUFH does not add to Immich’s migration list. Its tables live in a <code class="mono">rufh</code> schema and its unfinished files live in <code class="mono">rufh-partial/</code>. A completed upload moves into Immich’s normal upload path, and standard Immich can start on the same database without understanding either.</p>
-      </div>
-
-      <div class="wrap arch-grid">
-        <div class="arch-copy">
-          <p>The way back is part of the design, not an afterthought. <code class="mono">./rufh-setup.sh downgrade</code> strips every RUFH database object and returns to standard Immich. Partial files are left on disk for an explicit <code class="mono">purge-partials</code>, which deletes only files that no photo or unfinished upload uses.</p>
-          <div class="stats">
-            <div class="stat"><span class="stat-value">95%</span><span class="stat-label">of added source lines are in new files</span></div>
-            <div class="stat"><span class="stat-value">44</span><span class="stat-label">Immich source files changed, +450 / −261 lines</span></div>
-            <div class="stat"><span class="stat-value">48</span><span class="stat-label">new source files, 9,154 lines</span></div>
-            <div class="stat"><span class="stat-value">0</span><span class="stat-label">Immich database migrations changed</span></div>
-          </div>
-          <p class="fine-print">Measured for <code class="mono">rufh-v37</code> against Immich <code class="mono">v3.4.3</code>. The file-by-file account is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md">SEPARATION.md</a>.</p>
-        </div>
-
-        <figure class="schema" aria-labelledby="schema-caption">
-          <figcaption class="visually-hidden" id="schema-caption">Immich’s public schema and migrations stay unchanged. RUFH state lives in a separate rufh schema and rufh-partial folder. Completed files move into Immich’s upload folder.</figcaption>
-          <div class="schema-db">
-            <span class="schema-head">PostgreSQL</span>
-            <div class="schema-box">
-              <span class="mono schema-name">public</span>
-              <ul><li>Immich tables</li><li>Immich migration history</li></ul>
-              <span class="schema-badge">unchanged</span>
-            </div>
-            <div class="schema-box schema-box--fork">
-              <span class="mono schema-name">rufh</span>
-              <ul class="mono"><li>asset_upload</li><li>rufh_migrations</li><li>rufh_migrations_lock</li></ul>
-            </div>
-          </div>
-          <div class="schema-disk">
-            <div class="disk-box"><span class="mono">rufh-partial/</span><span class="disk-note">unfinished parts</span></div>
-            <div class="disk-arrow"><span>on completion</span><span aria-hidden="true">→</span></div>
-            <div class="disk-box"><span class="mono">Immich upload folder</span><span class="disk-note">finished originals</span></div>
-          </div>
-        </figure>
-      </div>
-    </section>
-
-    <section class="section" id="testing" aria-labelledby="testing-title">
-      <div class="wrap section-head">
-        <h2 id="testing-title">Nothing ships until the gate passes.</h2>
-        <p class="lede">An image is published only after the server, Android, and migration checks pass on that exact commit. The published digest is then checked against the tested image.</p>
-      </div>
-
-      <div class="wrap gate-grid">
-        <ol class="gate">
-          <li><span class="gate-body"><strong>Build the server image</strong><span>from the release tag.</span></span></li>
-          <li><span class="gate-body"><strong>Run the server suite</strong><span>format, lint, types, unit and database tests, OpenAPI/SDK generation, and 59 upload E2E tests.</span></span></li>
-          <li><span class="gate-body"><strong>Run the Android suite</strong><span>format, static analysis, the full unit suite, and signed APK verification.</span></span></li>
-          <li><span class="gate-body"><strong>Run migration and way-back checks</strong><span>against that image and commit, including standard Immich compatibility and the setup script on a real Docker Compose stack.</span></span></li>
-          <li><span class="gate-body"><strong>Publish, then verify the digest</strong><span>only if every check passed; the published image must match the tested one.</span></span></li>
-          <li><span class="gate-body"><strong>Draft the release</strong><span>with the image digest, APK, SHA-256, setup scripts, and notes. A person publishes it.</span></span></li>
-        </ol>
-
-        <div class="verify">
-          <div class="verify-facts">
-            <div><span class="verify-value mono">59</span><span>upload E2E tests in the server gate</span></div>
-            <div><span class="verify-value mono">109/109</span><span>deployment-script tests</span></div>
-            <div><span class="verify-value mono">39/39</span><span>checks in the 48-asset pressure suite, run for rufh-v34</span></div>
-          </div>
-          <h3>Deployment is hardened too.</h3>
-          <ul class="plain-list">
-            <li>Install pins the server image by <code class="mono">@sha256</code> digest through a Compose override; <code class="mono">docker-compose.yml</code> and <code class="mono">.env</code> stay untouched.</li>
-            <li>Snapshots stop non-DB services, verify zero active database clients, and write an atomic <code class="mono">0700</code>/<code class="mono">0600</code> dump.</li>
-            <li>A failed startup restores the snapshot automatically. <code class="mono">downgrade</code> removes RUFH database objects; <code class="mono">purge-partials</code> deletes only unowned files.</li>
-          </ul>
-          <p class="fine-print">Scenarios cover interrupted transfers, checksum mismatches, tampered dumps, refused snapshots, and installs that exit during startup. The full pass/fail record is in <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/TESTING.md">TESTING.md</a>.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="install" aria-labelledby="install-title">
-      <div class="wrap section-head">
-        <h2 id="install-title">Install on a Docker Compose host.</h2>
-        <p class="lede">The setup script manages an existing self-hosted Immich Compose directory. It does not edit your compose file or <code class="mono">.env</code>; it adds a managed override and takes a snapshot first.</p>
-      </div>
-
-      <div class="wrap install-grid">
-        <div class="terminal">
-          <div class="terminal-head">
-            <span class="mono">Docker Compose, rufh-v37</span>
-            <button class="copy-button" type="button" data-copy="install-code">Copy</button>
-          </div>
-          <pre id="install-code" tabindex="0" role="region" aria-label="Install commands"><code><span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v37/<wbr>rufh-setup.sh
-<span class="cmd">curl</span> -fsSLO \
-  https://<wbr>github.com/<wbr>AvonWilliams/<wbr>rufh-for-immich/<wbr>releases/<wbr>download/<wbr>rufh-v37/<wbr>revert-to-immich.sh
-<span class="cmd">chmod</span> +x rufh-setup.sh revert-to-immich.sh
-<span class="cmd">./rufh-setup.sh</span> install --tag rufh-v37</code></pre>
-        </div>
-
-        <div class="install-side">
-          <h3>Before you install</h3>
-          <ul class="plain-list">
-            <li>A server with a 64-bit Intel or AMD processor (<code class="mono">linux/amd64</code>). There is no ARM image, so a Raspberry Pi or other ARM server cannot run it.</li>
-            <li>Docker Compose v2, PostgreSQL 14 or newer (15–17 warn and continue), and Redis 6+ or Valkey.</li>
-            <li>Immich <code class="mono">v3.4.3</code>, currently the only supported version to upgrade from. On an older one, upgrade standard Immich first; never install over a newer one. Support for every future Immich version is planned.</li>
-            <li>Optional: check that the scripts are the published ones with <code class="mono">gh release verify-asset</code>. The <a href="https://github.com/AvonWilliams/rufh-for-immich#quick-start">quick start</a> has the commands.</li>
-            <li>Ask users to finish in-flight uploads and pause app backups.</li>
-            <li>Take an independent database backup and a host or media backup. The script’s snapshot is a local, unencrypted database dump only.</li>
-            <li>A server process handles up to 5 concurrent resumable upload requests; extra requests get a retry-later response.</li>
-            <li>Behind a reverse proxy or Cloudflare Tunnel, allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code> and pass the <code class="mono">Upload-*</code> headers through. If the proxy answers <code class="mono">404</code> or <code class="mono">405</code> there, the app falls back to standard uploads.</li>
-          </ul>
-          <p class="install-links"><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md">Installation guide</a><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md">Upgrade, rollback and recovery</a><a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md#reverse-proxy-requirements">Reverse proxy requirements</a></p>
-        </div>
-      </div>
-
-      <div class="wrap commands">
-        <table role="table">
-          <caption class="visually-hidden">Setup script commands</caption>
-          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Command</th><th role="columnheader" scope="col">What it does</th></tr></thead>
-          <tbody role="rowgroup">
-            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh status</code></td><td role="cell">Show the image digest, <code class="mono">rufh</code> schema, partial files, and latest snapshot.</td></tr>
-            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh backup</code></td><td role="cell">Stop non-DB services, verify the database is quiesced, snapshot, and restart.</td></tr>
-            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh restore</code></td><td role="cell">Go back to a snapshot, after saving the current database.</td></tr>
-            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh downgrade</code></td><td role="cell">Strip RUFH database objects and return to standard Immich.</td></tr>
-            <tr role="row"><td role="cell"><code class="mono">./rufh-setup.sh purge-partials</code></td><td role="cell">Delete unowned partial files left in <code class="mono">rufh-partial/</code>.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-
-    <section class="section" id="faq" aria-labelledby="faq-title">
-      <div class="wrap section-head">
-        <h2 id="faq-title">Common questions.</h2>
-        <p class="lede">Short answers to the upload problems that come up most often: chunking, Cloudflare limits, proxy errors, and fallback.</p>
-      </div>
-
-      <div class="wrap faq">
-        <details open>
-          <summary>Does Immich support chunked or resumable uploads?</summary>
-          <div><p>At Immich <code class="mono">v3.4.3</code>, stock Immich sends each asset as a single <code class="mono">POST /api/assets</code> request. This fork leaves that path unchanged and adds a second, chunked resumable path under <code class="mono">/api/upload</code> (<code class="mono">application/partial-upload</code>), following the IETF RUFH draft. Official apps, the web UI, and the CLI keep using the standard path.</p></div>
-        </details>
-        <details>
-          <summary>Why do uploads fail at 100 MB behind Cloudflare Tunnel?</summary>
-          <div><p>Cloudflare Tunnel (Zero Trust) proxies requests and caps each request body at 100 MB, so the effective upload limit is the proxy’s, not Immich’s. A large video sent as one request is refused with <code class="mono">413</code> before it reaches Immich. RUFH sends smaller chunks, each under the cap, and resumes from the server’s confirmed offset if a chunk is cut.</p></div>
-        </details>
-        <details>
-          <summary>Will this fix 413 errors or proxy body limits?</summary>
-          <div><p>It removes the need to send the whole file in one request. If your reverse proxy (nginx, Traefik, or Caddy) still refuses a chunk with <code class="mono">413</code>, the app halves it and tries again, down to 1&nbsp;MiB. If the proxy answers <code class="mono">404</code> or <code class="mono">405</code>, the app falls back to standard uploads, which still hit the proxy limit. Allow <code class="mono">POST</code>, <code class="mono">PATCH</code>, <code class="mono">HEAD</code>, <code class="mono">DELETE</code> and <code class="mono">OPTIONS</code> on <code class="mono">/api/upload</code>, pass the <code class="mono">Upload-*</code> headers, and set the proxy body-size and timeout limits for the chunk size you use. For nginx, that means <code class="mono">client_max_body_size</code>; for Traefik, the read timeout. <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md#reverse-proxy-requirements">Reverse proxy requirements</a>.</p></div>
-        </details>
-        <details>
-          <summary>Do I have to replace the official Immich app?</summary>
-          <div><p>No. Official apps, the web UI, and the CLI keep using <code class="mono">/api/assets</code>. The RUFH Android app probes for the resumable endpoint at startup and falls back per file on a stock server. Restart the app once after enabling RUFH on your server.</p></div>
-        </details>
-        <details>
-          <summary>What about large videos that are stuck at 0%?</summary>
-          <div><p>Stock uploads, including Android backup jobs, that fail restart from zero. With the RUFH path, the server keeps the confirmed offset, so a cut upload resumes instead of restarting. Unfinished uploads still occupy quota and disk space until they complete, are cancelled, purged, or are cleaned up after 72&nbsp;hours of inactivity.</p></div>
-        </details>
-      </div>
-    </section>
-
-    <section class="section" id="docs" aria-labelledby="docs-title">
-      <div class="wrap section-head">
-        <h2 id="docs-title">Follow the work.</h2>
-        <p class="lede">Source, releases, documentation, and the issue tracker live on GitHub. RUFH problems belong there, not in the Immich project’s tracker.</p>
-      </div>
-
-      <div class="wrap link-columns">
-        <div class="link-column">
-          <h3>Project</h3>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich"><strong>Source code</strong><span>Server, Android app, scripts, and tests under AGPL-3.0.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/releases"><strong>Releases and APK</strong><span>RUFH server releases, setup scripts, Android APK, and <code class="mono">.sha256</code> checksums.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/pkgs/container/rufh-for-immich-server"><strong>Server container</strong><span>Published images on GitHub Container Registry.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/issues"><strong>Issues</strong><span>Report resumable upload, schema, Android, or deployment problems.</span></a>
-          <a class="link-row" href="https://discord.gg/Wk5yu89vD2"><strong>Discord</strong><span>Ask questions and help test new builds.</span></a>
-          <p class="project-note">The fork retires when Immich ships native resumable uploads. The final release notes and <a href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md">MIGRATION.md</a> will describe the way back.</p>
-        </div>
-        <div class="link-column">
-          <h3>Documentation</h3>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/DEPLOYMENT.md"><strong>Installation</strong><span>Server install, APK install, reverse proxies, and upgrades.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/MIGRATION.md"><strong>Migration and rollback</strong><span>Upgrade paths, compatibility matrix, failure recovery.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/OVERVIEW.md#compatibility"><strong>Compatibility</strong><span>Client and server combinations, and what falls back.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/TESTING.md"><strong>Testing</strong><span>Release gates, recorded runs, and how to run checks yourself.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/UPSTREAM.md"><strong>Technical architecture</strong><span>Protocol details, database isolation, upstream notes.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/SEPARATION.md"><strong>Code separation</strong><span>File-by-file account of the fork’s changes.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/CHANGELOG.md"><strong>Changelog</strong><span>Release-by-release history.</span></a>
-          <a class="link-row" href="https://github.com/AvonWilliams/rufh-for-immich/blob/main/rufh/ROADMAP.md"><strong>Roadmap</strong><span>What is next, and the retirement plan.</span></a>
-        </div>
-      </div>
-    </section>
-
-    <aside class="disclaimer" aria-labelledby="disclaimer-title">
-      <div class="wrap">
-        <h2 id="disclaimer-title" class="disclaimer-title">An unofficial fork, stated plainly.</h2>
-        <p>RUFH for Immich is independently maintained. It is not affiliated with, endorsed by, or supported by the Immich project. For Immich itself, visit <a href="https://immich.app">immich.app</a>.</p>
-        <p>The resumable upload server is <strong>mertalev’s</strong> work from <a href="https://github.com/immich-app/immich/pull/22385">immich-app/immich#22385</a>, reapplied onto Immich v3.4.2 with conflicts resolved. The fork adds the Android client, the separate <code class="mono">rufh</code> schema, the management commands, deployment tooling, and the tests.</p>
-        <p>The fork is intended to retire once Immich ships native resumable uploads, and anyone may reuse the work under AGPL-3.0. The software is provided as-is: keep independent backups of your database and media, and test on a copy before you change a working server.</p>
-      </div>
-    </aside>
   </main>
 
-  <footer class="site-footer">
-    <div class="wrap footer-inner">
-      <div class="footer-brand">
-        <img class="brand-logo brand-logo--dark" src="assets/rufh-logo-for-immich-dark.svg" alt="RUFH for Immich" width="118" height="40" loading="lazy" decoding="async">
-        <img class="brand-logo brand-logo--light" src="assets/rufh-logo-for-immich.svg" alt="RUFH for Immich" width="118" height="40" loading="lazy" decoding="async">
-      </div>
-      <p class="footer-note">Unofficial fork. AGPL-3.0. Built on Immich <span class="mono">v3.4.3</span>.</p>
-      <p class="footer-note">Resumable Uploads for HTTP. <a href="https://github.com/AvonWilliams/rufh-for-immich">Source on GitHub</a>.</p>
+  <footer>
+    <div class="container">
+      <nav aria-label="Archived links">
+        <a href="https://github.com/AvonWilliams/rufh-for-immich">Archived repository</a>
+        <a href="https://github.com/AvonWilliams/rufh-for-immich/releases/tag/rufh-v37"><code>rufh-v37</code> rollback scripts</a>
+        <a href="https://discord.gg/Wk5yu89vD2">Discord</a>
+      </nav>
+      <p>Unofficial community project licensed under AGPL-3.0.</p>
+      <p>
+        Not affiliated with, endorsed by, or supported by the
+        <a href="https://immich.app">Immich project</a>.
+      </p>
     </div>
   </footer>
-
-  <p class="visually-hidden" id="copy-status" role="status" aria-live="polite"></p>
-  <script src="main.js" defer></script>
 </body>
 </html>
